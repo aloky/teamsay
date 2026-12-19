@@ -24,4 +24,6 @@ open-source solution, which a single repository does better.
   `cargo test --workspace`.
 - `cargo test --workspace` builds the GUI and audio crates too, so building the server on
   a Linux host with only the server's dependencies needs `-p teamsay-server`.
-- The old `teamsay-server` repository is no longer developed.
+- The repository was renamed from `teamsay-client` to `teamsay`:
+  <https://github.com/aloky/teamsay>. The old `teamsay-server` repository is no longer
+  developed.
