@@ -21,7 +21,9 @@ P0 (technical spike) in progress. Done so far:
 - `apps/server` — QUIC voice relay with channels, nicknames, chat and mute/deafen state
   ([ADR-0003](docs/adr/0003-p0-relay.md)). **No authentication yet**: do not expose it
   publicly.
-- `apps/spike` — console voice client and mouth-to-ear latency test ([ADR-0004](docs/adr/0004-p0-audio-pipeline.md)).
+- `apps/spike` — console voice client, mouth-to-ear latency test
+  ([ADR-0004](docs/adr/0004-p0-audio-pipeline.md)) and voice path benchmark with virtual
+  devices and network impairment ([ADR-0008](docs/adr/0008-p0-measurements.md)).
 
 ## Run a server
 
@@ -42,6 +44,8 @@ cargo run --release -p teamsay-spike -- devices
 cargo run --release -p teamsay-spike -- local --open
 # Through a server (fingerprint: see "Run a server"):
 cargo run --release -p teamsay-spike -- connect 127.0.0.1:7443 <fingerprint> --nick spike --ptt CapsLock
+# Voice path latency without a sound card; here RTT 40 ms, ~1 % loss:
+cargo run --release -p teamsay-spike -- bench 127.0.0.1:7443 <fingerprint> --delay-ms 20 --jitter-ms 5 --loss-pct 0.5
 ```
 
 Desktop client (menu "Подключения → Подключиться…", or straight from the command line):

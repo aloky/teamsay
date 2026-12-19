@@ -61,6 +61,12 @@ modules only, each block with a `SAFETY` comment:
   `unsafe`; eframe did the same internally);
 - `platform.rs` — `GetCurrentProcess` + `K32EmptyWorkingSet` (Windows only).
 
+### Rendering cost
+No vsync: the window paints only on input and state changes, and with vsync the NVIDIA
+driver busy-waited in SwapBuffers (~10 % of a core with the window idle). Instead the
+shell caps painting at 60 fps, since egui asks for back-to-back frames during hover
+animations. CPU numbers: [ADR-0008](0008-p0-measurements.md).
+
 ### Cost
 - No accesskit (screen reader support) — eframe enabled it; can be added back via
   egui-winit's `accesskit` feature when needed.

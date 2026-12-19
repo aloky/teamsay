@@ -5,8 +5,12 @@
 //! teamsay-spike local   [--open | --ptt KEY]          # mic → Opus → jitter → speakers
 //! teamsay-spike connect ADDR FINGERPRINT [--open | --ptt KEY]
 //! teamsay-spike latency [ADDR FINGERPRINT]            # mouth-to-ear by acoustic loop
+//! teamsay-spike bench ADDR FINGERPRINT [--delay-ms N --jitter-ms N --loss-pct P]
+//!                                                     # voice path with virtual devices
 //! ```
 
+mod bench;
+mod impair;
 mod latency;
 
 use std::io::Write;
@@ -68,6 +72,30 @@ enum Command {
         threshold: Option<f32>,
         #[command(flatten)]
         device: DeviceArgs,
+    },
+    /// Measure the voice path (encoder, network, server, jitter buffer, decoder) with
+    /// virtual audio devices; no sound card involved. Optional network impairment.
+    Bench {
+        addr: SocketAddr,
+        fingerprint: Fingerprint,
+        /// Measurement time after 2 s of warm-up.
+        #[arg(long, default_value_t = 30)]
+        seconds: u64,
+        /// Fixed delay per hop (client ↔ server). Each client's RTT is twice this.
+        #[arg(long, default_value_t = 0)]
+        delay_ms: u64,
+        /// Extra random delay per hop, uniform 0..N ms (reorders packets).
+        #[arg(long, default_value_t = 0)]
+        jitter_ms: u64,
+        /// Packet loss per hop, percent.
+        #[arg(long, default_value_t = 0.0)]
+        loss_pct: f64,
+        /// Jitter buffer depth in 20 ms frames.
+        #[arg(long, default_value_t = 2, value_parser = clap::value_parser!(u8).range(1..=10))]
+        jitter_frames: u8,
+        /// Opus bitrate in bit/s.
+        #[arg(long, default_value_t = codec::DEFAULT_BITRATE)]
+        bitrate: i32,
     },
 }
 
@@ -140,6 +168,32 @@ async fn main() -> anyhow::Result<()> {
                 .zip(fingerprint)
                 .map(|(a, f)| (a, f, format!("latency-{}", std::process::id())));
             run(Mode::Latency { trials, threshold }, &device, server).await
+        }
+        Command::Bench {
+            addr,
+            fingerprint,
+            seconds,
+            delay_ms,
+            jitter_ms,
+            loss_pct,
+            jitter_frames,
+            bitrate,
+        } => {
+            anyhow::ensure!(
+                (0.0..100.0).contains(&loss_pct),
+                "--loss-pct must be 0..100"
+            );
+            let args = bench::BenchArgs {
+                seconds,
+                jitter_frames: usize::from(jitter_frames),
+                bitrate,
+                impairment: impair::Impairment {
+                    delay: Duration::from_millis(delay_ms),
+                    jitter: Duration::from_millis(jitter_ms),
+                    loss: loss_pct / 100.0,
+                },
+            };
+            bench::run(addr, fingerprint, args).await
         }
     }
 }

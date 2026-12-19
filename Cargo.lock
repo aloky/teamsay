@@ -3038,6 +3038,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "rtrb",
  "teamsay-audio",
  "teamsay-protocol",
  "teamsay-session",

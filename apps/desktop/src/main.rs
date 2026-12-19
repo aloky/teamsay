@@ -35,6 +35,9 @@ use crate::tray::{Tray, TrayAction};
 
 /// Delay of the working-set trim after the window opens.
 const TRIM_AFTER_OPEN: Duration = Duration::from_secs(3);
+/// Frame-rate cap (60 fps). egui asks for back-to-back frames while hover and
+/// other animations run; without vsync nothing else would limit them (ADR-0006).
+const MIN_FRAME: Duration = Duration::from_micros(16_667);
 
 enum UserEvent {
     /// egui wants a repaint after this delay.
@@ -54,6 +57,7 @@ struct Gui {
     // Dropped after `egui` (field order): the painter's GL objects need the context.
     window: gl::GlWindow,
     shown: bool,
+    last_frame: Option<Instant>,
 }
 
 struct Shell {
@@ -109,12 +113,13 @@ impl Shell {
             gl,
             window,
             shown: false,
+            last_frame: None,
         });
         // Windows sends no redraw to a hidden window: paint the first frame now,
         // then show it (see `redraw`). egui lays out on the first pass; a second
         // one gets the final sizes.
-        self.redraw(event_loop);
-        self.redraw(event_loop);
+        self.paint(event_loop);
+        self.paint(event_loop);
         self.trim_at = Instant::now().checked_add(TRIM_AFTER_OPEN);
     }
 
@@ -138,10 +143,26 @@ impl Shell {
         platform::release_memory();
     }
 
+    /// Paints a frame now, or schedules it if the last one was less than
+    /// [`MIN_FRAME`] ago.
     fn redraw(&mut self, event_loop: &ActiveEventLoop) {
+        let Some(g) = &self.gui else {
+            return;
+        };
+        if let Some(next) = g.last_frame.and_then(|t| t.checked_add(MIN_FRAME))
+            && Instant::now() < next
+        {
+            self.repaint_at = Some(self.repaint_at.map_or(next, |t| t.min(next)));
+            return;
+        }
+        self.paint(event_loop);
+    }
+
+    fn paint(&mut self, event_loop: &ActiveEventLoop) {
         let Some(g) = &mut self.gui else {
             return;
         };
+        g.last_frame = Some(Instant::now());
         let app = &mut self.app;
         g.egui.run(&g.window.window, |ui| app.ui(ui));
         let size: [u32; 2] = g.window.window.inner_size().into();

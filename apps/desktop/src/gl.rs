@@ -82,8 +82,10 @@ impl GlWindow {
         let context = not_current
             .make_current(&surface)
             .context("cannot make OpenGL context current")?;
-        // Vsync; not fatal if the driver refuses.
-        let _ = surface.set_swap_interval(&context, SwapInterval::Wait(NonZeroU32::MIN));
+        // No vsync: the window only paints on input or state changes, so there is no
+        // animation to tear, and some drivers (NVIDIA) busy-wait for the vertical
+        // blank inside SwapBuffers, costing CPU on every frame (ADR-0006).
+        let _ = surface.set_swap_interval(&context, SwapInterval::DontWait);
 
         // SAFETY: the context is current on this thread, and the loader returns
         // function pointers of that context's display.

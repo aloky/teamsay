@@ -74,6 +74,7 @@ is reachable, but it is **not measured** yet.
 
 ## Not done / open
 - **Mouth-to-ear measurement** with an acoustic or cable loopback (PRD §13, §15).
+  The voice path without devices is measured in [ADR-0008](0008-p0-measurements.md).
 - PTT while a game runs elevated or in exclusive fullscreen — test by hand.
 - Clock drift between sender microphone and receiver output is not compensated. With
   PTT each spurt restarts the buffer; long open-mic sessions will slowly gain or lose

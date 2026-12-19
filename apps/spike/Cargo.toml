@@ -13,7 +13,9 @@ teamsay-protocol = { path = "../../crates/protocol" }
 teamsay-transport = { path = "../../crates/transport" }
 teamsay-audio = { path = "../../crates/audio" }
 teamsay-session = { path = "../../crates/session" }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "sync", "time"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "sync", "time", "net"] }
+# Virtual audio devices in `bench` use the same lock-free ring as the real ones.
+rtrb = "0.4"
 clap = { version = "4", features = ["derive"] }
 anyhow = "1"
 
