@@ -1,0 +1,21 @@
+[workspace]
+resolver = "3"
+members = ["apps/server"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "UNLICENSED"
+publish = false
+
+[workspace.dependencies]
+# Shared crates live in teamsay-client (ADR-0002). Local path until the client
+# repository has a pushed commit; then switch to `git = ..., rev = "<sha>"`.
+teamsay-protocol = { path = "../teamsay-client/crates/protocol" }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
