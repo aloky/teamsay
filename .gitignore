@@ -5,3 +5,4 @@
 *.db-shm
 /data
 *.der
+/.cargo/config.toml

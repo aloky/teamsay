@@ -34,8 +34,10 @@ async fn main() -> anyhow::Result<()> {
     let ep = teamsay_transport::client_endpoint("0.0.0.0:0".parse()?)?;
     let tx = teamsay_transport::connect(&ep, addr, "localhost", pin).await?;
     let rx = teamsay_transport::connect(&ep, addr, "localhost", pin).await?;
-    // Let the relay register both peers before the first frame.
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    // Both join the default channel; keep the control streams open while probing.
+    let suffix = std::process::id();
+    let _tx_control = teamsay_transport::control::hello(&tx, &format!("probe-tx-{suffix}")).await?;
+    let _rx_control = teamsay_transport::control::hello(&rx, &format!("probe-rx-{suffix}")).await?;
 
     let start = Instant::now();
     let mut sent_at = vec![None::<Instant>; frames as usize];

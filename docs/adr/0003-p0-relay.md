@@ -1,6 +1,6 @@
 # ADR-0003: P0 voice relay
 
-Status: accepted for P0 (spike) · Date: 2026-12-19
+Status: accepted for P0 (spike); channels and users added by ADR-0005 (teamsay-client) · Date: 2026-12-19
 
 ## Context
 PRD §16 P0 asks for a technical spike: QUIC datagrams between two clients through a

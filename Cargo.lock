@@ -869,7 +869,10 @@ dependencies = [
 [[package]]
 name = "teamsay-protocol"
 version = "0.1.0"
-source = "git+https://github.com/aloky/teamsay-client.git?rev=25e51d79142770f6e44fbbf1064129b1d3b752a2#25e51d79142770f6e44fbbf1064129b1d3b752a2"
+source = "git+https://github.com/aloky/teamsay-client.git?rev=9e7045f461c0ca948ec79c4d8dbfe21da8d96a6f#9e7045f461c0ca948ec79c4d8dbfe21da8d96a6f"
+dependencies = [
+ "thiserror",
+]
 
 [[package]]
 name = "teamsay-server"
@@ -888,7 +891,7 @@ dependencies = [
 [[package]]
 name = "teamsay-transport"
 version = "0.1.0"
-source = "git+https://github.com/aloky/teamsay-client.git?rev=25e51d79142770f6e44fbbf1064129b1d3b752a2#25e51d79142770f6e44fbbf1064129b1d3b752a2"
+source = "git+https://github.com/aloky/teamsay-client.git?rev=9e7045f461c0ca948ec79c4d8dbfe21da8d96a6f#9e7045f461c0ca948ec79c4d8dbfe21da8d96a6f"
 dependencies = [
  "aws-lc-rs",
  "quinn",
