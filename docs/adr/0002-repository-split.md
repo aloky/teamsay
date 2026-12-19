@@ -1,6 +1,6 @@
 # ADR-0002: Client and server in separate repositories
 
-Status: accepted · Date: 2026-12-19
+Status: superseded by [ADR-0007](0007-single-repository.md) · Date: 2026-12-19
 
 ## Context
 PRD §7.2 describes one Cargo workspace with `apps/desktop` and `apps/server`. The

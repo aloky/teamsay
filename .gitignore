@@ -3,3 +3,6 @@
 *.db-journal
 *.db-wal
 *.db-shm
+# Server data (TLS key and certificate)
+/data
+*.der

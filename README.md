@@ -4,8 +4,8 @@ Self-hosted desktop voice chat for gaming teams. Client and server in Rust.
 
 - Requirements: [docs/PRD.md](docs/PRD.md)
 - Decisions: [docs/adr/](docs/adr/)
-- Server: [teamsay-server](https://github.com/aloky/teamsay-server). It uses the shared
-  crates in `crates/` of this repository ([ADR-0002](docs/adr/0002-repository-split.md)).
+- One repository: client, server and the shared crates live here
+  ([ADR-0007](docs/adr/0007-single-repository.md)).
 
 ## Status
 P0 (technical spike) in progress. Done so far:
@@ -18,15 +18,29 @@ P0 (technical spike) in progress. Done so far:
 - `apps/desktop` — the client: TeamSpeak-like layout (server tree, info panel, chat, status
   bar) in the style of [docs/design.md](docs/design.md); settings and bookmarks in
   `%APPDATA%\TeamSay\client.cfg`. Memory: [ADR-0006](docs/adr/0006-client-memory.md).
+- `apps/server` — QUIC voice relay with channels, nicknames, chat and mute/deafen state
+  ([ADR-0003](docs/adr/0003-p0-relay.md)). **No authentication yet**: do not expose it
+  publicly.
 - `apps/spike` — console voice client and mouth-to-ear latency test ([ADR-0004](docs/adr/0004-p0-audio-pipeline.md)).
 
-## Try it
+## Run a server
+
+```sh
+cargo run --release -p teamsay-server -- serve --bind 0.0.0.0:7443 --data-dir data \
+    --server-name "Our team" --channel "Лобби" --channel "Рейд" --channel "AFK"
+cargo run --release -p teamsay-server -- fingerprint --data-dir data   # value clients confirm
+cargo run --release -p teamsay-server --example relay_probe -- 127.0.0.1:7443 <fingerprint> 30
+```
+
+UDP port 7443 must be reachable (firewall/NAT). New users join the first channel.
+
+## Try the client
 
 ```sh
 cargo run --release -p teamsay-spike -- devices
 # Hear yourself through codec + jitter buffer, no server (use headphones):
 cargo run --release -p teamsay-spike -- local --open
-# Through a server (see teamsay-server README for the fingerprint):
+# Through a server (fingerprint: see "Run a server"):
 cargo run --release -p teamsay-spike -- connect 127.0.0.1:7443 <fingerprint> --nick spike --ptt CapsLock
 ```
 
@@ -48,14 +62,3 @@ Options: `--ptt KEY` (CapsLock, LAlt, Grave, F13, V, Mouse4, Mouse5, ...) or `--
 `--bitrate`.
 
 ## Build
-
-```sh
-cargo test --workspace
-cargo clippy --workspace --all-targets -- -D warnings
-cargo fmt --all -- --check
-```
-
-### Windows prerequisites
-- Rust toolchain `stable-x86_64-pc-windows-msvc`.
-- Visual Studio Build Tools 2022 with the C++ toolset and a Windows 10/11 SDK.
-- CMake on `PATH` (builds libopus and aws-lc-rs).

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/protocol", "crates/transport", "crates/audio", "crates/session", "apps/spike", "apps/desktop"]
+members = ["crates/protocol", "crates/transport", "crates/audio", "crates/session", "apps/spike", "apps/desktop", "apps/server"]
 
 [workspace.package]
 version = "0.1.0"
@@ -8,6 +8,10 @@ edition = "2024"
 rust-version = "1.85"
 license = "UNLICENSED"
 publish = false
+
+[workspace.dependencies]
+teamsay-protocol = { path = "crates/protocol" }
+teamsay-transport = { path = "crates/transport" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
