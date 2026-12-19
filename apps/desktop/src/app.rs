@@ -146,6 +146,8 @@ pub struct App {
     connect: ConnectForm,
     settings: Option<SettingsForm>,
     actions: Vec<Action>,
+    /// Loaded on the first connect.
+    identity: Option<crate::identity::Identity>,
 }
 
 impl App {
@@ -178,6 +180,7 @@ impl App {
             connect: ConnectForm::default(),
             settings: None,
             actions: Vec::new(),
+            identity: None,
         }
     }
 
@@ -263,6 +266,17 @@ impl App {
         };
         self.disconnect(false);
         self.connect.fingerprint = b.fingerprint.clone();
+        if self.identity.is_none() {
+            let id = crate::identity::load_or_create();
+            if let Some(p) = &id.problem {
+                self.error(format!(
+                    "Ключ пользователя не сохранён в хранилище Windows ({p}). \
+                     Серверы увидят вас как нового пользователя при каждом запуске."
+                ));
+            }
+            self.identity = Some(id);
+        }
+        let key = Arc::clone(&self.identity.as_ref().expect("loaded above").key);
         let (tx, rx) = std::sync::mpsc::channel();
         let wake = Arc::clone(&self.wake);
         let done = Arc::clone(&self.wake);
@@ -270,7 +284,7 @@ impl App {
         let address = b.address.trim().to_owned();
         let addr = address.clone();
         self.rt.spawn(async move {
-            let r = Link::connect(&addr, pin, &nickname, stats, wake).await;
+            let r = Link::connect(&addr, pin, &nickname, &key, stats, wake).await;
             let _ = tx.send(r);
             done();
         });
@@ -457,7 +471,9 @@ impl App {
                 };
                 (tab, Kind::Chat, Some(o.nick(from)), text)
             }
-            ServerMsg::Welcome { .. } | ServerMsg::Refused { .. } => return,
+            ServerMsg::Welcome { .. } | ServerMsg::Refused { .. } | ServerMsg::Challenge { .. } => {
+                return;
+            }
         };
         self.push(tab, kind, from, text);
     }
@@ -618,6 +634,8 @@ fn connect_error(e: &anyhow::Error) -> String {
         Some(T::Refused(R::NicknameInvalid)) => "недопустимый ник".into(),
         Some(T::Refused(R::ServerFull)) => "сервер заполнен".into(),
         Some(T::Refused(R::VersionMismatch)) => "версия клиента не подходит к серверу".into(),
+        Some(T::Refused(R::AuthFailed)) => "сервер не принял ключ пользователя".into(),
+        Some(T::Refused(R::ServerError)) => "внутренняя ошибка сервера, попробуйте позже".into(),
         Some(T::Refused(_)) => "сервер отклонил подключение".into(),
         Some(T::HandshakeTimeout) => "сервер не отвечает".into(),
         Some(T::Connection(_)) => {

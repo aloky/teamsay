@@ -242,9 +242,12 @@ async fn run(
                     let conn = teamsay_transport::connect(&ep, addr, "teamsay", pin)
                         .await
                         .with_context(|| format!("cannot connect to {addr}"))?;
-                    let (send, recv, welcome) = teamsay_transport::control::hello(&conn, &nick)
-                        .await
-                        .with_context(|| format!("server refused {nick:?}"))?;
+                    // A new identity per run: the spike is a test tool.
+                    let key = teamsay_transport::auth::ClientKey::ephemeral()?;
+                    let (send, recv, welcome) =
+                        teamsay_transport::control::hello(&conn, &nick, &key)
+                            .await
+                            .with_context(|| format!("server refused {nick:?}"))?;
                     anyhow::Ok((conn, (send, recv), welcome))
                 }
             };

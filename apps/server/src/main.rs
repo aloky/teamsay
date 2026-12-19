@@ -7,6 +7,7 @@ use anyhow::Context;
 use clap::{Parser, Subcommand};
 use teamsay_protocol::control::{MAX_CHANNEL_NAME_CHARS, MAX_SERVER_NAME_CHARS, validate_name};
 use teamsay_server::relay::{Relay, RelayConfig};
+use teamsay_server::store::Store;
 use teamsay_transport::ServerIdentity;
 
 #[derive(Parser)]
@@ -23,7 +24,7 @@ enum Command {
         /// UDP address to listen on.
         #[arg(long, default_value_t = SocketAddr::from(([0, 0, 0, 0], teamsay_transport::DEFAULT_PORT)))]
         bind: SocketAddr,
-        /// Directory for the server certificate and, later, the database.
+        /// Directory for the server certificate and the database (teamsay.db).
         #[arg(long, default_value = "data")]
         data_dir: PathBuf,
         /// DNS names or IPs written into a newly created certificate.
@@ -89,20 +90,27 @@ async fn main() -> anyhow::Result<()> {
                 checked.push(name);
             }
             let id = load_identity(&data_dir, names)?;
+            let db = data_dir.join("teamsay.db");
+            let store = Store::open(&db)
+                .with_context(|| format!("cannot open database {}", db.display()))?;
             let endpoint = teamsay_transport::server_endpoint(bind, &id)
                 .with_context(|| format!("cannot listen on {bind}"))?;
             tracing::warn!(
-                "no authentication yet: anyone with the address and fingerprint can join"
+                "no server password or permissions yet: anyone with the address and \
+                 fingerprint can join (users are identified by their keys)"
             );
             tracing::info!(addr = %endpoint.local_addr()?, fingerprint = %id.fingerprint(), "listening");
 
             tracing::info!(server = %server_name, channels = ?checked, "channels");
-            let relay = Relay::new(RelayConfig {
-                max_peers,
-                server_name,
-                channels: checked,
-                ..RelayConfig::default()
-            });
+            let relay = Relay::new(
+                RelayConfig {
+                    max_peers,
+                    server_name,
+                    channels: checked,
+                    ..RelayConfig::default()
+                },
+                store,
+            );
             tokio::select! {
                 () = relay.serve(endpoint.clone()) => {}
                 res = tokio::signal::ctrl_c() => {

@@ -1,32 +1,38 @@
 //! Voice relay with channels (PRD §7.1, ADR-0005).
 //!
 //! A connection becomes a user after the control handshake: the client opens a
-//! bidirectional stream and sends `Hello` with a nickname; the server answers
-//! `Welcome` with every channel and user, and from then on sends events as users
-//! join, leave, move, mute or chat.
+//! bidirectional stream and sends `Hello` with a nickname and its public key, the
+//! server sends a `Challenge`, the client signs it (bound to this TLS session), and
+//! the server answers `Welcome` with every channel and user (ADR-0009). The public
+//! key maps to a persistent user id in the database. From then on the server sends
+//! events as users join, leave, move, mute or chat. A new session of a user who is
+//! already online replaces the old one (reconnects after a dead connection).
 //!
 //! Each valid voice datagram is re-encoded once with the sender's user id and sent,
 //! without decoding the audio, to the other users of the sender's channel who are
 //! not deafened. Voice from muted users and from connections without `Welcome` is
 //! dropped.
 //!
-//! Not yet: authentication, permissions, persistent channels (PRD §9, P1/P2).
+//! Not yet: permissions, server password, persistent channels (PRD §10–12).
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
-use std::sync::{Arc, RwLock};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use teamsay_protocol::control::{
-    CONTROL_VERSION, Channel, ChatTarget, ClientMsg, RefuseReason, ServerMsg, User, validate_chat,
-    validate_nickname,
+    CONTROL_VERSION, Channel, ChatTarget, ClientMsg, PublicKey, RefuseReason, ServerMsg, User,
+    hello_version, validate_chat, validate_nickname,
 };
 use teamsay_protocol::voice::ClientVoice;
+use teamsay_transport::auth;
 use teamsay_transport::control::{read_frame, write_frames};
 use teamsay_transport::quinn::{Connection, Endpoint, Incoming, RecvStream, SendStream};
 
-/// Time a new connection has to open the control stream and send `Hello`.
+use crate::store::Store;
+
+/// Time a new connection has to open the control stream and authenticate.
 pub const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
 /// Control frames queued for one user before the server gives up on it.
 const CONTROL_QUEUE: usize = 256;
@@ -59,6 +65,8 @@ impl Default for RelayConfig {
 
 struct Member {
     user: User,
+    /// Tells this session apart from a later one of the same user.
+    session: u64,
     conn: Connection,
     /// Encoded control frames for this user's writer task.
     tx: tokio::sync::mpsc::Sender<Bytes>,
@@ -79,12 +87,13 @@ pub struct Relay {
     members: RwLock<HashMap<u32, Member>>,
     /// Connections accepted or in handshake; bounds work before a user is registered.
     active: AtomicUsize,
-    next_id: AtomicU32,
+    next_session: AtomicU64,
+    store: Arc<Mutex<Store>>,
 }
 
 impl Relay {
     /// Panics if `cfg.channels` is empty.
-    pub fn new(cfg: RelayConfig) -> Arc<Self> {
+    pub fn new(cfg: RelayConfig, store: Store) -> Arc<Self> {
         assert!(!cfg.channels.is_empty(), "at least one channel");
         let channels = cfg
             .channels
@@ -100,7 +109,8 @@ impl Relay {
             channels,
             members: RwLock::new(HashMap::new()),
             active: AtomicUsize::new(0),
-            next_id: AtomicU32::new(1),
+            next_session: AtomicU64::new(1),
+            store: Arc::new(Mutex::new(store)),
         })
     }
 
@@ -135,7 +145,7 @@ impl Relay {
                 return;
             }
         };
-        let (send, mut recv, nickname) = match self.await_hello(&conn).await {
+        let (send, mut recv, nickname, key) = match self.handshake(&conn).await {
             Ok(v) => v,
             Err((send, reason)) => {
                 tracing::info!(%remote, ?reason, "refused");
@@ -146,7 +156,30 @@ impl Relay {
                 return;
             }
         };
-        let (id, rx) = match self.register(&conn, &nickname) {
+        let store = Arc::clone(&self.store);
+        let login = tokio::task::spawn_blocking(move || {
+            store
+                .lock()
+                .expect("store lock")
+                .login(&key, &nickname)
+                .map(|id| (id, nickname))
+        })
+        .await;
+        let (id, nickname) = match login {
+            Ok(Ok(v)) => v,
+            Ok(Err(e)) => {
+                tracing::error!(%remote, error = %e, "login failed");
+                refuse(send, RefuseReason::ServerError).await;
+                conn.close(1u32.into(), b"refused");
+                return;
+            }
+            Err(e) => {
+                tracing::error!(%remote, error = %e, "login task failed");
+                return;
+            }
+        };
+        let session = self.next_session.fetch_add(1, Ordering::Relaxed);
+        let (id, rx) = match self.register(&conn, id, session, &nickname) {
             Ok(v) => v,
             Err(reason) => {
                 tracing::info!(%remote, %nickname, ?reason, "refused");
@@ -155,7 +188,7 @@ impl Relay {
                 return;
             }
         };
-        tracing::info!(user = id, %remote, %nickname, "joined");
+        tracing::info!(user = id, key = %auth::short_id(&key), %remote, %nickname, "joined");
         let writer = tokio::spawn(write_loop(send, rx));
 
         let reason = tokio::select! {
@@ -163,20 +196,22 @@ impl Relay {
             e = self.voice_loop(id, &conn) => e.to_string(),
         };
 
-        self.unregister(id);
+        self.unregister(id, session);
         conn.close(0u32.into(), b"bye");
         writer.abort();
         tracing::info!(user = id, %remote, %reason, "left");
     }
 
-    /// Waits for the control stream and a valid `Hello`. On refusal returns the send
-    /// half, if any, to deliver the reason.
-    async fn await_hello(
+    /// Waits for the control stream, a valid `Hello` and a valid signature over
+    /// the challenge. On refusal returns the send half, if any, to deliver the reason.
+    #[allow(clippy::type_complexity)]
+    async fn handshake(
         &self,
         conn: &Connection,
-    ) -> Result<(SendStream, RecvStream, String), (Option<SendStream>, RefuseReason)> {
+    ) -> Result<(SendStream, RecvStream, String, PublicKey), (Option<SendStream>, RefuseReason)>
+    {
         let deadline = tokio::time::Instant::now() + HELLO_TIMEOUT;
-        let (send, mut recv) = match tokio::time::timeout_at(deadline, conn.accept_bi()).await {
+        let (mut send, mut recv) = match tokio::time::timeout_at(deadline, conn.accept_bi()).await {
             Ok(Ok(s)) => s,
             Ok(Err(_)) => return Err((None, RefuseReason::Protocol)),
             Err(_) => return Err((None, RefuseReason::Timeout)),
@@ -187,43 +222,79 @@ impl Relay {
             Ok(_) => return Err((Some(send), RefuseReason::Protocol)),
             Err(_) => return Err((Some(send), RefuseReason::Timeout)),
         }
-        match ClientMsg::decode(&body) {
-            Ok(ClientMsg::Hello {
-                version: CONTROL_VERSION,
-                nickname,
-            }) => match validate_nickname(&nickname) {
-                Some(n) => Ok((send, recv, n)),
-                None => Err((Some(send), RefuseReason::NicknameInvalid)),
-            },
-            Ok(ClientMsg::Hello { .. }) => Err((Some(send), RefuseReason::VersionMismatch)),
-            _ => Err((Some(send), RefuseReason::Protocol)),
+        // Version first: a client of another version may not even parse as Hello.
+        match hello_version(&body) {
+            Some(CONTROL_VERSION) => {}
+            Some(_) => return Err((Some(send), RefuseReason::VersionMismatch)),
+            None => return Err((Some(send), RefuseReason::Protocol)),
         }
+        let (nickname, key) = match ClientMsg::decode(&body) {
+            Ok(ClientMsg::Hello {
+                nickname,
+                public_key,
+                ..
+            }) => match validate_nickname(&nickname) {
+                Some(n) => (n, public_key),
+                None => return Err((Some(send), RefuseReason::NicknameInvalid)),
+            },
+            _ => return Err((Some(send), RefuseReason::Protocol)),
+        };
+
+        let Ok(nonce) = auth::nonce() else {
+            return Err((Some(send), RefuseReason::ServerError));
+        };
+        if write_frames(&mut send, &frame(&ServerMsg::Challenge { nonce }))
+            .await
+            .is_err()
+        {
+            return Err((None, RefuseReason::Protocol));
+        }
+        match tokio::time::timeout_at(deadline, read_frame(&mut recv, &mut body)).await {
+            Ok(Ok(true)) => {}
+            Ok(_) => return Err((Some(send), RefuseReason::Protocol)),
+            Err(_) => return Err((Some(send), RefuseReason::Timeout)),
+        }
+        let Ok(ClientMsg::Authenticate { signature }) = ClientMsg::decode(&body) else {
+            return Err((Some(send), RefuseReason::Protocol));
+        };
+        let Ok(exporter) = auth::exporter(conn) else {
+            return Err((Some(send), RefuseReason::ServerError));
+        };
+        if !auth::verify_challenge(&key, &exporter, &nonce, &signature) {
+            return Err((Some(send), RefuseReason::AuthFailed));
+        }
+        Ok((send, recv, nickname, key))
     }
 
     /// Adds the user, queues its `Welcome` and announces it to everyone else, all
-    /// under one lock so every client sees events in the same order.
+    /// under one lock so every client sees events in the same order. An older
+    /// session of the same user is closed and announced as left first.
     fn register(
         &self,
         conn: &Connection,
+        id: u32,
+        session: u64,
         nickname: &str,
     ) -> Result<(u32, tokio::sync::mpsc::Receiver<Bytes>), RefuseReason> {
         let mut members = self.members.write().expect("members lock");
         let lower = nickname.to_lowercase();
         if members
-            .values()
-            .any(|m| m.user.nickname.to_lowercase() == lower)
+            .iter()
+            .any(|(&other, m)| other != id && m.user.nickname.to_lowercase() == lower)
         {
             return Err(RefuseReason::NicknameTaken);
         }
-        if members.len() >= self.cfg.max_peers {
+        if !members.contains_key(&id) && members.len() >= self.cfg.max_peers {
             return Err(RefuseReason::ServerFull);
         }
-        let id = loop {
-            let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-            if id != 0 && !members.contains_key(&id) {
-                break id;
+        if let Some(old) = members.remove(&id) {
+            tracing::info!(user = id, "new session replaces the old one");
+            old.conn.close(2u32.into(), b"replaced by a new session");
+            let left = frame(&ServerMsg::UserLeft { user: id });
+            for m in members.values() {
+                m.send(&left);
             }
-        };
+        }
         let user = User {
             id,
             nickname: nickname.to_owned(),
@@ -251,6 +322,7 @@ impl Relay {
             id,
             Member {
                 user,
+                session,
                 conn: conn.clone(),
                 tx,
             },
@@ -258,9 +330,11 @@ impl Relay {
         Ok((id, rx))
     }
 
-    fn unregister(&self, id: u32) {
+    /// Removes the user if `session` is still its current one.
+    fn unregister(&self, id: u32, session: u64) {
         let mut members = self.members.write().expect("members lock");
-        if members.remove(&id).is_some() {
+        if members.get(&id).is_some_and(|m| m.session == session) {
+            members.remove(&id);
             let left = frame(&ServerMsg::UserLeft { user: id });
             for m in members.values() {
                 m.send(&left);
@@ -283,7 +357,9 @@ impl Relay {
                 continue;
             }
             match ClientMsg::decode(&body) {
-                Ok(ClientMsg::Hello { .. }) => return "second Hello".into(),
+                Ok(ClientMsg::Hello { .. } | ClientMsg::Authenticate { .. }) => {
+                    return "handshake message after Welcome".into();
+                }
                 Ok(msg) => self.apply(id, msg),
                 Err(e) => return format!("malformed control message: {e}"),
             }
@@ -296,7 +372,7 @@ impl Relay {
             return;
         };
         let event = match msg {
-            ClientMsg::Hello { .. } => return,
+            ClientMsg::Hello { .. } | ClientMsg::Authenticate { .. } => return,
             ClientMsg::Join { channel } => {
                 if channel == me.user.channel || !self.channels.iter().any(|c| c.id == channel) {
                     return;

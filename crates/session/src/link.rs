@@ -9,6 +9,7 @@ use bytes::Bytes;
 use teamsay_protocol::control::{ClientMsg, ServerMsg};
 use teamsay_protocol::voice::{ClientVoice, SERVER_HEADER_LEN, ServerVoice};
 use teamsay_transport::Fingerprint;
+use teamsay_transport::auth::ClientKey;
 use teamsay_transport::control::{Welcome, read_frame, write_frames};
 use teamsay_transport::quinn::{Connection, RecvStream, SendStream};
 
@@ -40,11 +41,13 @@ pub struct Link {
 
 impl Link {
     /// Resolves `address` (`host:port`, port 7443 if omitted), connects with the
-    /// pinned certificate and introduces the user. Runs on a Tokio runtime.
+    /// pinned certificate, introduces the user and proves its identity with `key`.
+    /// Runs on a Tokio runtime.
     pub async fn connect(
         address: &str,
         pin: Fingerprint,
         nickname: &str,
+        key: &ClientKey,
         stats: Arc<Stats>,
         wake: Wake,
     ) -> anyhow::Result<Self> {
@@ -57,7 +60,7 @@ impl Link {
         let endpoint = teamsay_transport::client_endpoint(bind)?;
         let host = address.rsplit_once(':').map_or(address, |(h, _)| h);
         let conn = teamsay_transport::connect(&endpoint, addr, host, pin).await?;
-        let (send, recv, welcome) = teamsay_transport::control::hello(&conn, nickname).await?;
+        let (send, recv, welcome) = teamsay_transport::control::hello(&conn, nickname, key).await?;
 
         let (commands, cmd_rx) = tokio::sync::mpsc::unbounded_channel();
         let (outgoing, out_rx) = tokio::sync::mpsc::channel(64);

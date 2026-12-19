@@ -1,10 +1,21 @@
 //! Control messages on the reliable QUIC stream (ADR-0005).
 //!
-//! After the QUIC handshake the client opens one bidirectional stream and sends
-//! [`ClientMsg::Hello`]. The server answers [`ServerMsg::Welcome`] (or
-//! [`ServerMsg::Refused`] and closes), then keeps the client's view of channels and
-//! users current with events. Voice datagrams are relayed only between users in the
-//! same channel and only after `Welcome`.
+//! After the QUIC handshake the client opens one bidirectional stream:
+//!
+//! ```text
+//! client: Hello { version, nickname, public_key }
+//! server: Challenge { nonce }                       (or Refused, then close)
+//! client: Authenticate { signature }                over auth_message(...)
+//! server: Welcome { ..., user_id }                  (or Refused, then close)
+//! ```
+//!
+//! The signature proves the client holds the Ed25519 key behind `public_key`; the
+//! server maps that key to a persistent user id (ADR-0009). The signed message binds
+//! the server's nonce and the TLS session (keying-material exporter), so a signature
+//! cannot be replayed or relayed to another connection. After `Welcome` the server
+//! keeps the client's view of channels and users current with events. Voice
+//! datagrams are relayed only between users in the same channel and only after
+//! `Welcome`.
 //!
 //! Frame: `len: u32 BE` (body length, at most [`MAX_CONTROL_FRAME_SIZE`]), then the
 //! body: `tag: u8` and the fields in order. Integers are big-endian, `bool` is one
@@ -13,8 +24,8 @@
 
 use crate::MAX_CONTROL_FRAME_SIZE;
 
-/// Control protocol version, sent in `Hello` and `Welcome`.
-pub const CONTROL_VERSION: u16 = 1;
+/// Control protocol version, sent in `Hello` and `Welcome`. 2: authentication.
+pub const CONTROL_VERSION: u16 = 2;
 /// Length prefix of a control frame.
 pub const FRAME_HEADER_LEN: usize = 4;
 
@@ -22,6 +33,45 @@ pub const MAX_NICKNAME_CHARS: usize = 32;
 pub const MAX_CHANNEL_NAME_CHARS: usize = 40;
 pub const MAX_SERVER_NAME_CHARS: usize = 64;
 pub const MAX_CHAT_CHARS: usize = 1000;
+
+/// Ed25519 public key.
+pub type PublicKey = [u8; 32];
+/// Ed25519 signature.
+pub type Signature = [u8; 64];
+/// Server challenge.
+pub type Nonce = [u8; 32];
+
+/// TLS keying-material exporter label (RFC 5705/8446) for the authentication binding.
+pub const AUTH_EXPORTER_LABEL: &[u8] = b"EXPORTER-teamsay-client-auth";
+/// Exporter output length.
+pub const AUTH_EXPORTER_LEN: usize = 32;
+/// Domain separation: these signatures are valid for nothing else.
+const AUTH_DOMAIN: &[u8] = b"teamsay/1 client-auth\0";
+
+/// The message a client signs: domain, TLS exporter of this connection, the
+/// server's nonce and the client's own public key.
+pub fn auth_message(
+    exporter: &[u8; AUTH_EXPORTER_LEN],
+    nonce: &Nonce,
+    public_key: &PublicKey,
+) -> Vec<u8> {
+    let mut m = Vec::with_capacity(AUTH_DOMAIN.len() + AUTH_EXPORTER_LEN + 64);
+    m.extend_from_slice(AUTH_DOMAIN);
+    m.extend_from_slice(exporter);
+    m.extend_from_slice(nonce);
+    m.extend_from_slice(public_key);
+    m
+}
+
+/// The version field of a `Hello` body, read before the rest so that clients of
+/// another version get [`RefuseReason::VersionMismatch`], whatever else their
+/// `Hello` contains.
+pub fn hello_version(body: &[u8]) -> Option<u16> {
+    match body {
+        [tag::HELLO, a, b, ..] => Some(u16::from_be_bytes([*a, *b])),
+        _ => None,
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Channel {
@@ -55,16 +105,35 @@ pub enum RefuseReason {
     ServerFull,
     /// Malformed or unexpected message.
     Protocol,
-    /// Did not send `Hello` in time.
+    /// Did not complete the handshake in time.
     Timeout,
+    /// Signature missing or invalid.
+    AuthFailed,
+    /// The server failed internally (e.g. its database); try again later.
+    ServerError,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ClientMsg {
-    Hello { version: u16, nickname: String },
-    Join { channel: u32 },
-    SetState { muted: bool, deafened: bool },
-    Chat { target: ChatTarget, text: String },
+    Hello {
+        version: u16,
+        nickname: String,
+        public_key: PublicKey,
+    },
+    Authenticate {
+        signature: Signature,
+    },
+    Join {
+        channel: u32,
+    },
+    SetState {
+        muted: bool,
+        deafened: bool,
+    },
+    Chat {
+        target: ChatTarget,
+        text: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,6 +149,9 @@ pub enum ServerMsg {
     },
     Refused {
         reason: RefuseReason,
+    },
+    Challenge {
+        nonce: Nonce,
     },
     UserJoined(User),
     UserLeft {
@@ -120,6 +192,7 @@ mod tag {
     pub const JOIN: u8 = 0x02;
     pub const SET_STATE: u8 = 0x03;
     pub const CHAT: u8 = 0x04;
+    pub const AUTHENTICATE: u8 = 0x05;
 
     pub const WELCOME: u8 = 0x81;
     pub const REFUSED: u8 = 0x82;
@@ -128,16 +201,26 @@ mod tag {
     pub const USER_MOVED: u8 = 0x85;
     pub const USER_STATE: u8 = 0x86;
     pub const S_CHAT: u8 = 0x87;
+    pub const CHALLENGE: u8 = 0x88;
 }
 
 impl ClientMsg {
     /// Appends one frame (length prefix included) to `out`.
     pub fn encode_frame(&self, out: &mut Vec<u8>) {
         frame(out, |w| match self {
-            Self::Hello { version, nickname } => {
+            Self::Hello {
+                version,
+                nickname,
+                public_key,
+            } => {
                 w.u8(tag::HELLO);
                 w.u16(*version);
                 w.str(nickname);
+                w.bytes(public_key);
+            }
+            Self::Authenticate { signature } => {
+                w.u8(tag::AUTHENTICATE);
+                w.bytes(signature);
             }
             Self::Join { channel } => {
                 w.u8(tag::JOIN);
@@ -163,6 +246,10 @@ impl ClientMsg {
             tag::HELLO => Self::Hello {
                 version: r.u16()?,
                 nickname: r.str()?,
+                public_key: r.array()?,
+            },
+            tag::AUTHENTICATE => Self::Authenticate {
+                signature: r.array()?,
             },
             tag::JOIN => Self::Join { channel: r.u32()? },
             tag::SET_STATE => Self::SetState {
@@ -214,7 +301,13 @@ impl ServerMsg {
                     RefuseReason::ServerFull => 4,
                     RefuseReason::Protocol => 5,
                     RefuseReason::Timeout => 6,
+                    RefuseReason::AuthFailed => 7,
+                    RefuseReason::ServerError => 8,
                 });
+            }
+            Self::Challenge { nonce } => {
+                w.u8(tag::CHALLENGE);
+                w.bytes(nonce);
             }
             Self::UserJoined(u) => {
                 w.u8(tag::USER_JOINED);
@@ -285,9 +378,12 @@ impl ServerMsg {
                     4 => RefuseReason::ServerFull,
                     5 => RefuseReason::Protocol,
                     6 => RefuseReason::Timeout,
+                    7 => RefuseReason::AuthFailed,
+                    8 => RefuseReason::ServerError,
                     _ => return Err(ControlError::InvalidValue),
                 },
             },
+            tag::CHALLENGE => Self::Challenge { nonce: r.array()? },
             tag::USER_JOINED => Self::UserJoined(r.user()?),
             tag::USER_LEFT => Self::UserLeft { user: r.u32()? },
             tag::USER_MOVED => Self::UserMoved {
@@ -377,6 +473,10 @@ impl Writer<'_> {
         self.u16(len_u16(s.len()));
         self.0.extend_from_slice(s.as_bytes());
     }
+    /// Fixed-size field: no length prefix.
+    fn bytes(&mut self, b: &[u8]) {
+        self.0.extend_from_slice(b);
+    }
     fn target(&mut self, t: ChatTarget) {
         self.u8(match t {
             ChatTarget::Server => 0,
@@ -422,6 +522,9 @@ impl Reader<'_> {
             1 => Ok(true),
             _ => Err(ControlError::InvalidValue),
         }
+    }
+    fn array<const N: usize>(&mut self) -> Result<[u8; N], ControlError> {
+        Ok(self.take(N)?.try_into().expect("N bytes"))
     }
     fn str(&mut self) -> Result<String, ControlError> {
         let n = usize::from(self.u16()?);
@@ -479,7 +582,9 @@ mod tests {
             ClientMsg::Hello {
                 version: CONTROL_VERSION,
                 nickname: "Алихан".into(),
+                public_key: [7; 32],
             },
+            ClientMsg::Authenticate { signature: [9; 64] },
             ClientMsg::Join { channel: 7 },
             ClientMsg::SetState {
                 muted: true,
@@ -518,6 +623,10 @@ mod tests {
             ServerMsg::Refused {
                 reason: RefuseReason::NicknameTaken,
             },
+            ServerMsg::Refused {
+                reason: RefuseReason::AuthFailed,
+            },
+            ServerMsg::Challenge { nonce: [5; 32] },
             ServerMsg::UserJoined(user(9, "x")),
             ServerMsg::UserLeft { user: 9 },
             ServerMsg::UserMoved {
@@ -565,19 +674,53 @@ mod tests {
         );
         // String longer than the body.
         assert_eq!(
-            ClientMsg::decode(&[0x01, 0, 1, 0, 9, b'a']),
+            ClientMsg::decode(&[0x01, 0, 2, 0, 9, b'a']),
             Err(ControlError::Truncated)
         );
         // Invalid UTF-8.
+        let mut bad = vec![0x01, 0, 2, 0, 1, 0xFF];
+        bad.extend_from_slice(&[0; 32]);
+        assert_eq!(ClientMsg::decode(&bad), Err(ControlError::InvalidValue));
+        // Version 1 Hello (no public key) is truncated for the full decoder...
         assert_eq!(
-            ClientMsg::decode(&[0x01, 0, 1, 0, 1, 0xFF]),
-            Err(ControlError::InvalidValue)
+            ClientMsg::decode(&[0x01, 0, 1, 0, 1, b'a']),
+            Err(ControlError::Truncated)
+        );
+        // Short signature.
+        assert_eq!(
+            ClientMsg::decode(&[0x05, 1, 2, 3]),
+            Err(ControlError::Truncated)
         );
         // A huge list count with no items is truncated, not a huge allocation.
         assert_eq!(
             ServerMsg::decode(&[0x81, 0, 1, 0, 0, 0, 1, 0, 0, 0xFF, 0xFF]),
             Err(ControlError::Truncated)
         );
+    }
+
+    #[test]
+    fn hello_version_is_read_from_any_hello() {
+        // ...but its version is still visible, so it can be refused as a mismatch.
+        assert_eq!(hello_version(&[0x01, 0, 1, 0, 1, b'a']), Some(1));
+        let mut out = Vec::new();
+        ClientMsg::Hello {
+            version: CONTROL_VERSION,
+            nickname: "x".into(),
+            public_key: [0; 32],
+        }
+        .encode_frame(&mut out);
+        assert_eq!(hello_version(&out[4..]), Some(CONTROL_VERSION));
+        assert_eq!(hello_version(&[0x02, 0, 2]), None);
+        assert_eq!(hello_version(&[0x01, 0]), None);
+    }
+
+    #[test]
+    fn auth_message_binds_every_input() {
+        let m = auth_message(&[1; 32], &[2; 32], &[3; 32]);
+        assert!(m.starts_with(b"teamsay/1 client-auth\0"));
+        assert_ne!(m, auth_message(&[9; 32], &[2; 32], &[3; 32]));
+        assert_ne!(m, auth_message(&[1; 32], &[9; 32], &[3; 32]));
+        assert_ne!(m, auth_message(&[1; 32], &[2; 32], &[9; 32]));
     }
 
     #[test]

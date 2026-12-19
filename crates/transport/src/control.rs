@@ -38,31 +38,51 @@ pub struct Welcome {
     pub users: Vec<teamsay_protocol::control::User>,
 }
 
-/// Opens the control stream and introduces the client. Returns the stream halves
-/// for later messages and the server's `Welcome`.
+/// Opens the control stream, introduces the client and proves its identity
+/// (ADR-0009). Returns the stream halves for later messages and the server's
+/// `Welcome`.
 pub async fn hello(
     conn: &quinn::Connection,
     nickname: &str,
+    key: &crate::auth::ClientKey,
 ) -> Result<(SendStream, RecvStream, Welcome), TransportError> {
     use teamsay_protocol::control::{CONTROL_VERSION, ClientMsg, ServerMsg};
 
+    let deadline = tokio::time::Instant::now() + crate::HANDSHAKE_TIMEOUT;
     let (mut send, mut recv) = conn.open_bi().await?;
     let mut frame = Vec::new();
     ClientMsg::Hello {
         version: CONTROL_VERSION,
         nickname: nickname.to_owned(),
+        public_key: key.public_key(),
     }
     .encode_frame(&mut frame);
     write_frames(&mut send, &frame).await?;
 
     let mut body = Vec::new();
-    let got = tokio::time::timeout(crate::HANDSHAKE_TIMEOUT, read_frame(&mut recv, &mut body))
-        .await
-        .map_err(|_| TransportError::HandshakeTimeout)??;
-    if !got {
-        return Err(TransportError::UnexpectedMessage);
+    let next = async |recv: &mut RecvStream, body: &mut Vec<u8>| {
+        let got = tokio::time::timeout_at(deadline, read_frame(recv, body))
+            .await
+            .map_err(|_| TransportError::HandshakeTimeout)??;
+        if !got {
+            return Err(TransportError::UnexpectedMessage);
+        }
+        Ok(ServerMsg::decode(body)?)
+    };
+    let nonce = match next(&mut recv, &mut body).await? {
+        ServerMsg::Challenge { nonce } => nonce,
+        ServerMsg::Refused { reason } => return Err(TransportError::Refused(reason)),
+        _ => return Err(TransportError::UnexpectedMessage),
+    };
+    let exporter = crate::auth::exporter(conn)?;
+    frame.clear();
+    ClientMsg::Authenticate {
+        signature: key.sign_challenge(&exporter, &nonce),
     }
-    match ServerMsg::decode(&body)? {
+    .encode_frame(&mut frame);
+    write_frames(&mut send, &frame).await?;
+
+    match next(&mut recv, &mut body).await? {
         ServerMsg::Welcome {
             version: CONTROL_VERSION,
             user_id,

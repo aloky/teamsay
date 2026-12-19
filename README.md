@@ -12,15 +12,18 @@ P0 (technical spike) in progress. Done so far:
 
 - `crates/protocol` — voice datagrams, control messages: nickname, channels, users, chat
   ([ADR-0005](docs/adr/0005-control-protocol.md)).
-- `crates/transport` — QUIC (Quinn), TLS 1.3, pinned server certificate.
+- `crates/transport` — QUIC (Quinn), TLS 1.3, pinned server certificate, client identity
+  keys and challenge signatures.
 - `crates/audio` — capture, resampling, Opus, jitter buffer, mixer, playback.
 - `crates/session` — client engine: encoder/playout threads, push-to-talk, network session.
 - `apps/desktop` — the client: TeamSpeak-like layout (server tree, info panel, chat, status
   bar) in the style of [docs/design.md](docs/design.md); settings and bookmarks in
   `%APPDATA%\TeamSay\client.cfg`. Memory: [ADR-0006](docs/adr/0006-client-memory.md).
 - `apps/server` — QUIC voice relay with channels, nicknames, chat and mute/deafen state
-  ([ADR-0003](docs/adr/0003-p0-relay.md)). **No authentication yet**: do not expose it
-  publicly.
+  ([ADR-0003](docs/adr/0003-p0-relay.md)). Users sign in with an Ed25519 key kept in the
+  Windows credential store and keep their id in the server's SQLite database
+  ([ADR-0009](docs/adr/0009-client-identity.md)). **No server password or permissions
+  yet**: do not expose it publicly.
 - `apps/spike` — console voice client, mouth-to-ear latency test
   ([ADR-0004](docs/adr/0004-p0-audio-pipeline.md)) and voice path benchmark with virtual
   devices and network impairment ([ADR-0008](docs/adr/0008-p0-measurements.md)).

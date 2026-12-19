@@ -13,6 +13,9 @@ control messages on a reliable stream and no voice before the user has joined a 
   `Hello { version, nickname }`. The server answers `Welcome { version, user_id,
   server_name, channels, users }` or `Refused { reason }` and closes. Until `Welcome`,
   voice datagrams of that connection are dropped. `Hello` must arrive within 5 s.
+  *Version 2* ([ADR-0009](0009-client-identity.md)) adds the public key to `Hello` and a
+  `Challenge` / `Authenticate` exchange before `Welcome`; the whole handshake must
+  finish within 5 s, and `user_id` is persistent per key.
 - Framing: `len: u32 BE` + body (`tag: u8` + fields), at most 64 KiB
   (`MAX_CONTROL_FRAME_SIZE`). Integers big-endian, `bool` 0/1, strings `u16` length +
   UTF-8, lists `u16` count + items. Trailing bytes, unknown tags and invalid values are

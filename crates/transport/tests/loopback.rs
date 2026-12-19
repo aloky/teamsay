@@ -76,3 +76,35 @@ async fn wrong_fingerprint_is_rejected() {
         "expected a TLS failure, got {err:?}"
     );
 }
+
+/// The authentication binding (ADR-0009) relies on both ends deriving the same
+/// exporter value, and on every connection deriving a different one.
+#[tokio::test]
+async fn tls_exporter_matches_per_connection() {
+    use teamsay_transport::auth::exporter;
+
+    let (server, pin) = start_server();
+    let addr = server.local_addr().unwrap();
+    let srv = tokio::spawn(async move {
+        let mut values = Vec::new();
+        for _ in 0..2 {
+            let conn = accept(server.accept().await.unwrap()).await.unwrap();
+            values.push(exporter(&conn).unwrap());
+            // Keep it open until the client has read its own value.
+            let c = conn.clone();
+            tokio::spawn(async move { c.closed().await });
+        }
+        values
+    });
+    let client = client_endpoint(localhost()).unwrap();
+    let mut mine = Vec::new();
+    let mut conns = Vec::new();
+    for _ in 0..2 {
+        let conn = connect(&client, addr, "localhost", pin).await.unwrap();
+        mine.push(exporter(&conn).unwrap());
+        conns.push(conn);
+    }
+    let theirs = srv.await.unwrap();
+    assert_eq!(mine, theirs);
+    assert_ne!(mine[0], mine[1]);
+}

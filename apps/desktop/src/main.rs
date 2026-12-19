@@ -15,6 +15,7 @@
 mod app;
 mod config;
 mod gl;
+mod identity;
 mod platform;
 mod single;
 mod theme;

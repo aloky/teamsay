@@ -6,7 +6,10 @@
 //!   trusts it only by an explicitly pinned SHA-256 fingerprint (TOFU). Certificate
 //!   verification is never disabled: the pinned certificate must match and the
 //!   handshake signature is checked against it.
+//! - Clients prove an Ed25519 identity by signing a server challenge bound to the TLS
+//!   session ([`auth`], ADR-0009).
 
+pub mod auth;
 pub mod control;
 mod endpoint;
 mod identity;
@@ -61,4 +64,6 @@ pub enum TransportError {
     UnexpectedMessage,
     #[error("invalid control message: {0}")]
     Control(#[from] teamsay_protocol::control::ControlError),
+    #[error("identity key: {0}")]
+    Key(String),
 }

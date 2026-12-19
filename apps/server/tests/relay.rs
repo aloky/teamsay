@@ -8,7 +8,9 @@ use bytes::Bytes;
 use teamsay_protocol::control::{ChatTarget, ClientMsg, RefuseReason, ServerMsg};
 use teamsay_protocol::voice::{ClientVoice, ServerVoice};
 use teamsay_server::relay::{Relay, RelayConfig};
+use teamsay_server::store::Store;
 use teamsay_transport::TransportError;
+use teamsay_transport::auth::ClientKey;
 use teamsay_transport::control::{Welcome, hello, read_frame, write_frames};
 use teamsay_transport::quinn::{Connection, RecvStream, SendStream};
 use teamsay_transport::{Fingerprint, ServerIdentity};
@@ -33,7 +35,7 @@ const RAID: u32 = 2;
 fn start(cfg: RelayConfig) -> Server {
     let id = ServerIdentity::generate(vec!["localhost".into()]).unwrap();
     let ep = teamsay_transport::server_endpoint("127.0.0.1:0".parse().unwrap(), &id).unwrap();
-    let relay = Relay::new(cfg);
+    let relay = Relay::new(cfg, Store::open_in_memory().unwrap());
     let server = Server {
         addr: ep.local_addr().unwrap(),
         pin: id.fingerprint(),
@@ -93,8 +95,12 @@ impl Client {
 }
 
 async fn join(s: &Server, nick: &str) -> Client {
+    join_as(s, nick, &ClientKey::ephemeral().unwrap()).await
+}
+
+async fn join_as(s: &Server, nick: &str, key: &ClientKey) -> Client {
     let conn = connect(s).await;
-    let (send, recv, welcome) = hello(&conn, nick).await.unwrap();
+    let (send, recv, welcome) = hello(&conn, nick, key).await.unwrap();
     Client {
         conn,
         send,
@@ -171,7 +177,7 @@ async fn refuses_taken_and_invalid_nicknames() {
         ("a\u{1b}b", RefuseReason::NicknameInvalid),
     ] {
         let conn = connect(&s).await;
-        match hello(&conn, nick).await {
+        match hello(&conn, nick, &ClientKey::ephemeral().unwrap()).await {
             Err(TransportError::Refused(r)) => assert_eq!(r, reason, "{nick:?}"),
             other => panic!("{nick:?}: expected refusal, got {:?}", other.map(|v| v.2)),
         }
@@ -360,4 +366,93 @@ async fn refuses_connections_beyond_capacity() {
             .is_err()
     );
     assert_eq!(s.relay.peer_count(), 1);
+}
+
+/// Sends one frame and reads the server's answer, for handshakes built by hand.
+async fn exchange(send: &mut SendStream, recv: &mut RecvStream, msg: &ClientMsg) -> ServerMsg {
+    let mut f = Vec::new();
+    msg.encode_frame(&mut f);
+    write_frames(send, &f).await.unwrap();
+    let mut body = Vec::new();
+    assert!(read_frame(recv, &mut body).await.unwrap());
+    ServerMsg::decode(&body).unwrap()
+}
+
+#[tokio::test]
+async fn same_key_keeps_its_id_and_a_new_session_replaces_the_old() {
+    let s = start(config());
+    let key = ClientKey::ephemeral().unwrap();
+    let a = join_as(&s, "Айдин", &key).await;
+    let mut b = join(&s, "Ерлан").await;
+    assert_ne!(a.id(), b.id());
+
+    // Same identity again (e.g. reconnect after a dead connection), new nickname.
+    let a2 = join_as(&s, "Айдин-2", &key).await;
+    assert_eq!(a2.id(), a.id());
+    tokio::time::timeout(Duration::from_secs(1), a.conn.closed())
+        .await
+        .expect("old session is closed");
+    b.expect(|e| *e == ServerMsg::UserLeft { user: a.id() })
+        .await;
+    let joined = b.expect(|e| matches!(e, ServerMsg::UserJoined(_))).await;
+    assert!(
+        matches!(joined, ServerMsg::UserJoined(u) if u.id == a.id() && u.nickname == "Айдин-2")
+    );
+    wait_peers(&s, 2).await;
+    // The old session ending must not remove the new one.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(s.relay.peer_count(), 2);
+}
+
+#[tokio::test]
+async fn invalid_signatures_are_refused() {
+    let s = start(config());
+    let key = ClientKey::ephemeral().unwrap();
+    let other = ClientKey::ephemeral().unwrap();
+    // (whose key is claimed, who signs, which TLS exporter is signed)
+    for (claimed, signer, wrong_session) in [(&key, &key, true), (&key, &other, false)] {
+        let conn = connect(&s).await;
+        let (mut send, mut recv) = conn.open_bi().await.unwrap();
+        let hello = ClientMsg::Hello {
+            version: teamsay_protocol::control::CONTROL_VERSION,
+            nickname: "mallory".into(),
+            public_key: claimed.public_key(),
+        };
+        let ServerMsg::Challenge { nonce } = exchange(&mut send, &mut recv, &hello).await else {
+            panic!("expected a challenge");
+        };
+        let exporter = if wrong_session {
+            [0; 32]
+        } else {
+            teamsay_transport::auth::exporter(&conn).unwrap()
+        };
+        let auth = ClientMsg::Authenticate {
+            signature: signer.sign_challenge(&exporter, &nonce),
+        };
+        assert_eq!(
+            exchange(&mut send, &mut recv, &auth).await,
+            ServerMsg::Refused {
+                reason: RefuseReason::AuthFailed
+            }
+        );
+    }
+    assert_eq!(s.relay.peer_count(), 0);
+}
+
+#[tokio::test]
+async fn other_protocol_versions_are_refused_as_mismatch() {
+    let s = start(config());
+    let conn = connect(&s).await;
+    let (mut send, mut recv) = conn.open_bi().await.unwrap();
+    // A version 1 Hello: tag, version, nickname, no public key.
+    let v1 = [0, 0, 0, 6, 0x01, 0, 1, 0, 1, b'a'];
+    write_frames(&mut send, &v1).await.unwrap();
+    let mut body = Vec::new();
+    assert!(read_frame(&mut recv, &mut body).await.unwrap());
+    assert_eq!(
+        ServerMsg::decode(&body).unwrap(),
+        ServerMsg::Refused {
+            reason: RefuseReason::VersionMismatch
+        }
+    );
 }

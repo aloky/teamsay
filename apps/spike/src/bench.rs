@@ -77,7 +77,8 @@ pub async fn run(server: SocketAddr, pin: Fingerprint, args: BenchArgs) -> anyho
         let conn = teamsay_transport::connect(&ep, target, "teamsay", pin)
             .await
             .with_context(|| format!("cannot connect to {target}"))?;
-        let (send, recv, welcome) = teamsay_transport::control::hello(&conn, &nick)
+        let key = teamsay_transport::auth::ClientKey::ephemeral()?;
+        let (send, recv, welcome) = teamsay_transport::control::hello(&conn, &nick, &key)
             .await
             .with_context(|| format!("server refused {nick:?}"))?;
         anyhow::Ok((ep, conn, (send, recv), welcome))

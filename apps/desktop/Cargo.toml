@@ -35,6 +35,7 @@ teamsay-session = { path = "../../crates/session" }
 # Runtime for the network task (one worker) and the single-instance pipe.
 tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util"] }
 anyhow = "1"
+keyring = { version = "3.6.3", features = ["windows-native"] }
 
 [target.'cfg(windows)'.dependencies]
 # EmptyWorkingSet after closing the window; already in the tree through arboard.
