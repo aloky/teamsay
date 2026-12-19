@@ -13,7 +13,8 @@ publish = false
 # Shared crates live in teamsay-client (ADR-0002), pinned to a commit.
 # For local work across both repos, override with a `[patch]` in
 # .cargo/config.toml pointing at ../teamsay-client (not committed).
-teamsay-protocol = { git = "https://github.com/aloky/teamsay-client.git", rev = "c8ca302a41094b63044299c1e11efc358b15d661" }
+teamsay-protocol = { git = "https://github.com/aloky/teamsay-client.git", rev = "25e51d79142770f6e44fbbf1064129b1d3b752a2" }
+teamsay-transport = { git = "https://github.com/aloky/teamsay-client.git", rev = "25e51d79142770f6e44fbbf1064129b1d3b752a2" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
