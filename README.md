@@ -14,6 +14,8 @@ P0 (technical spike) in progress. Done so far:
 - `crates/transport` — QUIC (Quinn), TLS 1.3, pinned server certificate.
 - `crates/audio` — capture, resampling, Opus, jitter buffer, mixer, playback.
 - `apps/spike` — console voice client with push-to-talk ([ADR-0004](docs/adr/0004-p0-audio-pipeline.md)).
+- `apps/desktop` — GUI prototype (egui) with demo data, not yet connected to audio or
+  network. Visual style: [docs/design.md](docs/design.md).
 
 ## Try it
 
@@ -23,6 +25,12 @@ cargo run --release -p teamsay-spike -- devices
 cargo run --release -p teamsay-spike -- local --open
 # Through a server (see teamsay-server README for the fingerprint):
 cargo run --release -p teamsay-spike -- connect 127.0.0.1:7443 <fingerprint> --ptt CapsLock
+```
+
+GUI prototype (hold Space or the round button to "talk"; click a channel to join it):
+
+```sh
+cargo run --release -p teamsay-desktop
 ```
 
 Options: `--ptt KEY` (CapsLock, LAlt, Grave, F13, V, Mouse4, Mouse5, ...) or `--open`,

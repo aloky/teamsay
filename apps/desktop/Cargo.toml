@@ -1,0 +1,29 @@
+[package]
+name = "teamsay-desktop"
+description = "Team Say desktop client (egui)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "teamsay"
+path = "src/main.rs"
+
+[dependencies]
+# Native GUI without WebView (PRD §7). glow instead of the default wgpu backend:
+# smaller binary and lower idle memory (PRD §13: ≤ 150 MiB).
+eframe = { version = "0.38", default-features = false, features = [
+    "accesskit",
+    "clipboard",
+    "default_fonts",
+    "glow",
+    "wayland",
+    "x11",
+] }
+# Filled Phosphor icons (MIT), closest open match to the SF Symbols in novo-auto.
+egui-phosphor = { version = "0.15", default-features = false, features = ["fill", "bold"] }
+
+[lints]
+workspace = true
