@@ -5,7 +5,7 @@ Self-hosted voice server for Team Say. Requirements and shared protocol live in
 `crates/protocol`); see [docs/adr/0002-repository-split.md](docs/adr/0002-repository-split.md).
 
 ## Build
-Clone `teamsay-client` next to this repository (`../teamsay-client`), then:
+Shared crates are fetched from `teamsay-client` at the commit pinned in `Cargo.toml`.
 
 ```sh
 cargo test --workspace

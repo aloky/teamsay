@@ -10,9 +10,10 @@ license = "UNLICENSED"
 publish = false
 
 [workspace.dependencies]
-# Shared crates live in teamsay-client (ADR-0002). Local path until the client
-# repository has a pushed commit; then switch to `git = ..., rev = "<sha>"`.
-teamsay-protocol = { path = "../teamsay-client/crates/protocol" }
+# Shared crates live in teamsay-client (ADR-0002), pinned to a commit.
+# For local work across both repos, override with a `[patch]` in
+# .cargo/config.toml pointing at ../teamsay-client (not committed).
+teamsay-protocol = { git = "https://github.com/aloky/teamsay-client.git", rev = "c8ca302a41094b63044299c1e11efc358b15d661" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

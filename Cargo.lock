@@ -5,6 +5,7 @@ version = 4
 [[package]]
 name = "teamsay-protocol"
 version = "0.1.0"
+source = "git+https://github.com/aloky/teamsay-client.git?rev=c8ca302a41094b63044299c1e11efc358b15d661#c8ca302a41094b63044299c1e11efc358b15d661"
 
 [[package]]
 name = "teamsay-server"
