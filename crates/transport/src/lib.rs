@@ -2,10 +2,11 @@
 //!
 //! - QUIC (Quinn) on one UDP port; voice as DATAGRAM frames, control on streams.
 //! - TLS 1.3 only, ALPN `teamsay/1`.
-//! - The server presents a self-signed certificate created on first start; the client
-//!   trusts it only by an explicitly pinned SHA-256 fingerprint (TOFU). Certificate
-//!   verification is never disabled: the pinned certificate must match and the
-//!   handshake signature is checked against it.
+//! - The server presents a self-signed certificate created on first start. The client
+//!   remembers its SHA-256 fingerprint on the first connection and from then on accepts
+//!   only that certificate (trust on first use, ADR-0010); a fingerprint can also be
+//!   pinned up front. The handshake signature is always checked against the presented
+//!   certificate.
 //! - Clients prove an Ed25519 identity by signing a server challenge bound to the TLS
 //!   session ([`auth`], ADR-0009).
 
@@ -15,9 +16,10 @@ mod endpoint;
 mod identity;
 mod verify;
 
-pub use endpoint::{accept, client_endpoint, connect, server_endpoint};
+pub use endpoint::{accept, client_endpoint, connect, connect_trusting, server_endpoint};
 pub use identity::{Fingerprint, ServerIdentity};
 pub use quinn;
+pub use verify::Trust;
 
 use std::time::Duration;
 
@@ -66,4 +68,11 @@ pub enum TransportError {
     Control(#[from] teamsay_protocol::control::ControlError),
     #[error("identity key: {0}")]
     Key(String),
+    /// The server presented another certificate than the remembered one: a new
+    /// server certificate, or someone in between (PRD §10).
+    #[error("server certificate changed: expected {expected}, presented {presented}")]
+    CertificateChanged {
+        expected: Fingerprint,
+        presented: Fingerprint,
+    },
 }

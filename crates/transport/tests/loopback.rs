@@ -56,7 +56,7 @@ async fn datagrams_flow_both_ways_with_pinned_certificate() {
 
 #[tokio::test]
 async fn wrong_fingerprint_is_rejected() {
-    let (server, _pin) = start_server();
+    let (server, real) = start_server();
     let addr = server.local_addr().unwrap();
     tokio::spawn(async move {
         if let Some(inc) = server.accept().await {
@@ -71,10 +71,42 @@ async fn wrong_fingerprint_is_rejected() {
     let err = connect(&client, addr, "localhost", other)
         .await
         .unwrap_err();
-    assert!(
-        matches!(err, TransportError::Connection(_)),
-        "expected a TLS failure, got {err:?}"
-    );
+    // The caller learns both values, to warn the user (PRD §10).
+    match err {
+        TransportError::CertificateChanged {
+            expected,
+            presented,
+        } => {
+            assert_eq!(expected, other);
+            assert_eq!(presented, real);
+        }
+        other => panic!("expected CertificateChanged, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn first_use_reports_the_servers_fingerprint() {
+    use teamsay_transport::{Trust, connect_trusting};
+
+    let (server, real) = start_server();
+    let addr = server.local_addr().unwrap();
+    tokio::spawn(async move {
+        while let Some(inc) = server.accept().await {
+            if let Ok(c) = accept(inc).await {
+                tokio::spawn(async move { c.closed().await });
+            }
+        }
+    });
+    let client = client_endpoint(localhost()).unwrap();
+    let (_c, fp) = connect_trusting(&client, addr, "localhost", Trust::FirstUse)
+        .await
+        .unwrap();
+    assert_eq!(fp, real);
+    // Remembered, it pins: the same server is accepted again.
+    let (_c2, again) = connect_trusting(&client, addr, "localhost", Trust::Pinned(fp))
+        .await
+        .unwrap();
+    assert_eq!(again, real);
 }
 
 /// The authentication binding (ADR-0009) relies on both ends deriving the same

@@ -8,10 +8,10 @@ use std::sync::mpsc::Receiver;
 use bytes::Bytes;
 use teamsay_protocol::control::{ClientMsg, ServerMsg};
 use teamsay_protocol::voice::{ClientVoice, SERVER_HEADER_LEN, ServerVoice};
-use teamsay_transport::Fingerprint;
 use teamsay_transport::auth::ClientKey;
 use teamsay_transport::control::{Welcome, read_frame, write_frames};
 use teamsay_transport::quinn::{Connection, RecvStream, SendStream};
+use teamsay_transport::{Fingerprint, Trust};
 
 use crate::pipeline::{Incoming, Outgoing, Stats};
 
@@ -30,6 +30,8 @@ pub type Wake = Arc<dyn Fn() + Send + Sync>;
 pub struct Link {
     pub welcome: Welcome,
     pub conn: Connection,
+    /// The server certificate's fingerprint, to remember on first use.
+    pub fingerprint: Fingerprint,
     commands: tokio::sync::mpsc::UnboundedSender<ClientMsg>,
     /// For the audio encoder.
     pub outgoing: tokio::sync::mpsc::Sender<Outgoing>,
@@ -40,12 +42,12 @@ pub struct Link {
 }
 
 impl Link {
-    /// Resolves `address` (`host:port`, port 7443 if omitted), connects with the
-    /// pinned certificate, introduces the user and proves its identity with `key`.
-    /// Runs on a Tokio runtime.
+    /// Resolves `address` (`host:port`, port 7443 if omitted), connects trusting the
+    /// server certificate as `trust` says, introduces the user and proves its
+    /// identity with `key`. Runs on a Tokio runtime.
     pub async fn connect(
         address: &str,
-        pin: Fingerprint,
+        trust: Trust,
         nickname: &str,
         key: &ClientKey,
         stats: Arc<Stats>,
@@ -59,7 +61,8 @@ impl Link {
         };
         let endpoint = teamsay_transport::client_endpoint(bind)?;
         let host = address.rsplit_once(':').map_or(address, |(h, _)| h);
-        let conn = teamsay_transport::connect(&endpoint, addr, host, pin).await?;
+        let (conn, fingerprint) =
+            teamsay_transport::connect_trusting(&endpoint, addr, host, trust).await?;
         let (send, recv, welcome) = teamsay_transport::control::hello(&conn, nickname, key).await?;
 
         let (commands, cmd_rx) = tokio::sync::mpsc::unbounded_channel();
@@ -80,6 +83,7 @@ impl Link {
         Ok(Self {
             welcome,
             conn,
+            fingerprint,
             commands,
             outgoing,
             incoming: Some(in_rx),
@@ -98,17 +102,27 @@ impl Link {
     }
 }
 
-async fn resolve(address: &str) -> anyhow::Result<SocketAddr> {
+/// `address` with the default port added if it has none, host in lower case: the key
+/// under which a server's certificate fingerprint is remembered.
+pub fn server_key(address: &str) -> String {
     let address = address.trim();
     let with_port = if address.parse::<SocketAddr>().is_ok() || has_port(address) {
         address.to_owned()
+    } else if address.contains(':') && !address.starts_with('[') {
+        // Bare IPv6 address.
+        format!("[{address}]:{}", teamsay_transport::DEFAULT_PORT)
     } else {
         format!("{address}:{}", teamsay_transport::DEFAULT_PORT)
     };
+    with_port.to_lowercase()
+}
+
+async fn resolve(address: &str) -> anyhow::Result<SocketAddr> {
+    let with_port = server_key(address);
     tokio::net::lookup_host(&with_port)
         .await?
         .next()
-        .ok_or_else(|| anyhow::anyhow!("address {address} not found"))
+        .ok_or_else(|| anyhow::anyhow!("address {} not found", address.trim()))
 }
 
 /// `host:port` with a numeric port (a bare IPv6 address has colons but no port).
@@ -210,7 +224,16 @@ async fn read_control(
 
 #[cfg(test)]
 mod tests {
-    use super::has_port;
+    use super::{has_port, server_key};
+
+    #[test]
+    fn server_keys_are_normalised() {
+        assert_eq!(server_key(" Example.ORG "), "example.org:7443");
+        assert_eq!(server_key("example.org:7443"), "example.org:7443");
+        assert_eq!(server_key("10.0.0.1:9000"), "10.0.0.1:9000");
+        assert_eq!(server_key("::1"), "[::1]:7443");
+        assert_eq!(server_key("[::1]:7443"), "[::1]:7443");
+    }
 
     #[test]
     fn detects_ports() {

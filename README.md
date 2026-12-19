@@ -33,7 +33,7 @@ P0 (technical spike) in progress. Done so far:
 ```sh
 cargo run --release -p teamsay-server -- serve --bind 0.0.0.0:7443 --data-dir data \
     --server-name "Our team" --channel "Лобби" --channel "Рейд" --channel "AFK"
-cargo run --release -p teamsay-server -- fingerprint --data-dir data   # value clients confirm
+cargo run --release -p teamsay-server -- fingerprint --data-dir data   # to pin it up front, optional
 cargo run --release -p teamsay-server --example relay_probe -- 127.0.0.1:7443 <fingerprint> 30
 ```
 
@@ -55,8 +55,12 @@ Desktop client (menu "Подключения → Подключиться…", o
 
 ```sh
 cargo run --release -p teamsay-desktop
-cargo run --release -p teamsay-desktop -- --connect example.org:7443 <fingerprint> --nick Name
+cargo run --release -p teamsay-desktop -- --connect example.org:7443 --nick Name
 ```
+
+The first connection to a server remembers its certificate; if it changes later, the
+client stops and warns ([ADR-0010](docs/adr/0010-server-trust-on-first-use.md)). A
+fingerprint can still be given up front to pin it from the start.
 
 Double-click a channel to join it. Push-to-talk key and devices: "Настройки → Звук".
 

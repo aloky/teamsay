@@ -16,11 +16,12 @@ use teamsay_protocol::control::{
     Channel, ChatTarget, ClientMsg, ServerMsg, User, validate_chat, validate_nickname,
 };
 use teamsay_session::audio::{Audio, AudioSettings, Shared};
-use teamsay_session::link::{Event, Link, Wake};
+use teamsay_session::link::{Event, Link, Wake, server_key};
 use teamsay_session::ptt::PttKey;
-use teamsay_transport::Fingerprint;
+use teamsay_transport::{Fingerprint, Trust};
 
 use crate::config::{Bookmark, Config};
+use crate::known::KnownServers;
 use crate::theme::{bold, c, regular, semibold, size};
 use crate::widgets::{self, glyph, secondary, title};
 
@@ -91,6 +92,9 @@ enum Conn {
     Idle,
     Connecting {
         address: String,
+        /// What was asked for, to retry after trusting a changed certificate.
+        bookmark: Bookmark,
+        first_use: bool,
         result: Receiver<anyhow::Result<Link>>,
     },
     Online(Box<Online>),
@@ -105,6 +109,13 @@ struct ConnectForm {
     save: bool,
     name: String,
     error: Option<String>,
+}
+
+/// The server presented another certificate than the remembered one (PRD §10).
+struct CertChanged {
+    bookmark: Bookmark,
+    expected: Fingerprint,
+    presented: Fingerprint,
 }
 
 struct SettingsForm {
@@ -148,6 +159,8 @@ pub struct App {
     actions: Vec<Action>,
     /// Loaded on the first connect.
     identity: Option<crate::identity::Identity>,
+    known: KnownServers,
+    cert_changed: Option<CertChanged>,
 }
 
 impl App {
@@ -181,6 +194,8 @@ impl App {
             settings: None,
             actions: Vec::new(),
             identity: None,
+            known: KnownServers::load(),
+            cert_changed: None,
         }
     }
 
@@ -249,12 +264,21 @@ impl App {
     // ----- connection -----
 
     fn start_connect(&mut self, b: Bookmark) {
-        let pin: Fingerprint = match b.fingerprint.trim().parse() {
-            Ok(p) => p,
-            Err(_) => {
-                self.connect.error = Some("Неверный отпечаток сертификата".into());
-                self.connect.open = true;
-                return;
+        // A fingerprint given by hand pins; otherwise the one remembered from the
+        // first connection; otherwise this is the first connection (ADR-0010).
+        let key = server_key(&b.address);
+        let trust = if b.fingerprint.trim().is_empty() {
+            self.known.get(&key).map_or(Trust::FirstUse, Trust::Pinned)
+        } else {
+            match b.fingerprint.trim().parse() {
+                Ok(p) => Trust::Pinned(p),
+                Err(_) => {
+                    self.connect.address = b.address;
+                    self.connect.fingerprint = b.fingerprint;
+                    self.connect.error = Some("Неверный отпечаток сертификата".into());
+                    self.connect.open = true;
+                    return;
+                }
             }
         };
         let Some(nickname) = validate_nickname(&self.cfg.nickname) else {
@@ -284,13 +308,15 @@ impl App {
         let address = b.address.trim().to_owned();
         let addr = address.clone();
         self.rt.spawn(async move {
-            let r = Link::connect(&addr, pin, &nickname, &key, stats, wake).await;
+            let r = Link::connect(&addr, trust, &nickname, &key, stats, wake).await;
             let _ = tx.send(r);
             done();
         });
         self.info(format!("Подключение к {address}…"));
         self.conn = Conn::Connecting {
             address,
+            bookmark: b,
+            first_use: trust == Trust::FirstUse,
             result: rx,
         };
     }
@@ -391,13 +417,45 @@ impl App {
     /// Applies results and events that arrived since the last call. Called before
     /// each frame and, while the window is closed, whenever the network wakes us.
     pub fn poll(&mut self) {
-        if let Conn::Connecting { result, address } = &self.conn {
+        if let Conn::Connecting {
+            result,
+            address,
+            bookmark,
+            first_use,
+        } = &self.conn
+        {
             match result.try_recv() {
                 Ok(Ok(link)) => {
-                    let address = address.clone();
+                    let (address, first_use) = (address.clone(), *first_use);
+                    let key = server_key(&address);
+                    if self.known.get(&key) != Some(link.fingerprint) {
+                        if let Err(e) = self.known.remember(&key, link.fingerprint) {
+                            self.error(format!("Не удалось сохранить отпечаток сервера: {e}"));
+                        }
+                    }
+                    if first_use {
+                        self.info(format!(
+                            "Новый сервер: сертификат запомнен ({})",
+                            short_fp(&link.fingerprint)
+                        ));
+                    }
                     self.on_connected(link, address);
                 }
                 Ok(Err(e)) => {
+                    if let Some(teamsay_transport::TransportError::CertificateChanged {
+                        expected,
+                        presented,
+                    }) = e.downcast_ref()
+                    {
+                        self.cert_changed = Some(CertChanged {
+                            bookmark: bookmark.clone(),
+                            expected: *expected,
+                            presented: *presented,
+                        });
+                        self.conn = Conn::Idle;
+                        self.error("Сертификат сервера изменился — подключение остановлено".into());
+                        return;
+                    }
                     let msg = connect_error(&e);
                     self.conn = Conn::Idle;
                     self.error(format!("Не удалось подключиться: {msg}"));
@@ -626,6 +684,11 @@ impl App {
     }
 }
 
+/// First four bytes of a fingerprint, enough to recognise it in the log.
+fn short_fp(fp: &Fingerprint) -> String {
+    fp.to_string().chars().take(11).collect()
+}
+
 fn connect_error(e: &anyhow::Error) -> String {
     use teamsay_protocol::control::RefuseReason as R;
     use teamsay_transport::TransportError as T;
@@ -639,7 +702,7 @@ fn connect_error(e: &anyhow::Error) -> String {
         Some(T::Refused(_)) => "сервер отклонил подключение".into(),
         Some(T::HandshakeTimeout) => "сервер не отвечает".into(),
         Some(T::Connection(_)) => {
-            "нет соединения: проверьте адрес, порт (UDP) и отпечаток сертификата".into()
+            "нет соединения: проверьте адрес и порт (UDP)".into()
         }
         _ => format!("{e:#}"),
     }
@@ -671,6 +734,7 @@ impl App {
         let root = ui.scope_id();
         self.connect_dialog(ui.ctx(), root);
         self.settings_dialog(ui.ctx(), root);
+        self.cert_changed_dialog(ui.ctx(), root);
         self.run_actions();
     }
 }
@@ -1039,7 +1103,7 @@ impl App {
         );
         ui.add_space(4.0);
         ui.label(secondary(
-            "Голосовой чат для своей команды. Адрес сервера и отпечаток сертификата даёт его владелец.",
+            "Голосовой чат для своей команды. Адрес сервера даёт его владелец.",
         ));
         ui.add_space(12.0);
         let nick = if self.cfg.nickname.is_empty() {
@@ -1326,9 +1390,9 @@ impl App {
             );
             field(
                 ui,
-                "Отпечаток сертификата",
+                "Отпечаток сертификата (необязательно)",
                 &mut f.fingerprint,
-                "teamsay-server fingerprint",
+                "запомнится при первом подключении",
             );
             field(ui, "Ник", &mut f.nickname, "как вас будут видеть");
             ui.checkbox(&mut f.save, "Сохранить в закладки");
@@ -1371,7 +1435,8 @@ impl App {
             f.error = Some("Укажите адрес сервера".into());
             return;
         }
-        if f.fingerprint.trim().parse::<Fingerprint>().is_err() {
+        if !f.fingerprint.trim().is_empty() && f.fingerprint.trim().parse::<Fingerprint>().is_err()
+        {
             f.error = Some("Отпечаток не похож на SHA-256 (64 hex-символа)".into());
             return;
         }
@@ -1393,6 +1458,81 @@ impl App {
         }
         self.save_config();
         self.actions.push(Action::Connect(b));
+    }
+
+    /// Blocks the connection and explains; only an explicit choice trusts the new
+    /// certificate (PRD §10).
+    fn cert_changed_dialog(&mut self, ctx: &egui::Context, root: egui::Id) {
+        let Some(ch) = &self.cert_changed else {
+            return;
+        };
+        let mut trust = false;
+        let mut cancel = false;
+        let r = Modal::new(root.with("cert-changed")).show(ctx, |ui| {
+            ui.set_width(460.0);
+            ui.label(
+                RichText::new("Сертификат сервера изменился")
+                    .font(bold(22.0))
+                    .color(c::RED),
+            );
+            ui.add_space(8.0);
+            ui.label(
+                RichText::new(format!(
+                    "Сервер {} предъявил не тот сертификат, что при прошлых подключениях. \
+                     Так бывает, если администратор переустановил сервер, — или если \
+                     кто-то перехватывает соединение. Подключение остановлено.",
+                    ch.bookmark.address.trim()
+                ))
+                .font(regular(14.0))
+                .color(c::TEXT),
+            );
+            ui.add_space(8.0);
+            ui.label(secondary("Был"));
+            ui.label(RichText::new(ch.expected.to_string()).font(regular(11.0)));
+            ui.label(secondary("Сейчас"));
+            ui.label(RichText::new(ch.presented.to_string()).font(regular(11.0)));
+            ui.add_space(8.0);
+            ui.label(secondary(
+                "Сверьте новый отпечаток с администратором (команда teamsay-server fingerprint).",
+            ));
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                if ui.button("Отмена").clicked() {
+                    cancel = true;
+                }
+                if ui
+                    .button(RichText::new("Доверять новому сертификату").color(c::RED))
+                    .clicked()
+                {
+                    trust = true;
+                }
+            });
+        });
+        if trust {
+            let ch = self.cert_changed.take().expect("shown above");
+            let key = server_key(&ch.bookmark.address);
+            if let Err(e) = self.known.remember(&key, ch.presented) {
+                self.error(format!("Не удалось сохранить отпечаток сервера: {e}"));
+            }
+            // A fingerprint pinned in a bookmark is replaced too.
+            let mut b = ch.bookmark;
+            if !b.fingerprint.trim().is_empty() {
+                b.fingerprint = ch.presented.to_string();
+                for x in &mut self.cfg.bookmarks {
+                    if x.address == b.address {
+                        x.fingerprint = b.fingerprint.clone();
+                    }
+                }
+                self.save_config();
+            }
+            self.info(format!(
+                "Новый сертификат сервера принят ({})",
+                short_fp(&ch.presented)
+            ));
+            self.actions.push(Action::Connect(b));
+        } else if cancel || r.should_close() {
+            self.cert_changed = None;
+        }
     }
 
     fn settings_dialog(&mut self, ctx: &egui::Context, root: egui::Id) {

@@ -7,7 +7,7 @@ use quinn::crypto::rustls::{QuicClientConfig, QuicServerConfig};
 use quinn::{ClientConfig, Connection, Endpoint, ServerConfig, TransportConfig, VarInt};
 use rustls::crypto::CryptoProvider;
 
-use crate::verify::PinnedCertVerifier;
+use crate::verify::{Trust, TrustVerifier};
 use crate::{
     Fingerprint, HANDSHAKE_TIMEOUT, IDLE_TIMEOUT, KEEP_ALIVE_INTERVAL, ServerIdentity,
     TransportError,
@@ -69,11 +69,27 @@ pub async fn connect(
     server_name: &str,
     pin: Fingerprint,
 ) -> Result<Connection, TransportError> {
+    connect_trusting(endpoint, addr, server_name, Trust::Pinned(pin))
+        .await
+        .map(|(conn, _)| conn)
+}
+
+/// Connects to `addr` with the given [`Trust`]; returns the connection and the
+/// fingerprint of the certificate the server presented. A pinned fingerprint that
+/// does not match gives [`TransportError::CertificateChanged`].
+pub async fn connect_trusting(
+    endpoint: &Endpoint,
+    addr: SocketAddr,
+    server_name: &str,
+    trust: Trust,
+) -> Result<(Connection, Fingerprint), TransportError> {
     let provider = provider();
-    let mut tls = rustls::ClientConfig::builder_with_provider(provider.clone())
+    let verifier = Arc::new(TrustVerifier::new(trust, provider.clone()));
+    let presented = Arc::clone(&verifier.presented);
+    let mut tls = rustls::ClientConfig::builder_with_provider(provider)
         .with_protocol_versions(&[&rustls::version::TLS13])?
         .dangerous() // custom verifier API; verification itself stays on (see verify.rs)
-        .with_custom_certificate_verifier(Arc::new(PinnedCertVerifier::new(pin, provider)))
+        .with_custom_certificate_verifier(verifier)
         .with_no_client_auth();
     tls.alpn_protocols = vec![teamsay_protocol::ALPN.to_vec()];
 
@@ -83,10 +99,28 @@ pub async fn connect(
     config.transport_config(transport_config());
 
     let connecting = endpoint.connect_with(config, addr, server_name)?;
-    let conn = tokio::time::timeout(HANDSHAKE_TIMEOUT, connecting)
+    let result = tokio::time::timeout(HANDSHAKE_TIMEOUT, connecting)
         .await
-        .map_err(|_| TransportError::HandshakeTimeout)??;
-    require_datagrams(conn)
+        .map_err(|_| TransportError::HandshakeTimeout)?;
+    let seen = presented.lock().ok().and_then(|p| *p);
+    match (result, seen) {
+        (Ok(conn), Some(fp)) => Ok((require_datagrams(conn)?, fp)),
+        (Ok(conn), None) => {
+            conn.close(VarInt::from_u32(0), b"no certificate");
+            Err(TransportError::InvalidIdentity(
+                "server presented no certificate".into(),
+            ))
+        }
+        (Err(e), seen) => Err(match (trust, seen) {
+            (Trust::Pinned(expected), Some(presented)) if presented != expected => {
+                TransportError::CertificateChanged {
+                    expected,
+                    presented,
+                }
+            }
+            _ => e.into(),
+        }),
+    }
 }
 
 /// Completes an incoming connection on the server, bounded by [`HANDSHAKE_TIMEOUT`].

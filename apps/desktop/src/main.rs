@@ -7,7 +7,7 @@
 //! destroyed while Team Say sits in the tray and recreated when opened (ADR-0006).
 //!
 //! ```text
-//! teamsay [--connect ADDRESS FINGERPRINT [--nick NICK]] [--tray]
+//! teamsay [--connect ADDRESS [FINGERPRINT] [--nick NICK]] [--tray]
 //! ```
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -16,6 +16,7 @@ mod app;
 mod config;
 mod gl;
 mod identity;
+mod known;
 mod platform;
 mod single;
 mod theme;
@@ -354,11 +355,16 @@ fn window_icon() -> Option<winit::window::Icon> {
     winit::window::Icon::from_rgba(rgba, size, size).ok()
 }
 
-/// `--connect ADDRESS FINGERPRINT [--nick NICK]` connects on start.
+/// `--connect ADDRESS [FINGERPRINT] [--nick NICK]` connects on start. Without a
+/// fingerprint the remembered one is used, or the first connection remembers it.
 fn startup_connect(args: &[String]) -> Option<(config::Bookmark, Option<String>)> {
     let at = args.iter().position(|a| a == "--connect")?;
     let address = args.get(at + 1)?.clone();
-    let fingerprint = args.get(at + 2)?.clone();
+    let fingerprint = args
+        .get(at + 2)
+        .filter(|a| !a.starts_with("--"))
+        .cloned()
+        .unwrap_or_default();
     let nick = args
         .iter()
         .position(|a| a == "--nick")

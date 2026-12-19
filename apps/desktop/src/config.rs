@@ -45,12 +45,29 @@ impl Default for Config {
     }
 }
 
-fn path() -> Option<PathBuf> {
+/// `%APPDATA%\TeamSay` (or the XDG config directory elsewhere).
+pub fn dir() -> Option<PathBuf> {
     let base = std::env::var_os("APPDATA")
         .or_else(|| std::env::var_os("XDG_CONFIG_HOME"))
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
-    Some(base.join("TeamSay").join("client.cfg"))
+    Some(base.join("TeamSay"))
+}
+
+fn path() -> Option<PathBuf> {
+    Some(dir()?.join("client.cfg"))
+}
+
+/// Writes `text` to `path` via a temporary file and a rename, so a crash never
+/// leaves half a file.
+pub fn write_atomic(path: &std::path::Path, text: &str) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    std::fs::write(&tmp, text)?;
+    std::fs::rename(tmp, path)
 }
 
 impl Config {
@@ -64,13 +81,7 @@ impl Config {
         let Some(p) = path() else {
             return Ok(());
         };
-        if let Some(dir) = p.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        // Write then rename, so a crash never leaves half a file.
-        let tmp = p.with_extension("cfg.tmp");
-        std::fs::write(&tmp, self.render())?;
-        std::fs::rename(tmp, p)
+        write_atomic(&p, &self.render())
     }
 
     fn parse(text: &str) -> Self {
