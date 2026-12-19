@@ -701,9 +701,7 @@ fn connect_error(e: &anyhow::Error) -> String {
         Some(T::Refused(R::ServerError)) => "внутренняя ошибка сервера, попробуйте позже".into(),
         Some(T::Refused(_)) => "сервер отклонил подключение".into(),
         Some(T::HandshakeTimeout) => "сервер не отвечает".into(),
-        Some(T::Connection(_)) => {
-            "нет соединения: проверьте адрес и порт (UDP)".into()
-        }
+        Some(T::Connection(_)) => "нет соединения: проверьте адрес и порт (UDP)".into(),
         _ => format!("{e:#}"),
     }
 }
