@@ -7,6 +7,7 @@
 //!   verification is never disabled: the pinned certificate must match and the
 //!   handshake signature is checked against it.
 
+pub mod control;
 mod endpoint;
 mod identity;
 mod verify;
@@ -50,4 +51,14 @@ pub enum TransportError {
     HandshakeTimeout,
     #[error("connection cannot carry voice datagrams (unsupported or too small)")]
     DatagramsUnsupported,
+    #[error("control stream read failed: {0}")]
+    ControlRead(#[from] quinn::ReadExactError),
+    #[error("control stream write failed: {0}")]
+    ControlWrite(#[from] quinn::WriteError),
+    #[error("server refused: {0:?}")]
+    Refused(teamsay_protocol::control::RefuseReason),
+    #[error("unexpected control message")]
+    UnexpectedMessage,
+    #[error("invalid control message: {0}")]
+    Control(#[from] teamsay_protocol::control::ControlError),
 }

@@ -1,0 +1,25 @@
+[package]
+name = "teamsay-session"
+description = "Team Say client engine: audio pipeline, push-to-talk, network session"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+teamsay-protocol = { path = "../protocol" }
+teamsay-transport = { path = "../transport" }
+teamsay-audio = { path = "../audio" }
+tokio = { version = "1", features = ["rt", "net", "sync", "time", "macros"] }
+bytes = "1"
+anyhow = "1"
+rtrb = "0.4"
+# Only for the `Stream` handles kept alive by `Audio`; already used by teamsay-audio.
+cpal = "0.18"
+# Push-to-talk: polls key state (GetAsyncKeyState on Windows), works while the
+# window is in the background without a keyboard hook.
+device_query = "4"
+
+[lints]
+workspace = true

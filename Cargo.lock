@@ -1248,7 +1248,6 @@ dependencies = [
  "bytemuck",
  "ecolor",
  "emath",
- "epaint_default_fonts",
  "font-types",
  "harfrust",
  "log",
@@ -1263,12 +1262,6 @@ dependencies = [
  "unicode-segmentation",
  "vello_cpu",
 ]
-
-[[package]]
-name = "epaint_default_fonts"
-version = "0.38.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ce0a6abdf4287d0cf22a9f1e0e7397e1a8cf7ac7210c5161e82db904e7fdafe4"
 
 [[package]]
 name = "equivalent"
@@ -3511,25 +3504,47 @@ dependencies = [
 name = "teamsay-desktop"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "eframe",
  "egui-phosphor",
+ "teamsay-audio",
+ "teamsay-protocol",
+ "teamsay-session",
+ "teamsay-transport",
+ "tokio",
 ]
 
 [[package]]
 name = "teamsay-protocol"
 version = "0.1.0"
+dependencies = [
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "teamsay-session"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bytes",
+ "cpal",
+ "device_query",
+ "rtrb",
+ "teamsay-audio",
+ "teamsay-protocol",
+ "teamsay-transport",
+ "tokio",
+]
 
 [[package]]
 name = "teamsay-spike"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "bytes",
  "clap",
- "device_query",
- "rtrb",
  "teamsay-audio",
  "teamsay-protocol",
+ "teamsay-session",
  "teamsay-transport",
  "tokio",
 ]

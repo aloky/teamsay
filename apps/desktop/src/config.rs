@@ -1,0 +1,161 @@
+//! Settings and bookmarks in a small text file (`%APPDATA%\TeamSay\client.cfg`).
+//!
+//! `key=value` lines; each `[bookmark]` line starts a bookmark. Unknown keys are
+//! ignored, so older and newer versions can share the file.
+
+use std::path::PathBuf;
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Bookmark {
+    pub name: String,
+    pub address: String,
+    pub fingerprint: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Config {
+    pub nickname: String,
+    /// Part of the device name; empty = system default.
+    pub input: String,
+    pub output: String,
+    /// Push-to-talk key name, or empty for an open microphone.
+    pub ptt: String,
+    pub muted: bool,
+    pub deafened: bool,
+    pub bookmarks: Vec<Bookmark>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            nickname: String::new(),
+            input: String::new(),
+            output: String::new(),
+            ptt: "CapsLock".into(),
+            muted: false,
+            deafened: false,
+            bookmarks: Vec::new(),
+        }
+    }
+}
+
+fn path() -> Option<PathBuf> {
+    let base = std::env::var_os("APPDATA")
+        .or_else(|| std::env::var_os("XDG_CONFIG_HOME"))
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
+    Some(base.join("TeamSay").join("client.cfg"))
+}
+
+impl Config {
+    pub fn load() -> Self {
+        path()
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .map_or_else(Self::default, |s| Self::parse(&s))
+    }
+
+    pub fn save(&self) -> std::io::Result<()> {
+        let Some(p) = path() else {
+            return Ok(());
+        };
+        if let Some(dir) = p.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        // Write then rename, so a crash never leaves half a file.
+        let tmp = p.with_extension("cfg.tmp");
+        std::fs::write(&tmp, self.render())?;
+        std::fs::rename(tmp, p)
+    }
+
+    fn parse(text: &str) -> Self {
+        let mut c = Self::default();
+        let mut bookmark: Option<Bookmark> = None;
+        for line in text.lines() {
+            let line = line.trim_end_matches('\r');
+            if line == "[bookmark]" {
+                c.bookmarks.extend(bookmark.take());
+                bookmark = Some(Bookmark::default());
+                continue;
+            }
+            let Some((k, v)) = line.split_once('=') else {
+                continue;
+            };
+            let v = v.to_owned();
+            match (&mut bookmark, k) {
+                (Some(b), "name") => b.name = v,
+                (Some(b), "address") => b.address = v,
+                (Some(b), "fingerprint") => b.fingerprint = v,
+                (None, "nickname") => c.nickname = v,
+                (None, "input") => c.input = v,
+                (None, "output") => c.output = v,
+                (None, "ptt") => c.ptt = v,
+                (None, "muted") => c.muted = v == "true",
+                (None, "deafened") => c.deafened = v == "true",
+                _ => {}
+            }
+        }
+        c.bookmarks.extend(bookmark);
+        c
+    }
+
+    fn render(&self) -> String {
+        // Values come from single-line text fields; strip line breaks anyway.
+        let clean = |s: &str| s.replace(['\r', '\n'], " ");
+        let mut out = format!(
+            "nickname={}\ninput={}\noutput={}\nptt={}\nmuted={}\ndeafened={}\n",
+            clean(&self.nickname),
+            clean(&self.input),
+            clean(&self.output),
+            clean(&self.ptt),
+            self.muted,
+            self.deafened,
+        );
+        for b in &self.bookmarks {
+            out += &format!(
+                "[bookmark]\nname={}\naddress={}\nfingerprint={}\n",
+                clean(&b.name),
+                clean(&b.address),
+                clean(&b.fingerprint)
+            );
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn round_trips() {
+        let c = Config {
+            nickname: "Алихан".into(),
+            input: "HyperX".into(),
+            output: String::new(),
+            ptt: "Mouse4".into(),
+            muted: true,
+            deafened: false,
+            bookmarks: vec![
+                Bookmark {
+                    name: "Дом".into(),
+                    address: "example.org:7443".into(),
+                    fingerprint: "ab:cd".into(),
+                },
+                Bookmark {
+                    name: "Тест".into(),
+                    address: "127.0.0.1".into(),
+                    fingerprint: "ef".into(),
+                },
+            ],
+        };
+        assert_eq!(Config::parse(&c.render()), c);
+    }
+
+    #[test]
+    fn tolerates_unknown_and_broken_lines() {
+        let c = Config::parse("nickname=x\nfuture=1\ngarbage\n[bookmark]\nname=a=b\n");
+        assert_eq!(c.nickname, "x");
+        assert_eq!(c.bookmarks.len(), 1);
+        assert_eq!(c.bookmarks[0].name, "a=b");
+    }
+}

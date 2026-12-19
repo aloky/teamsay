@@ -1,9 +1,9 @@
 //! Encoder and playout threads.
 
 use std::collections::HashMap;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, TrySendError};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
@@ -33,6 +33,58 @@ pub struct Stats {
 impl Stats {
     pub fn mic_peak_db(&self) -> f32 {
         f32::from_bits(self.mic_peak_db.load(Ordering::Relaxed))
+    }
+}
+
+/// Decides whether captured audio is sent. Written by the PTT thread, the UI (mute)
+/// and the latency test; read by the encoder once per frame.
+#[derive(Debug, Default)]
+pub struct Gate {
+    /// Push-to-talk key held.
+    pub ptt: AtomicBool,
+    /// Open microphone (also used by the latency test).
+    pub open: AtomicBool,
+    /// Microphone muted: overrides everything else.
+    pub muted: AtomicBool,
+}
+
+impl Gate {
+    pub fn is_open(&self) -> bool {
+        let r = |a: &AtomicBool| a.load(Ordering::Relaxed);
+        !r(&self.muted) && (r(&self.ptt) || r(&self.open))
+    }
+}
+
+/// When each remote sender was last heard, for "is speaking" indicators.
+#[derive(Debug, Default)]
+pub struct Activity {
+    last: Mutex<HashMap<u32, Instant>>,
+}
+
+impl Activity {
+    /// Heard within the last 250 ms.
+    pub fn is_speaking(&self, sender: u32) -> bool {
+        self.last
+            .lock()
+            .ok()
+            .and_then(|m| m.get(&sender).copied())
+            .is_some_and(|t| t.elapsed() < Duration::from_millis(250))
+    }
+
+    fn mark(&self, senders: &[u32]) {
+        // The playout thread must not wait on the UI: skip a frame instead.
+        if let Ok(mut m) = self.last.try_lock() {
+            let now = Instant::now();
+            for &s in senders {
+                m.insert(s, now);
+            }
+        }
+    }
+
+    fn forget(&self, keep: impl Fn(u32) -> bool) {
+        if let Ok(mut m) = self.last.lock() {
+            m.retain(|&s, _| keep(s));
+        }
     }
 }
 
@@ -89,6 +141,7 @@ impl Default for PlayoutControl {
 }
 
 impl PlayoutControl {
+    /// Gain applied to every received sender; 0 while deafened.
     pub fn set_gain(&self, gain: f32) {
         self.gain.store(gain.to_bits(), Ordering::Relaxed);
     }
@@ -115,13 +168,13 @@ fn click_waveform() -> Vec<f32> {
         .collect()
 }
 
-/// Reads the capture ring, resamples to 48 kHz frames, encodes while `transmit` is
-/// set. Frames captured while not transmitting are measured and discarded, so a
+/// Reads the capture ring, resamples to 48 kHz frames, encodes while `gate` is
+/// open. Frames captured while not transmitting are measured and discarded, so a
 /// PTT press starts from fresh audio. Each press starts a new stream epoch.
 pub fn spawn_encoder(
     mut capture: rtrb::Consumer<f32>,
     cfg: EncoderConfig,
-    transmit: Arc<AtomicBool>,
+    gate: Arc<Gate>,
     sink: Sink,
     stats: Arc<Stats>,
     stop: Arc<AtomicBool>,
@@ -180,7 +233,7 @@ pub fn spawn_encoder(
                 }
                 position += FRAME as u64;
 
-                let on = transmit.load(Ordering::Relaxed);
+                let on = gate.is_open();
                 stats.transmitting.store(on, Ordering::Relaxed);
                 if on && !was_on {
                     epoch = epoch.wrapping_add(1);
@@ -229,6 +282,7 @@ struct Speaker {
 
 /// Pulls received frames into per-sender jitter buffers and, paced by the output
 /// device, mixes one 20 ms frame whenever less than one frame is queued for playback.
+/// Returns `incoming` when stopped, so a restarted audio pipeline can take it over.
 pub fn spawn_playout(
     mut output: rtrb::Producer<f32>,
     incoming: Receiver<Incoming>,
@@ -236,7 +290,8 @@ pub fn spawn_playout(
     stats: Arc<Stats>,
     stop: Arc<AtomicBool>,
     control: Arc<PlayoutControl>,
-) -> std::thread::JoinHandle<()> {
+    activity: Arc<Activity>,
+) -> std::thread::JoinHandle<Receiver<Incoming>> {
     std::thread::Builder::new()
         .name("playout".into())
         .spawn(move || {
@@ -248,6 +303,7 @@ pub fn spawn_playout(
             let mut last_gc = Instant::now();
             let click = click_waveform();
             let mut click_at: Option<usize> = None;
+            let mut heard: Vec<u32> = Vec::new();
 
             while !stop.load(Ordering::Relaxed) {
                 while let Ok(frame) = incoming.try_recv() {
@@ -268,7 +324,8 @@ pub fn spawn_playout(
                 mix.fill(0.0);
                 let mut active = 0;
                 let gain = control.gain();
-                for s in speakers.values_mut() {
+                heard.clear();
+                for (&id, s) in speakers.iter_mut() {
                     let ok = match s.jitter.pop(&mut packet) {
                         Pop::Idle => continue,
                         Pop::Frame => s.decoder.decode(&packet, &mut pcm).is_ok(),
@@ -284,7 +341,11 @@ pub fn spawn_playout(
                     if ok {
                         mixer::add(&mut mix, &pcm, gain);
                         active += 1;
+                        heard.push(id);
                     }
+                }
+                if !heard.is_empty() {
+                    activity.mark(&heard);
                 }
                 if control.click.swap(false, Ordering::Relaxed) {
                     click_at = Some(0);
@@ -308,8 +369,10 @@ pub fn spawn_playout(
                     let late: u64 = speakers.values().map(|s| s.jitter.stats.late).sum();
                     stats.late.store(late, Ordering::Relaxed);
                     speakers.retain(|_, s| s.last_heard.elapsed() < Duration::from_secs(30));
+                    activity.forget(|id| speakers.contains_key(&id));
                 }
             }
+            incoming
         })
         .expect("spawn playout thread")
 }

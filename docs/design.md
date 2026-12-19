@@ -100,16 +100,17 @@ novo-auto uses SF Pro, which may only be used on Apple platforms. Team Say ships
   pill and `accent_text` label; a separate round button on the right (novo-auto's mic
   button) — in Team Say it is push-to-talk.
 
-## Team Say mapping (PRD §6)
-- **Top**: large title = server name, status pill (`● Подключено · 24 мс`), round
-  buttons for bookmarks and settings.
-- **Left**: "Каналы" section — channel rows; the joined channel uses `accent_tint`;
-  participants nested under it with avatar circles. Speaking = green ring + green glyph;
-  muted/deafened = red glyph.
-- **Right**: hero card with the current channel; three stat tiles (ping, loss, bitrate);
-  green "Качество связи" and blue "Голос" tinted cards; participant list.
-- **Bottom**: control bar with microphone, headphones, settings; round PTT button on
-  the right that lights up `accent` while transmitting.
+## Team Say mapping (PRD §6), TeamSpeak-like layout
+- **Menu bar**: Подключения, Закладки, Я (mute/deafen), Настройки, Справка.
+- **Toolbar**: round buttons — connect/disconnect, microphone, headphones (red circle
+  when off), bookmark, settings; status pill on the right (`● Сервер · 24 мс`).
+- **Centre**: section card with the tree: server → channels → users. Rows highlight on
+  hover (`raised`), selection uses `accent_tint`; the joined channel's glyph is `accent`.
+  Users: green dot while speaking, red microphone/speaker glyphs when muted/deafened.
+- **Right**: info card for the selection (server, channel or user) with key–value rows;
+  primary lavender button "Перейти в канал".
+- **Bottom**: chat card with pill tabs (server / current channel), log and input;
+  status bar (`nav`) with ping, loss, users and the push-to-talk state.
 
 ## Desktop differences from the reference
 - No iOS status bar; blur/translucency of the floating nav is not reproduced (egui has no
@@ -120,6 +121,9 @@ novo-auto uses SF Pro, which may only be used on Apple platforms. Team Say ships
 
 ## Implementation
 `apps/desktop`: tokens in `src/theme.rs`, components in `src/widgets.rs`, main window in
-`src/app.rs`. Fonts: Inter 4.1 (OFL, replaces SF Pro), icons: Phosphor Fill, with the
+`src/app.rs`. Layout follows TeamSpeak (menu bar, toolbar, server → channel → user tree,
+info panel for the selection, chat/log with server and channel tabs, status bar with ping
+and push-to-talk state); colours, type and shapes follow this document. No TeamSpeak
+assets or branding are used. Fonts: Inter 4.1 (OFL, replaces SF Pro), icons: Phosphor Fill, with the
 Bold weight for stroke-only glyphs (plus, dots, caret, waveform). Icons use their own
 font families: Inter has glyphs in the Private Use Area that would shadow them.

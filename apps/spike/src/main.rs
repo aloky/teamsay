@@ -8,9 +8,6 @@
 //! ```
 
 mod latency;
-mod net;
-mod pipeline;
-mod ptt;
 
 use std::io::Write;
 use std::net::SocketAddr;
@@ -23,9 +20,13 @@ use clap::{Args, Parser, Subcommand};
 use teamsay_audio::{FRAME, SAMPLE_RATE, capture, codec, devices, playback};
 use teamsay_transport::Fingerprint;
 
+use teamsay_session::net;
+use teamsay_session::pipeline::{
+    self, Activity, EncoderConfig, FrameTap, Gate, PlayoutControl, Sink, Stats,
+};
+use teamsay_session::ptt::{self, PttKey};
+
 use crate::latency::{Detector, Event};
-use crate::pipeline::{EncoderConfig, FrameTap, PlayoutControl, Sink, Stats};
-use crate::ptt::PttKey;
 
 #[derive(Parser)]
 #[command(name = "teamsay-spike", version, about = "Team Say P0 voice client")]
@@ -46,6 +47,9 @@ enum Command {
         addr: SocketAddr,
         /// Certificate fingerprint from `teamsay-server fingerprint`.
         fingerprint: Fingerprint,
+        /// Nickname shown to others.
+        #[arg(long, default_value = "spike")]
+        nick: String,
         #[command(flatten)]
         talk: TalkArgs,
     },
@@ -115,8 +119,16 @@ async fn main() -> anyhow::Result<()> {
         Command::Connect {
             addr,
             fingerprint,
+            nick,
             talk,
-        } => run(talk_mode(&talk), &talk.device, Some((addr, fingerprint))).await,
+        } => {
+            run(
+                talk_mode(&talk),
+                &talk.device,
+                Some((addr, fingerprint, nick)),
+            )
+            .await
+        }
         Command::Latency {
             addr,
             fingerprint,
@@ -124,7 +136,9 @@ async fn main() -> anyhow::Result<()> {
             threshold,
             device,
         } => {
-            let server = addr.zip(fingerprint);
+            let server = addr
+                .zip(fingerprint)
+                .map(|(a, f)| (a, f, format!("latency-{}", std::process::id())));
             run(Mode::Latency { trials, threshold }, &device, server).await
         }
     }
@@ -153,32 +167,52 @@ fn print_devices() {
 async fn run(
     mode: Mode,
     dev: &DeviceArgs,
-    server: Option<(SocketAddr, Fingerprint)>,
+    server: Option<(SocketAddr, Fingerprint, String)>,
 ) -> anyhow::Result<()> {
     let stop = Arc::new(AtomicBool::new(false));
     let stats = Arc::new(Stats::default());
     let control = Arc::new(PlayoutControl::default());
-    let transmit = Arc::new(AtomicBool::new(matches!(mode, Mode::Open)));
+    let gate = Arc::new(Gate::default());
+    gate.open
+        .store(matches!(mode, Mode::Open), Ordering::Relaxed);
     let measuring = matches!(mode, Mode::Latency { .. });
 
     // Connect first: no point opening devices if the server is unreachable.
     // The latency test needs a second connection to hear its own voice back.
     let conns = match server {
-        Some((addr, pin)) => {
+        Some((addr, pin, nick)) => {
             let ep = teamsay_transport::client_endpoint("0.0.0.0:0".parse()?)?;
-            let connect = || async {
-                teamsay_transport::connect(&ep, addr, "teamsay", pin)
-                    .await
-                    .with_context(|| format!("cannot connect to {addr}"))
+            let connect = |nick: String| {
+                let ep = ep.clone();
+                async move {
+                    let conn = teamsay_transport::connect(&ep, addr, "teamsay", pin)
+                        .await
+                        .with_context(|| format!("cannot connect to {addr}"))?;
+                    let (send, recv, welcome) = teamsay_transport::control::hello(&conn, &nick)
+                        .await
+                        .with_context(|| format!("server refused {nick:?}"))?;
+                    anyhow::Ok((conn, (send, recv), welcome))
+                }
             };
-            let send = connect().await?;
-            let recv = if measuring {
-                connect().await?
+            let (send, send_ctl, welcome) = connect(nick.clone()).await?;
+            // The relay never returns a sender's own voice: the latency test
+            // listens on a second user in the same channel.
+            let (recv, recv_ctl) = if measuring {
+                let (c, ctl, _) = connect(format!("{nick}-ear")).await?;
+                (c, Some(ctl))
             } else {
-                send.clone()
+                (send.clone(), None)
             };
-            println!("connected to {addr}");
-            Some((send, recv))
+            let channel = welcome
+                .channels
+                .first()
+                .map_or("?", |c| c.name.as_str())
+                .to_owned();
+            println!(
+                "connected to {} ({addr}) as {nick}, channel {channel}",
+                welcome.server_name
+            );
+            Some((send, recv, (send_ctl, recv_ctl)))
         }
         None => None,
     };
@@ -231,10 +265,14 @@ async fn run(
         Arc::clone(&stats),
         Arc::clone(&stop),
         Arc::clone(&control),
+        Arc::new(Activity::default()),
     );
 
+    // Control streams stay open for the session; the spike ignores their events.
+    let mut _control = None;
     let (sink, net_task) = match conns {
-        Some((send, recv)) => {
+        Some((send, recv, ctl)) => {
+            _control = Some(ctl);
             let (out_tx, out_rx) = tokio::sync::mpsc::channel(64);
             let task = tokio::spawn(net::run(send, recv, out_rx, in_tx, Arc::clone(&stats)));
             (Sink::Net(out_tx), Some(task))
@@ -246,18 +284,18 @@ async fn run(
     let tap: Option<FrameTap> = match &mode {
         Mode::Latency { threshold, .. } => {
             let mut detector = Detector::new(*threshold);
-            let transmit = Arc::clone(&transmit);
+            let gate = Arc::clone(&gate);
             let control = Arc::clone(&control);
             Some(Box::new(move |frame, position| {
                 detector.feed(frame, position, &mut |e| {
                     match e {
                         Event::StartTrial => {
-                            transmit.store(true, Ordering::Relaxed);
+                            gate.open.store(true, Ordering::Relaxed);
                             control.click();
                         }
                         Event::DirectHeard { gain } => control.set_gain(gain),
                         Event::Measured { .. } | Event::NoDirect | Event::NoEcho => {
-                            transmit.store(false, Ordering::Relaxed);
+                            gate.open.store(false, Ordering::Relaxed);
                         }
                         Event::Calibrated { .. } => {}
                     }
@@ -274,14 +312,14 @@ async fn run(
             device_rate,
             bitrate: dev.bitrate,
         },
-        Arc::clone(&transmit),
+        Arc::clone(&gate),
         sink,
         Arc::clone(&stats),
         Arc::clone(&stop),
         tap,
     )?;
     let ptt = match mode {
-        Mode::Ptt(key) => Some(ptt::spawn(key, Arc::clone(&transmit), Arc::clone(&stop))),
+        Mode::Ptt(key) => Some(ptt::spawn(key, Arc::clone(&gate), Arc::clone(&stop))),
         _ => None,
     };
 

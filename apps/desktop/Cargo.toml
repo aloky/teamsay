@@ -17,13 +17,20 @@ path = "src/main.rs"
 eframe = { version = "0.38", default-features = false, features = [
     "accesskit",
     "clipboard",
-    "default_fonts",
     "glow",
     "wayland",
     "x11",
 ] }
 # Filled Phosphor icons (MIT), closest open match to the SF Symbols in novo-auto.
 egui-phosphor = { version = "0.15", default-features = false, features = ["fill", "bold"] }
+
+teamsay-protocol = { path = "../../crates/protocol" }
+teamsay-transport = { path = "../../crates/transport" }
+teamsay-audio = { path = "../../crates/audio" }
+teamsay-session = { path = "../../crates/session" }
+# Runtime for the network task; one worker thread.
+tokio = { version = "1", features = ["rt-multi-thread"] }
+anyhow = "1"
 
 [lints]
 workspace = true

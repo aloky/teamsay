@@ -11,14 +11,10 @@ publish.workspace = true
 teamsay-protocol = { path = "../../crates/protocol" }
 teamsay-transport = { path = "../../crates/transport" }
 teamsay-audio = { path = "../../crates/audio" }
+teamsay-session = { path = "../../crates/session" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "sync", "time"] }
-bytes = "1"
 clap = { version = "4", features = ["derive"] }
 anyhow = "1"
-rtrb = "0.4"
-# Push-to-talk: polls key state (GetAsyncKeyState on Windows), works while the
-# window is in the background without a keyboard hook.
-device_query = "4"
 
 [lints]
 workspace = true

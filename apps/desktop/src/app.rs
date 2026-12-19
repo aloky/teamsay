@@ -1,701 +1,1459 @@
-//! Main window (PRD §6) with demo data.
+//! Main window: TeamSpeak-like layout (menu, toolbar, server tree, info panel,
+//! chat/log, status bar) in the novo-auto visual style (`docs/design.md`).
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::sync::mpsc::{Receiver, TryRecvError};
+use std::time::Duration;
 
 use eframe::egui::{
-    self, Align, CentralPanel, Color32, Frame, Key, Layout, Margin, Panel, RichText, ScrollArea,
-    Ui, vec2,
+    self, Align, Button, CentralPanel, ComboBox, Frame, Key, Layout, Margin, Modal, Panel,
+    RichText, ScrollArea, TextEdit, Ui, ViewportCommand,
 };
 use egui_phosphor::fill as icon;
+use teamsay_protocol::control::{
+    Channel, ChatTarget, ClientMsg, ServerMsg, User, validate_chat, validate_nickname,
+};
+use teamsay_session::audio::{Audio, AudioSettings, Shared};
+use teamsay_session::link::{Event, Link, Wake};
+use teamsay_session::ptt::PttKey;
+use teamsay_transport::Fingerprint;
 
-use crate::theme::{bold, c, icon as icon_font, regular, semibold, size};
+use crate::config::{Bookmark, Config};
+use crate::theme::{bold, c, regular, semibold, size};
 use crate::widgets::{self, glyph, secondary, title};
 
+/// Keys offered for push-to-talk (any `device_query` key name also works in the file).
+const PTT_KEYS: [&str; 12] = [
+    "CapsLock", "LAlt", "RAlt", "LControl", "RControl", "LShift", "Grave", "V", "B", "F13",
+    "Mouse4", "Mouse5",
+];
+const MAX_LOG: usize = 500;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Role {
-    Owner,
-    Admin,
-    Moderator,
-    Member,
+enum Selected {
+    Server,
+    Channel(u32),
+    User(u32),
 }
 
-impl Role {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Owner => "Владелец",
-            Self::Admin => "Администратор",
-            Self::Moderator => "Модератор",
-            Self::Member => "Участник",
-        }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tab {
+    Server,
+    Channel,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Info,
+    Error,
+    Chat,
+}
+
+struct Line {
+    tab: Tab,
+    kind: Kind,
+    from: Option<String>,
+    text: String,
+}
+
+struct Online {
+    link: Link,
+    audio: Option<Audio>,
+    address: String,
+    me: u32,
+    server_name: String,
+    channels: Vec<Channel>,
+    users: BTreeMap<u32, User>,
+}
+
+impl Online {
+    fn my_channel(&self) -> u32 {
+        self.users.get(&self.me).map_or(0, |u| u.channel)
     }
 
-    /// Badge glyph and colour, if the role has one.
-    fn badge(self) -> Option<(&'static str, Color32)> {
-        match self {
-            Self::Owner => Some((icon::CROWN, c::ORANGE)),
-            Self::Admin => Some((icon::SHIELD_CHECK, c::BLUE)),
-            Self::Moderator => Some((icon::SHIELD_CHECK, c::GREEN)),
-            Self::Member => None,
-        }
+    fn channel_name(&self, id: u32) -> &str {
+        self.channels
+            .iter()
+            .find(|c| c.id == id)
+            .map_or("?", |c| c.name.as_str())
+    }
+
+    fn nick(&self, id: u32) -> String {
+        self.users
+            .get(&id)
+            .map_or_else(|| format!("#{id}"), |u| u.nickname.clone())
     }
 }
 
-struct User {
-    name: String,
-    role: Role,
-    muted: bool,
-    deafened: bool,
-    /// Demo: phase of the simulated speech pattern.
-    phase: f64,
-    volume: u8,
-    me: bool,
+enum Conn {
+    Idle,
+    Connecting {
+        address: String,
+        result: Receiver<anyhow::Result<Link>>,
+    },
+    Online(Box<Online>),
 }
 
-struct Channel {
+#[derive(Default)]
+struct ConnectForm {
+    open: bool,
+    address: String,
+    fingerprint: String,
+    nickname: String,
+    save: bool,
     name: String,
-    locked: bool,
-    users: Vec<User>,
+    error: Option<String>,
+}
+
+struct SettingsForm {
+    draft: Config,
+    inputs: Vec<String>,
+    outputs: Vec<String>,
+}
+
+/// Something the user asked for; applied after drawing to keep borrows simple.
+enum Action {
+    OpenConnect,
+    Connect(Bookmark),
+    Disconnect,
+    Quit,
+    AddBookmark,
+    ToggleMute,
+    ToggleDeafen,
+    OpenSettings,
+    Join(u32),
+    Select(Selected),
+    SendChat,
 }
 
 pub struct App {
-    server: String,
-    channels: Vec<Channel>,
-    joined: usize,
-    muted: bool,
-    deafened: bool,
-    ptt_key: &'static str,
-}
-
-fn user(name: &str, role: Role, phase: f64) -> User {
-    User {
-        name: name.into(),
-        role,
-        muted: false,
-        deafened: false,
-        phase,
-        volume: 100,
-        me: false,
-    }
+    rt: tokio::runtime::Runtime,
+    ctx: egui::Context,
+    cfg: Config,
+    shared: Shared,
+    conn: Conn,
+    selected: Selected,
+    tab: Tab,
+    chat_input: String,
+    log: Vec<Line>,
+    connect: ConnectForm,
+    settings: Option<SettingsForm>,
+    actions: Vec<Action>,
 }
 
 impl App {
-    pub fn demo() -> Self {
-        let mut me = user("Вы", Role::Admin, 0.0);
-        me.me = true;
-        let mut sleepy = user("Тимур", Role::Member, 0.0);
-        sleepy.deafened = true;
-        let mut quiet = user("Айгерим", Role::Member, 3.0);
-        quiet.muted = true;
-        let mut loud = user("Нурлан", Role::Moderator, 1.3);
-        loud.volume = 80;
+    pub fn new(ctx: egui::Context) -> Self {
+        // One worker: the network task does little work per packet.
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .thread_name("net")
+            .enable_all()
+            .build()
+            .expect("tokio runtime");
+        let cfg = Config::load();
+        let shared = Shared::default();
+        shared.gate.muted.store(cfg.muted, Ordering::Relaxed);
+        shared
+            .control
+            .set_gain(if cfg.deafened { 0.0 } else { 1.0 });
         Self {
-            server: "Северный ветер".into(),
-            channels: vec![
-                Channel {
-                    name: "Лобби".into(),
-                    locked: false,
-                    users: vec![
-                        user("Данияр", Role::Member, 2.1),
-                        user("Жанна", Role::Member, 4.0),
-                    ],
-                },
-                Channel {
-                    name: "Рейд".into(),
-                    locked: false,
-                    users: vec![
-                        me,
-                        user("Алихан", Role::Owner, 0.4),
-                        loud,
-                        quiet,
-                        user("Ерлан", Role::Member, 2.6),
-                    ],
-                },
-                Channel {
-                    name: "Тактика".into(),
-                    locked: true,
-                    users: vec![],
-                },
-                Channel {
-                    name: "AFK".into(),
-                    locked: false,
-                    users: vec![sleepy],
-                },
-            ],
-            joined: 1,
-            muted: false,
-            deafened: false,
-            ptt_key: "CapsLock",
+            rt,
+            ctx,
+            cfg,
+            shared,
+            conn: Conn::Idle,
+            selected: Selected::Server,
+            tab: Tab::Server,
+            chat_input: String::new(),
+            log: Vec::new(),
+            connect: ConnectForm::default(),
+            settings: None,
+            actions: Vec::new(),
         }
     }
 
-    fn join(&mut self, target: usize) {
-        if target == self.joined {
+    /// Connects as soon as the window is up (command line `--connect`).
+    pub fn connect_on_start(&mut self, b: Bookmark, nick: Option<String>) {
+        if let Some(n) = nick {
+            self.cfg.nickname = n;
+        }
+        self.actions.push(Action::Connect(b));
+    }
+
+    fn audio_settings(&self) -> AudioSettings {
+        let name = |s: &str| (!s.trim().is_empty()).then(|| s.trim().to_owned());
+        AudioSettings {
+            input: name(&self.cfg.input),
+            output: name(&self.cfg.output),
+            ptt: if self.cfg.ptt.is_empty() {
+                None
+            } else {
+                self.cfg.ptt.parse::<PttKey>().ok()
+            },
+            ..AudioSettings::default()
+        }
+    }
+
+    fn online(&self) -> Option<&Online> {
+        match &self.conn {
+            Conn::Online(o) => Some(o),
+            _ => None,
+        }
+    }
+
+    fn push(&mut self, tab: Tab, kind: Kind, from: Option<String>, text: String) {
+        self.log.push(Line {
+            tab,
+            kind,
+            from,
+            text,
+        });
+        if self.log.len() > MAX_LOG {
+            self.log.drain(..self.log.len() - MAX_LOG);
+        }
+    }
+
+    fn info(&mut self, text: String) {
+        self.push(Tab::Server, Kind::Info, None, text);
+    }
+
+    fn error(&mut self, text: String) {
+        self.push(Tab::Server, Kind::Error, None, text);
+    }
+
+    fn save_config(&mut self) {
+        if let Err(e) = self.cfg.save() {
+            self.error(format!("Не удалось сохранить настройки: {e}"));
+        }
+    }
+
+    // ----- connection -----
+
+    fn start_connect(&mut self, b: Bookmark) {
+        let pin: Fingerprint = match b.fingerprint.trim().parse() {
+            Ok(p) => p,
+            Err(_) => {
+                self.connect.error = Some("Неверный отпечаток сертификата".into());
+                self.connect.open = true;
+                return;
+            }
+        };
+        let Some(nickname) = validate_nickname(&self.cfg.nickname) else {
+            self.connect.address = b.address;
+            self.connect.fingerprint = b.fingerprint;
+            self.connect.error = Some("Укажите ник: от 1 до 32 символов".into());
+            self.connect.open = true;
             return;
+        };
+        self.disconnect(false);
+        self.connect.fingerprint = b.fingerprint.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let ctx = self.ctx.clone();
+        let wake: Wake = Arc::new(move || ctx.request_repaint());
+        let done = self.ctx.clone();
+        let stats = Arc::clone(&self.shared.stats);
+        let address = b.address.trim().to_owned();
+        let addr = address.clone();
+        self.rt.spawn(async move {
+            let r = Link::connect(&addr, pin, &nickname, stats, wake).await;
+            let _ = tx.send(r);
+            done.request_repaint();
+        });
+        self.info(format!("Подключение к {address}…"));
+        self.conn = Conn::Connecting {
+            address,
+            result: rx,
+        };
+    }
+
+    fn on_connected(&mut self, mut link: Link, address: String) {
+        let w = link.welcome.clone();
+        let users = w.users.iter().map(|u| (u.id, u.clone())).collect();
+        let mut audio = None;
+        if let Some(rx) = link.incoming.take() {
+            match Audio::start(
+                &self.audio_settings(),
+                link.outgoing.clone(),
+                rx,
+                &self.shared,
+            ) {
+                Ok(a) => audio = Some(a),
+                Err((e, rx)) => {
+                    link.incoming = Some(rx);
+                    self.error(format!(
+                        "Звук не запущен: {e:#}. Проверьте устройства в настройках."
+                    ));
+                }
+            }
         }
-        let from = &mut self.channels[self.joined].users;
-        if let Some(pos) = from.iter().position(|u| u.me) {
-            let me = from.remove(pos);
-            self.channels[target].users.insert(0, me);
-            self.joined = target;
+        if self.cfg.muted || self.cfg.deafened {
+            link.send(ClientMsg::SetState {
+                muted: self.cfg.muted,
+                deafened: self.cfg.deafened,
+            });
+        }
+        self.info(format!("Подключено к «{}»", w.server_name));
+        self.ctx.send_viewport_cmd(ViewportCommand::Title(format!(
+            "{} — Team Say",
+            w.server_name
+        )));
+        self.selected = Selected::Server;
+        self.conn = Conn::Online(Box::new(Online {
+            link,
+            audio,
+            address,
+            me: w.user_id,
+            server_name: w.server_name,
+            channels: w.channels,
+            users,
+        }));
+    }
+
+    fn disconnect(&mut self, log: bool) {
+        let was = std::mem::replace(&mut self.conn, Conn::Idle);
+        if let Conn::Online(o) = was {
+            let o = *o;
+            if let Some(a) = o.audio {
+                a.stop();
+            }
+            o.link.disconnect();
+            self.shared
+                .stats
+                .transmitting
+                .store(false, Ordering::Relaxed);
+            if log {
+                self.info("Отключено".into());
+            }
+            self.ctx
+                .send_viewport_cmd(ViewportCommand::Title("Team Say".into()));
+        }
+    }
+
+    fn restart_audio(&mut self) {
+        let settings = self.audio_settings();
+        let Conn::Online(o) = &mut self.conn else {
+            return;
+        };
+        let rx = match o.audio.take() {
+            Some(a) => a.stop(),
+            None => match o.link.incoming.take() {
+                Some(rx) => rx,
+                None => return,
+            },
+        };
+        match Audio::start(&settings, o.link.outgoing.clone(), rx, &self.shared) {
+            Ok(a) => {
+                let msg = format!("Звук: {} → {}", a.input_name, a.output_name);
+                o.audio = Some(a);
+                self.info(msg);
+            }
+            Err((e, rx)) => {
+                o.link.incoming = Some(rx);
+                self.error(format!("Звук не запущен: {e:#}"));
+            }
+        }
+    }
+
+    fn send_state(&self) {
+        if let Some(o) = self.online() {
+            o.link.send(ClientMsg::SetState {
+                muted: self.cfg.muted,
+                deafened: self.cfg.deafened,
+            });
+        }
+    }
+
+    /// Applies results and events that arrived since the last frame.
+    fn poll(&mut self) {
+        if let Conn::Connecting { result, address } = &self.conn {
+            match result.try_recv() {
+                Ok(Ok(link)) => {
+                    let address = address.clone();
+                    self.on_connected(link, address);
+                }
+                Ok(Err(e)) => {
+                    let msg = connect_error(&e);
+                    self.conn = Conn::Idle;
+                    self.error(format!("Не удалось подключиться: {msg}"));
+                    self.connect.error = Some(msg);
+                    self.connect.open = true;
+                }
+                Err(TryRecvError::Empty) => {}
+                Err(TryRecvError::Disconnected) => self.conn = Conn::Idle,
+            }
+        }
+        let events: Vec<Event> = match &self.conn {
+            Conn::Online(o) => o.link.events.try_iter().collect(),
+            _ => return,
+        };
+        for e in events {
+            match e {
+                Event::Server(m) => self.apply(m),
+                Event::Closed(reason) => {
+                    self.disconnect(false);
+                    self.error(format!("Соединение потеряно: {reason}"));
+                }
+            }
+        }
+    }
+
+    fn apply(&mut self, m: ServerMsg) {
+        let Conn::Online(o) = &mut self.conn else {
+            return;
+        };
+        let (tab, kind, from, text) = match m {
+            ServerMsg::UserJoined(u) => {
+                let t = format!("{} подключился", u.nickname);
+                o.users.insert(u.id, u);
+                (Tab::Server, Kind::Info, None, t)
+            }
+            ServerMsg::UserLeft { user } => {
+                let t = format!("{} отключился", o.nick(user));
+                o.users.remove(&user);
+                if self.selected == Selected::User(user) {
+                    self.selected = Selected::Server;
+                }
+                (Tab::Server, Kind::Info, None, t)
+            }
+            ServerMsg::UserMoved { user, channel } => {
+                if let Some(u) = o.users.get_mut(&user) {
+                    u.channel = channel;
+                }
+                let ch = o.channel_name(channel).to_owned();
+                let t = if user == o.me {
+                    format!("Вы перешли в «{ch}»")
+                } else {
+                    format!("{} перешёл в «{ch}»", o.nick(user))
+                };
+                (Tab::Server, Kind::Info, None, t)
+            }
+            ServerMsg::UserState {
+                user,
+                muted,
+                deafened,
+            } => {
+                if let Some(u) = o.users.get_mut(&user) {
+                    u.muted = muted;
+                    u.deafened = deafened;
+                }
+                return;
+            }
+            ServerMsg::Chat { from, target, text } => {
+                let tab = match target {
+                    ChatTarget::Server => Tab::Server,
+                    ChatTarget::Channel => Tab::Channel,
+                };
+                (tab, Kind::Chat, Some(o.nick(from)), text)
+            }
+            ServerMsg::Welcome { .. } | ServerMsg::Refused { .. } => return,
+        };
+        self.push(tab, kind, from, text);
+    }
+
+    fn run_actions(&mut self) {
+        for a in std::mem::take(&mut self.actions) {
+            match a {
+                Action::OpenConnect => {
+                    if self.connect.nickname.is_empty() {
+                        self.connect.nickname = self.cfg.nickname.clone();
+                    }
+                    self.connect.error = None;
+                    self.connect.open = true;
+                }
+                Action::Connect(b) => self.start_connect(b),
+                Action::Disconnect => self.disconnect(true),
+                Action::Quit => self.ctx.send_viewport_cmd(ViewportCommand::Close),
+                Action::AddBookmark => {
+                    if let Some(b) = self.current_bookmark()
+                        && !self.cfg.bookmarks.iter().any(|x| x.address == b.address)
+                    {
+                        self.info(format!("Закладка «{}» добавлена", b.name));
+                        self.cfg.bookmarks.push(b);
+                        self.save_config();
+                    }
+                }
+                Action::ToggleMute => {
+                    self.cfg.muted = !self.cfg.muted;
+                    self.shared
+                        .gate
+                        .muted
+                        .store(self.cfg.muted, Ordering::Relaxed);
+                    self.send_state();
+                    self.save_config();
+                }
+                Action::ToggleDeafen => {
+                    self.cfg.deafened = !self.cfg.deafened;
+                    self.shared
+                        .control
+                        .set_gain(if self.cfg.deafened { 0.0 } else { 1.0 });
+                    self.send_state();
+                    self.save_config();
+                }
+                Action::OpenSettings => {
+                    let names = |v: Vec<teamsay_audio::devices::DeviceInfo>| {
+                        v.into_iter().map(|d| d.name).collect()
+                    };
+                    self.settings = Some(SettingsForm {
+                        draft: self.cfg.clone(),
+                        inputs: names(teamsay_audio::devices::list_inputs()),
+                        outputs: names(teamsay_audio::devices::list_outputs()),
+                    });
+                }
+                Action::Join(ch) => {
+                    if let Some(o) = self.online()
+                        && o.my_channel() != ch
+                    {
+                        o.link.send(ClientMsg::Join { channel: ch });
+                    }
+                }
+                Action::Select(s) => self.selected = s,
+                Action::SendChat => {
+                    let target = match self.tab {
+                        Tab::Server => ChatTarget::Server,
+                        Tab::Channel => ChatTarget::Channel,
+                    };
+                    if let (Some(o), Some(text)) = (self.online(), validate_chat(&self.chat_input))
+                    {
+                        o.link.send(ClientMsg::Chat { target, text });
+                        self.chat_input.clear();
+                    }
+                }
+            }
+        }
+    }
+
+    fn current_bookmark(&self) -> Option<Bookmark> {
+        let o = self.online()?;
+        let fingerprint = self
+            .cfg
+            .bookmarks
+            .iter()
+            .find(|b| b.address == o.address)
+            .map_or_else(
+                || self.connect.fingerprint.clone(),
+                |b| b.fingerprint.clone(),
+            );
+        Some(Bookmark {
+            name: o.server_name.clone(),
+            address: o.address.clone(),
+            fingerprint,
+        })
+    }
+
+    fn speaking(&self, o: &Online, u: &User) -> bool {
+        if u.id == o.me {
+            self.shared.stats.transmitting.load(Ordering::Relaxed)
+        } else {
+            u.channel == o.my_channel() && self.shared.activity.is_speaking(u.id)
         }
     }
 }
 
-/// Demo speech pattern: each user talks in bursts.
-fn speaking(u: &User, t: f64, transmitting: bool) -> bool {
-    if u.me {
-        return transmitting;
+fn connect_error(e: &anyhow::Error) -> String {
+    use teamsay_protocol::control::RefuseReason as R;
+    use teamsay_transport::TransportError as T;
+    match e.downcast_ref::<T>() {
+        Some(T::Refused(R::NicknameTaken)) => "этот ник уже занят".into(),
+        Some(T::Refused(R::NicknameInvalid)) => "недопустимый ник".into(),
+        Some(T::Refused(R::ServerFull)) => "сервер заполнен".into(),
+        Some(T::Refused(R::VersionMismatch)) => "версия клиента не подходит к серверу".into(),
+        Some(T::Refused(_)) => "сервер отклонил подключение".into(),
+        Some(T::HandshakeTimeout) => "сервер не отвечает".into(),
+        Some(T::Connection(_)) => {
+            "нет соединения: проверьте адрес, порт (UDP) и отпечаток сертификата".into()
+        }
+        _ => format!("{e:#}"),
     }
-    !u.muted
-        && !u.deafened
-        && ((t * 0.9 + u.phase).sin() + (t * 2.3 + u.phase * 2.0).sin() * 0.4) > 0.9
 }
 
-fn people(n: usize) -> String {
-    let word = match (n % 10, n % 100) {
-        (1, r) if r != 11 => "участник",
-        (2..=4, r) if !(12..=14).contains(&r) => "участника",
-        _ => "участников",
-    };
-    format!("{n} {word}")
-}
+// ----- drawing -----
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
-        let t = ui.input(|i| i.time);
-        // Demo PTT: hold Space while the window is focused, or press the PTT button.
-        let key_down = ui.input(|i| i.key_down(Key::Space));
-        let ptt_id = ui.scope_id().with("ptt");
-        let button_down = ui
-            .ctx()
-            .read_response(ptt_id)
-            .is_some_and(|r| r.is_pointer_button_down_on());
-        let transmitting = (key_down || button_down) && !self.muted;
-        ui.ctx()
-            .request_repaint_after(std::time::Duration::from_millis(80));
-
-        self.top_bar(ui);
-        self.control_bar(ui, transmitting, ptt_id);
-        self.channel_panel(ui, t, transmitting);
+        self.poll();
+        if self.online().is_some() {
+            // Speaking indicators and ping.
+            ui.ctx().request_repaint_after(Duration::from_millis(150));
+        }
+        self.menu_bar(ui);
+        self.toolbar(ui);
+        self.status_bar(ui);
+        self.chat_panel(ui);
+        self.info_panel(ui);
         CentralPanel::no_frame()
-            .frame(Frame::new().fill(c::BG).inner_margin(Margin {
-                left: 0,
-                right: size::PAGE as i8,
-                top: 0,
-                bottom: 0,
-            }))
-            .show(ui, |ui| {
-                ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-                    self.channel_view(ui, t, transmitting);
-                });
-            });
-    }
-}
-
-impl App {
-    fn top_bar(&mut self, ui: &mut Ui) {
-        Panel::top("top")
-            .show_separator_line(false)
-            .frame(Frame::new().fill(c::BG).inner_margin(Margin {
-                left: 20,
-                right: size::PAGE as i8,
-                top: 14,
-                bottom: 10,
-            }))
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing.y = 0.0;
-                        ui.label(secondary("Сервер"));
-                        ui.label(
-                            RichText::new(&self.server)
-                                .font(bold(30.0))
-                                .color(c::TEXT_STRONG),
-                        );
-                    });
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        widgets::round_button(ui, icon::DOTS_THREE, size::ROUND_BUTTON + 6.0)
-                            .on_hover_text("Настройки");
-                        widgets::round_button(ui, icon::BOOKMARK_SIMPLE, size::ROUND_BUTTON + 6.0)
-                            .on_hover_text("Закладки");
-                        ui.add_space(6.0);
-                        widgets::pill(ui, icon::CIRCLE, c::GREEN, "Подключено · 24 мс")
-                            .on_hover_text("QUIC · TLS 1.3 · сертификат подтверждён");
-                    });
-                });
-            });
-    }
-
-    fn control_bar(&mut self, ui: &mut Ui, transmitting: bool, ptt_id: egui::Id) {
-        Panel::bottom("controls")
-            .resizable(false)
-            .exact_size(90.0)
-            .show_separator_line(false)
-            .frame(
-                Frame::new()
-                    .fill(c::BG)
-                    .inner_margin(Margin::symmetric(size::PAGE as i8, 12)),
-            )
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    // Floating bar with toggles, as novo-auto's tab bar.
-                    Frame::new()
-                        .fill(c::NAV)
-                        .corner_radius(30)
-                        .inner_margin(Margin::same(6))
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 4.0;
-                                let mic = if self.muted {
-                                    icon::MICROPHONE_SLASH
-                                } else {
-                                    icon::MICROPHONE
-                                };
-                                if bar_item(
-                                    ui,
-                                    mic,
-                                    if self.muted {
-                                        "Выключен"
-                                    } else {
-                                        "Микрофон"
-                                    },
-                                    self.muted,
-                                )
-                                .clicked()
-                                {
-                                    self.muted = !self.muted;
-                                }
-                                let hp = if self.deafened {
-                                    icon::SPEAKER_SLASH
-                                } else {
-                                    icon::HEADPHONES
-                                };
-                                if bar_item(
-                                    ui,
-                                    hp,
-                                    if self.deafened {
-                                        "Без звука"
-                                    } else {
-                                        "Звук"
-                                    },
-                                    self.deafened,
-                                )
-                                .clicked()
-                                {
-                                    self.deafened = !self.deafened;
-                                }
-                                bar_item(ui, icon::GEAR_SIX, "Настройки", false);
-                            });
-                        });
-
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let d = 60.0;
-                        let (rect, resp) =
-                            ui.allocate_exact_size(vec2(d, d), egui::Sense::click_and_drag());
-                        let resp = ui
-                            .interact(rect, ptt_id, egui::Sense::click_and_drag())
-                            .union(resp);
-                        let p = ui.painter();
-                        let (fill, fg) = if transmitting {
-                            (c::ACCENT, c::ON_ACCENT)
-                        } else if resp.hovered() {
-                            (c::RAISED, c::TEXT_STRONG)
-                        } else {
-                            (c::NAV, c::TEXT_STRONG)
-                        };
-                        p.circle_filled(rect.center(), d / 2.0, fill);
-                        if transmitting {
-                            p.circle_stroke(
-                                rect.center(),
-                                d / 2.0 + 4.0,
-                                egui::Stroke::new(2.0, c::ACCENT.gamma_multiply(0.4)),
-                            );
-                        }
-                        p.text(
-                            rect.center(),
-                            egui::Align2::CENTER_CENTER,
-                            icon::MICROPHONE,
-                            icon_font(icon::MICROPHONE, 26.0),
-                            fg,
-                        );
-                        ui.add_space(10.0);
-                        ui.with_layout(Layout::top_down(Align::Max), |ui| {
-                            ui.spacing_mut().item_spacing.y = 2.0;
-                            ui.add_space(10.0);
-                            if self.muted {
-                                ui.label(
-                                    RichText::new("Микрофон выключен")
-                                        .font(semibold(14.0))
-                                        .color(c::RED),
-                                );
-                            } else if transmitting {
-                                ui.label(
-                                    RichText::new("Говорите")
-                                        .font(semibold(14.0))
-                                        .color(c::ACCENT_TEXT),
-                                );
-                            } else {
-                                ui.label(title("Push-to-talk"));
-                            }
-                            ui.label(secondary(&format!(
-                                "Удерживайте {} или Пробел",
-                                self.ptt_key
-                            )));
-                        });
-                    });
-                });
-            });
-    }
-
-    fn channel_panel(&mut self, ui: &mut Ui, t: f64, transmitting: bool) {
-        let mut join = None;
-        Panel::left("channels")
-            .resizable(false)
-            .exact_size(350.0)
-            .show_separator_line(false)
             .frame(Frame::new().fill(c::BG).inner_margin(Margin {
                 left: size::PAGE as i8,
                 right: 6,
                 top: 0,
-                bottom: 0,
+                bottom: 6,
             }))
+            .show(ui, |ui| self.tree(ui));
+        let root = ui.scope_id();
+        self.connect_dialog(ui.ctx(), root);
+        self.settings_dialog(ui.ctx(), root);
+        self.run_actions();
+    }
+}
+
+impl App {
+    fn menu_bar(&mut self, ui: &mut Ui) {
+        let online = self.online().is_some();
+        let bookmarks = self.cfg.bookmarks.clone();
+        let (muted, deafened) = (self.cfg.muted, self.cfg.deafened);
+        let mut act = Vec::new();
+        Panel::top("menu")
+            .show_separator_line(false)
+            .frame(
+                Frame::new()
+                    .fill(c::BG)
+                    .inner_margin(Margin::symmetric(10, 4)),
+            )
             .show(ui, |ui| {
-                ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-                    widgets::section(
-                        ui,
-                        icon::SPEAKER_HIGH,
-                        c::ACCENT,
-                        "Каналы",
-                        |ui| {
-                            widgets::round_button(ui, icon::PLUS, 32.0)
-                                .on_hover_text("Создать канал");
-                        },
-                        |ui| {
-                            for (i, ch) in self.channels.iter().enumerate() {
-                                let joined = i == self.joined;
-                                let (fill, hover) = if joined {
-                                    (c::ACCENT_TINT, c::ACCENT_TINT)
-                                } else {
-                                    (c::ROW, c::RAISED)
-                                };
-                                let resp =
-                                    widgets::card(ui, fill, Some(hover), Margin::same(10), |ui| {
-                                        ui.horizontal(|ui| {
-                                            let (g, gc, cc) = match (joined, ch.locked) {
-                                                (true, _) => (
-                                                    icon::SPEAKER_HIGH,
-                                                    c::ACCENT,
-                                                    c::ACCENT_CIRCLE,
-                                                ),
-                                                (false, true) => {
-                                                    (icon::LOCK_SIMPLE, c::ORANGE, c::ORANGE_CIRCLE)
-                                                }
-                                                (false, false) => {
-                                                    (icon::SPEAKER_HIGH, c::GREY, c::GREY_CIRCLE)
-                                                }
-                                            };
-                                            widgets::icon_circle(ui, g, gc, cc, size::ICON_CIRCLE);
-                                            ui.vertical(|ui| {
-                                                ui.spacing_mut().item_spacing.y = 1.0;
-                                                ui.label(title(&ch.name));
-                                                let sub = if ch.users.is_empty() {
-                                                    "пусто".to_string()
-                                                } else {
-                                                    people(ch.users.len())
-                                                };
-                                                ui.label(secondary(&sub));
-                                            });
-                                        });
-                                        if !ch.users.is_empty() {
-                                            ui.add_space(4.0);
-                                            for u in &ch.users {
-                                                user_line(ui, u, speaking(u, t, transmitting));
-                                            }
-                                        }
-                                    });
-                                if resp.double_clicked() || (resp.clicked() && !joined) {
-                                    join = Some(i);
-                                }
+                egui::MenuBar::new().ui(ui, |ui| {
+                    ui.menu_button("Подключения", |ui| {
+                        if ui.button("Подключиться…").clicked() {
+                            act.push(Action::OpenConnect);
+                        }
+                        if ui.add_enabled(online, Button::new("Отключиться")).clicked() {
+                            act.push(Action::Disconnect);
+                        }
+                        ui.separator();
+                        if ui.button("Выход").clicked() {
+                            act.push(Action::Quit);
+                        }
+                    });
+                    ui.menu_button("Закладки", |ui| {
+                        for b in &bookmarks {
+                            if ui.button(&b.name).clicked() {
+                                act.push(Action::Connect(b.clone()));
                             }
-                        },
-                    );
-                    ui.add_space(size::SECTION_GAP);
+                        }
+                        if !bookmarks.is_empty() {
+                            ui.separator();
+                        }
+                        if ui
+                            .add_enabled(online, Button::new("Добавить текущий сервер"))
+                            .clicked()
+                        {
+                            act.push(Action::AddBookmark);
+                        }
+                    });
+                    ui.menu_button("Я", |ui| {
+                        let m = if muted {
+                            "Включить микрофон"
+                        } else {
+                            "Выключить микрофон"
+                        };
+                        if ui.button(m).clicked() {
+                            act.push(Action::ToggleMute);
+                        }
+                        let d = if deafened {
+                            "Включить звук"
+                        } else {
+                            "Выключить звук"
+                        };
+                        if ui.button(d).clicked() {
+                            act.push(Action::ToggleDeafen);
+                        }
+                    });
+                    ui.menu_button("Настройки", |ui| {
+                        if ui.button("Звук и push-to-talk…").clicked() {
+                            act.push(Action::OpenSettings);
+                        }
+                    });
+                    ui.menu_button("Справка", |ui| {
+                        ui.label(format!("Team Say {}", env!("CARGO_PKG_VERSION")));
+                        ui.label(secondary("Протокол teamsay/1"));
+                    });
                 });
             });
-        if let Some(i) = join {
-            self.join(i);
+        self.actions.extend(act);
+    }
+
+    fn toolbar(&mut self, ui: &mut Ui) {
+        let online = self.online().is_some();
+        let connecting = matches!(self.conn, Conn::Connecting { .. });
+        let (muted, deafened) = (self.cfg.muted, self.cfg.deafened);
+        let status = match &self.conn {
+            Conn::Online(o) => (
+                c::GREEN,
+                format!("{} · {} мс", o.server_name, o.link.conn.rtt().as_millis()),
+            ),
+            Conn::Connecting { address, .. } => (c::ORANGE, format!("Подключение к {address}…")),
+            Conn::Idle => (c::GREY, "Не подключено".to_owned()),
+        };
+        let mut act = Vec::new();
+        Panel::top("toolbar")
+            .show_separator_line(false)
+            .frame(Frame::new().fill(c::BG).inner_margin(Margin {
+                left: size::PAGE as i8,
+                right: size::PAGE as i8,
+                top: 2,
+                bottom: 10,
+            }))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    let d = size::ROUND_BUTTON + 4.0;
+                    if online {
+                        if widgets::tool_button(ui, icon::SIGN_OUT, d, false, true)
+                            .on_hover_text("Отключиться")
+                            .clicked()
+                        {
+                            act.push(Action::Disconnect);
+                        }
+                    } else if widgets::tool_button(ui, icon::PLUGS_CONNECTED, d, false, !connecting)
+                        .on_hover_text("Подключиться")
+                        .clicked()
+                    {
+                        act.push(Action::OpenConnect);
+                    }
+                    ui.add_space(6.0);
+                    let mic = if muted {
+                        icon::MICROPHONE_SLASH
+                    } else {
+                        icon::MICROPHONE
+                    };
+                    let tip = if muted {
+                        "Включить микрофон"
+                    } else {
+                        "Выключить микрофон"
+                    };
+                    if widgets::tool_button(ui, mic, d, muted, true)
+                        .on_hover_text(tip)
+                        .clicked()
+                    {
+                        act.push(Action::ToggleMute);
+                    }
+                    let spk = if deafened {
+                        icon::SPEAKER_SLASH
+                    } else {
+                        icon::HEADPHONES
+                    };
+                    let tip = if deafened {
+                        "Включить звук"
+                    } else {
+                        "Выключить звук"
+                    };
+                    if widgets::tool_button(ui, spk, d, deafened, true)
+                        .on_hover_text(tip)
+                        .clicked()
+                    {
+                        act.push(Action::ToggleDeafen);
+                    }
+                    ui.add_space(6.0);
+                    if widgets::tool_button(ui, icon::BOOKMARK_SIMPLE, d, false, online)
+                        .on_hover_text("Добавить в закладки")
+                        .clicked()
+                    {
+                        act.push(Action::AddBookmark);
+                    }
+                    if widgets::tool_button(ui, icon::GEAR_SIX, d, false, true)
+                        .on_hover_text("Звук и push-to-talk")
+                        .clicked()
+                    {
+                        act.push(Action::OpenSettings);
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        widgets::pill(ui, icon::CIRCLE, status.0, &status.1);
+                    });
+                });
+            });
+        self.actions.extend(act);
+    }
+
+    fn status_bar(&mut self, ui: &mut Ui) {
+        let transmitting = self.shared.stats.transmitting.load(Ordering::Relaxed);
+        let net = self.online().map(|o| {
+            let s = o.link.conn.stats();
+            let loss = if s.path.sent_packets > 0 {
+                s.path.lost_packets as f64 * 100.0 / s.path.sent_packets as f64
+            } else {
+                0.0
+            };
+            format!(
+                "Пинг {} мс · потери {:.1} % · {} в сети",
+                o.link.conn.rtt().as_millis(),
+                loss,
+                o.users.len()
+            )
+        });
+        let audio_ok = self.online().is_none_or(|o| o.audio.is_some());
+        let ptt = self.cfg.ptt.clone();
+        let muted = self.cfg.muted;
+        Panel::bottom("status")
+            .resizable(false)
+            .exact_size(30.0)
+            .show_separator_line(false)
+            .frame(
+                Frame::new()
+                    .fill(c::NAV)
+                    .inner_margin(Margin::symmetric(size::PAGE as i8, 5)),
+            )
+            .show(ui, |ui| {
+                ui.horizontal_centered(|ui| {
+                    match &net {
+                        Some(t) => {
+                            ui.label(glyph(icon::WIFI_HIGH, 14.0, c::GREEN));
+                            ui.label(secondary(t));
+                        }
+                        None => {
+                            ui.label(secondary("Нет подключения"));
+                        }
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let (g, color, text) = if !audio_ok {
+                            (icon::WARNING, c::ORANGE, "Звук не запущен".to_owned())
+                        } else if muted {
+                            (
+                                icon::MICROPHONE_SLASH,
+                                c::RED,
+                                "Микрофон выключен".to_owned(),
+                            )
+                        } else if transmitting {
+                            (icon::MICROPHONE, c::ACCENT, "Передача".to_owned())
+                        } else if ptt.is_empty() {
+                            (
+                                icon::MICROPHONE,
+                                c::TEXT_SECONDARY,
+                                "Открытый микрофон".to_owned(),
+                            )
+                        } else {
+                            (
+                                icon::MICROPHONE,
+                                c::TEXT_SECONDARY,
+                                format!("Удерживайте {ptt}"),
+                            )
+                        };
+                        ui.label(RichText::new(text).font(semibold(13.0)).color(color));
+                        ui.label(glyph(g, 14.0, color));
+                    });
+                });
+            });
+    }
+
+    fn chat_panel(&mut self, ui: &mut Ui) {
+        let online = self.online().is_some();
+        let channel_name = self
+            .online()
+            .map(|o| o.channel_name(o.my_channel()).to_owned());
+        let mut act = Vec::new();
+        Panel::bottom("chat")
+            .resizable(true)
+            .default_size(220.0)
+            .min_size(140.0)
+            .show_separator_line(false)
+            .frame(Frame::new().fill(c::BG).inner_margin(Margin {
+                left: size::PAGE as i8,
+                right: size::PAGE as i8,
+                top: 6,
+                bottom: 10,
+            }))
+            .show(ui, |ui| {
+                Frame::new()
+                    .fill(c::SECTION)
+                    .corner_radius(size::SECTION_RADIUS)
+                    .inner_margin(Margin::same(size::SECTION_PAD))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.set_height(ui.available_height());
+                        ui.horizontal(|ui| {
+                            ui.add_space(4.0);
+                            ui.label(glyph(icon::CHAT_CIRCLE_TEXT, 18.0, c::BLUE));
+                            ui.label(
+                                RichText::new("Чат")
+                                    .font(semibold(16.0))
+                                    .color(c::TEXT_STRONG),
+                            );
+                            ui.add_space(8.0);
+                            if widgets::tab(ui, "Сервер", self.tab == Tab::Server).clicked() {
+                                self.tab = Tab::Server;
+                            }
+                            let ch = channel_name.as_deref().unwrap_or("Канал");
+                            if widgets::tab(ui, ch, self.tab == Tab::Channel).clicked() {
+                                self.tab = Tab::Channel;
+                            }
+                        });
+                        ui.add_space(6.0);
+                        let input_h = 42.0;
+                        ScrollArea::vertical()
+                            .auto_shrink(false)
+                            .stick_to_bottom(true)
+                            .max_height((ui.available_height() - input_h).max(20.0))
+                            .show(ui, |ui| {
+                                ui.spacing_mut().item_spacing.y = 4.0;
+                                // Text rows, not widget rows: no 32 px minimum height.
+                                ui.spacing_mut().interact_size.y = 18.0;
+                                for line in self.log.iter().filter(|l| l.tab == self.tab) {
+                                    log_line(ui, line);
+                                }
+                            });
+                        ui.horizontal(|ui| {
+                            let hint = match self.tab {
+                                Tab::Server => "Сообщение всему серверу",
+                                Tab::Channel => "Сообщение в канал",
+                            };
+                            let edit = ui.add_enabled(
+                                online,
+                                TextEdit::singleline(&mut self.chat_input)
+                                    .hint_text(hint)
+                                    .char_limit(teamsay_protocol::control::MAX_CHAT_CHARS)
+                                    .margin(Margin::symmetric(14, 8))
+                                    .desired_width(ui.available_width() - 44.0),
+                            );
+                            let enter =
+                                edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                            let send = widgets::tool_button(
+                                ui,
+                                icon::PAPER_PLANE_RIGHT,
+                                34.0,
+                                false,
+                                online,
+                            )
+                            .on_hover_text("Отправить");
+                            if enter || send.clicked() {
+                                act.push(Action::SendChat);
+                                edit.request_focus();
+                            }
+                        });
+                    });
+            });
+        self.actions.extend(act);
+    }
+
+    fn info_panel(&mut self, ui: &mut Ui) {
+        let mut act = Vec::new();
+        Panel::right("info")
+            .resizable(true)
+            .default_size(300.0)
+            .min_size(240.0)
+            .show_separator_line(false)
+            .frame(Frame::new().fill(c::BG).inner_margin(Margin {
+                left: 6,
+                right: size::PAGE as i8,
+                top: 0,
+                bottom: 6,
+            }))
+            .show(ui, |ui| {
+                Frame::new()
+                    .fill(c::SECTION)
+                    .corner_radius(size::SECTION_RADIUS)
+                    .inner_margin(Margin::same(16))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.set_min_height(ui.available_height());
+                        match self.online() {
+                            None => self.info_offline(ui),
+                            Some(o) => self.info_online(ui, o, &mut act),
+                        }
+                    });
+            });
+        self.actions.extend(act);
+    }
+
+    fn info_offline(&self, ui: &mut Ui) {
+        ui.label(
+            RichText::new("Team Say")
+                .font(bold(22.0))
+                .color(c::TEXT_STRONG),
+        );
+        ui.add_space(4.0);
+        ui.label(secondary(
+            "Голосовой чат для своей команды. Адрес сервера и отпечаток сертификата даёт его владелец.",
+        ));
+        ui.add_space(12.0);
+        let nick = if self.cfg.nickname.is_empty() {
+            "не задан"
+        } else {
+            &self.cfg.nickname
+        };
+        kv(ui, "Ник", nick);
+        let mode = if self.cfg.ptt.is_empty() {
+            "открытый микрофон".to_owned()
+        } else {
+            format!("push-to-talk, {}", self.cfg.ptt)
+        };
+        kv(ui, "Режим", &mode);
+    }
+
+    fn info_online(&self, ui: &mut Ui, o: &Online, act: &mut Vec<Action>) {
+        match self.selected {
+            Selected::Server => {
+                widgets::icon_circle(ui, icon::HARD_DRIVES, c::ACCENT, c::ACCENT_CIRCLE, 44.0);
+                ui.add_space(6.0);
+                ui.label(
+                    RichText::new(&o.server_name)
+                        .font(bold(22.0))
+                        .color(c::TEXT_STRONG),
+                );
+                ui.add_space(8.0);
+                kv(ui, "Адрес", &o.address);
+                kv(ui, "Пинг", &format!("{} мс", o.link.conn.rtt().as_millis()));
+                kv(ui, "В сети", &o.users.len().to_string());
+                kv(ui, "Каналов", &o.channels.len().to_string());
+                kv(ui, "Вы", &o.nick(o.me));
+                if let Some(a) = &o.audio {
+                    ui.add_space(8.0);
+                    ui.label(secondary("Звук"));
+                    ui.label(
+                        RichText::new(&a.input_name)
+                            .font(regular(13.0))
+                            .color(c::TEXT),
+                    );
+                    ui.label(
+                        RichText::new(&a.output_name)
+                            .font(regular(13.0))
+                            .color(c::TEXT),
+                    );
+                }
+            }
+            Selected::Channel(id) => {
+                let mine = o.my_channel() == id;
+                widgets::icon_circle(ui, icon::SPEAKER_HIGH, c::ACCENT, c::ACCENT_CIRCLE, 44.0);
+                ui.add_space(6.0);
+                ui.label(
+                    RichText::new(o.channel_name(id))
+                        .font(bold(22.0))
+                        .color(c::TEXT_STRONG),
+                );
+                ui.add_space(8.0);
+                let n = o.users.values().filter(|u| u.channel == id).count();
+                kv(ui, "Участников", &n.to_string());
+                kv(ui, "Кодек", "Opus, 20 мс");
+                ui.add_space(12.0);
+                if mine {
+                    ui.label(secondary("Вы в этом канале"));
+                } else if widgets::primary_button(ui, icon::SIGN_IN, "Перейти в канал").clicked()
+                {
+                    act.push(Action::Join(id));
+                }
+            }
+            Selected::User(id) => {
+                let Some(u) = o.users.get(&id) else {
+                    return;
+                };
+                let talking = self.speaking(o, u);
+                widgets::avatar(ui, &u.nickname, c::BLUE, c::BLUE_CIRCLE, 56.0, talking);
+                ui.add_space(6.0);
+                ui.label(
+                    RichText::new(&u.nickname)
+                        .font(bold(22.0))
+                        .color(c::TEXT_STRONG),
+                );
+                if id == o.me {
+                    ui.label(secondary("это вы"));
+                }
+                ui.add_space(8.0);
+                kv(ui, "Канал", o.channel_name(u.channel));
+                kv(
+                    ui,
+                    "Микрофон",
+                    if u.muted {
+                        "выключен"
+                    } else {
+                        "включён"
+                    },
+                );
+                kv(
+                    ui,
+                    "Звук",
+                    if u.deafened {
+                        "выключен"
+                    } else {
+                        "включён"
+                    },
+                );
+                kv(
+                    ui,
+                    "Сейчас",
+                    if talking {
+                        "говорит"
+                    } else {
+                        "молчит"
+                    },
+                );
+            }
         }
     }
 
-    fn channel_view(&mut self, ui: &mut Ui, t: f64, transmitting: bool) {
-        let ch = &self.channels[self.joined];
-        let talking = ch
-            .users
-            .iter()
-            .filter(|u| speaking(u, t, transmitting))
-            .count();
-
-        widgets::section(
-            ui,
-            icon::SPEAKER_HIGH,
-            c::ACCENT,
-            &ch.name,
-            |ui| {
-                widgets::pill(ui, icon::WAVEFORM, c::TEXT_SECONDARY, "Opus · 32 кбит/с");
-            },
-            |ui| {
-                widgets::hero(
-                    ui,
-                    "Сейчас в канале",
-                    &ch.users.len().to_string(),
-                    &format!(" · говорят {talking}"),
-                );
-                ui.add_space(2.0);
-                ui.columns(3, |cols| {
-                    widgets::tile(&mut cols[0], "24 мс", icon::WIFI_HIGH, c::GREEN, "Пинг");
-                    widgets::tile(&mut cols[1], "0 %", icon::CHART_BAR, c::BLUE, "Потери");
-                    widgets::tile(&mut cols[2], "40 мс", icon::CLOCK, c::ORANGE, "Буфер");
-                });
-            },
-        );
-        ui.add_space(size::SECTION_GAP);
-
+    fn tree(&mut self, ui: &mut Ui) {
+        let mut act = Vec::new();
         Frame::new()
             .fill(c::SECTION)
             .corner_radius(size::SECTION_RADIUS)
             .inner_margin(Margin::same(size::SECTION_PAD))
             .show(ui, |ui| {
-                ui.columns(2, |cols| {
-                    tinted_card(
-                        &mut cols[0],
-                        c::GREEN_CARD,
-                        icon::GAUGE,
-                        c::GREEN,
-                        c::GREEN_CIRCLE,
-                        "Качество связи",
-                        |ui| {
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    RichText::new("Отлично")
-                                        .font(semibold(26.0))
-                                        .color(c::TEXT_STRONG),
-                                );
-                                widgets::chip(ui, "p95 31 мс", c::GREEN, c::GREEN_CHIP);
-                            });
-                            ui.horizontal(|ui| {
-                                ui.label(glyph(icon::LIGHTNING, 14.0, c::GREEN));
-                                ui.label(secondary("QUIC · TLS 1.3 · UDP 7443"));
-                            });
-                        },
-                    );
-                    tinted_card(
-                        &mut cols[1],
-                        c::BLUE_CARD,
-                        icon::WAVEFORM,
-                        c::BLUE,
-                        c::BLUE_CIRCLE,
-                        "Голос",
-                        |ui| {
-                            ui.label(
-                                RichText::new("Opus, 20 мс")
-                                    .font(semibold(22.0))
-                                    .color(c::TEXT_STRONG),
-                            );
-                            ui.horizontal(|ui| {
-                                ui.label(glyph(icon::CLOCK, 14.0, c::BLUE));
-                                ui.label(secondary("буфер 40 из 120 мс"));
-                            });
-                            widgets::progress(ui, 40.0 / 120.0, c::BLUE, c::BLUE_TRACK);
-                        },
-                    );
-                });
-            });
-        ui.add_space(size::SECTION_GAP);
-
-        widgets::section(
-            ui,
-            icon::USERS,
-            c::BLUE,
-            "Участники",
-            |ui| {
-                widgets::pill(ui, icon::CARET_DOWN, c::TEXT_SECONDARY, "По активности");
-            },
-            |ui| {
-                for u in &self.channels[self.joined].users {
-                    let talking = speaking(u, t, transmitting);
-                    widgets::card(
-                        ui,
-                        c::ROW,
-                        Some(c::RAISED),
-                        Margin::symmetric(12, 10),
-                        |ui| {
-                            ui.horizontal(|ui| {
-                                let (fg, bg) = avatar_colors(u);
-                                widgets::avatar(ui, &u.name, fg, bg, 40.0, talking);
-                                ui.vertical(|ui| {
-                                    ui.spacing_mut().item_spacing.y = 1.0;
-                                    ui.horizontal(|ui| {
-                                        ui.label(title(&u.name));
-                                        if let Some((g, col)) = u.role.badge() {
-                                            ui.label(glyph(g, 14.0, col));
-                                        }
-                                    });
-                                    let status = if u.deafened {
-                                        "звук выключен"
-                                    } else if u.muted {
-                                        "микрофон выключен"
-                                    } else if talking {
-                                        "говорит"
-                                    } else {
-                                        u.role.label()
-                                    };
-                                    let color = if u.muted || u.deafened {
-                                        c::RED
-                                    } else if talking {
-                                        c::GREEN
-                                    } else {
-                                        c::TEXT_SECONDARY
-                                    };
-                                    ui.label(
-                                        RichText::new(status).font(regular(13.0)).color(color),
-                                    );
-                                });
-                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    if !u.me {
-                                        ui.label(
-                                            RichText::new(format!("{} %", u.volume))
-                                                .font(semibold(17.0))
-                                                .color(c::TEXT),
-                                        );
-                                        ui.label(glyph(
-                                            icon::SPEAKER_HIGH,
-                                            15.0,
-                                            c::TEXT_SECONDARY,
-                                        ));
-                                    }
-                                });
-                            });
-                        },
-                    );
+                ui.set_width(ui.available_width());
+                ui.set_min_height(ui.available_height());
+                match self.online() {
+                    None => self.empty_state(ui, &mut act),
+                    Some(o) => {
+                        ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                            self.tree_rows(ui, o, &mut act);
+                        });
+                    }
                 }
-            },
-        );
-        ui.add_space(size::SECTION_GAP);
+            });
+        self.actions.extend(act);
     }
-}
 
-fn avatar_colors(u: &User) -> (Color32, Color32) {
-    match u.role {
-        Role::Owner => (c::ORANGE, c::ORANGE_CIRCLE),
-        Role::Admin => (c::ACCENT, c::ACCENT_CIRCLE),
-        Role::Moderator => (c::GREEN, c::GREEN_CIRCLE),
-        Role::Member => (c::BLUE, c::BLUE_CIRCLE),
-    }
-}
-
-/// Participant line nested in a channel row.
-fn user_line(ui: &mut Ui, u: &User, talking: bool) {
-    ui.horizontal(|ui| {
-        ui.add_space(10.0);
-        let (fg, bg) = avatar_colors(u);
-        widgets::avatar(ui, &u.name, fg, bg, 24.0, talking);
-        let name = RichText::new(&u.name).font(if u.me { semibold(14.0) } else { regular(14.0) });
-        ui.label(if talking {
-            name.color(c::TEXT_STRONG)
-        } else {
-            name.color(c::TEXT)
+    fn empty_state(&self, ui: &mut Ui, act: &mut Vec<Action>) {
+        let connecting = matches!(self.conn, Conn::Connecting { .. });
+        ui.add_space(24.0);
+        ui.vertical_centered(|ui| {
+            widgets::icon_circle(ui, icon::PLUGS, c::ACCENT, c::ACCENT_CIRCLE, 56.0);
+            ui.add_space(8.0);
+            let t = if connecting {
+                "Подключение…"
+            } else {
+                "Нет подключения"
+            };
+            ui.label(RichText::new(t).font(bold(22.0)).color(c::TEXT_STRONG));
+            ui.label(secondary(
+                "Выберите закладку или подключитесь к новому серверу",
+            ));
+            ui.add_space(12.0);
+            ui.allocate_ui(egui::vec2(260.0, 44.0), |ui| {
+                if widgets::primary_button(ui, icon::PLUGS_CONNECTED, "Подключиться…").clicked()
+                {
+                    act.push(Action::OpenConnect);
+                }
+            });
         });
-        if let Some((g, col)) = u.role.badge() {
-            ui.label(glyph(g, 12.0, col));
-        }
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.add_space(4.0);
-            if u.deafened {
-                ui.label(glyph(icon::SPEAKER_SLASH, 14.0, c::RED));
-            }
-            if u.muted {
-                ui.label(glyph(icon::MICROPHONE_SLASH, 14.0, c::RED));
-            }
-            if talking {
-                ui.label(glyph(icon::WAVEFORM, 14.0, c::GREEN));
-            }
-        });
-    });
-}
-
-/// Item of the bottom control bar; `alert` paints it red (muted/deafened).
-fn bar_item(ui: &mut Ui, g: &str, label: &str, alert: bool) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(96.0, 54.0), egui::Sense::click());
-    let (fill, fg, text) = match (alert, resp.hovered()) {
-        (true, _) => (c::RED_CIRCLE, c::RED, c::RED),
-        (false, true) => (c::RAISED, c::TEXT_STRONG, c::TEXT),
-        (false, false) => (Color32::TRANSPARENT, c::TEXT_STRONG, c::TEXT),
-    };
-    let p = ui.painter();
-    p.rect_filled(rect, 24, fill);
-    let top = rect.center_top();
-    p.text(
-        top + vec2(0.0, 18.0),
-        egui::Align2::CENTER_CENTER,
-        g,
-        icon_font(g, 21.0),
-        fg,
-    );
-    p.text(
-        top + vec2(0.0, 41.0),
-        egui::Align2::CENTER_CENTER,
-        label,
-        semibold(12.0),
-        text,
-    );
-    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
-}
-
-/// Green/blue tinted card as in novo-auto's "Пробег" / "Следующее ТО".
-fn tinted_card(
-    ui: &mut Ui,
-    fill: Color32,
-    g: &str,
-    glyph_color: Color32,
-    circle: Color32,
-    heading: &str,
-    body: impl FnOnce(&mut Ui),
-) {
-    Frame::new()
-        .fill(fill)
-        .corner_radius(size::ROW_RADIUS + 2)
-        .inner_margin(Margin::same(16))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
+        if !self.cfg.bookmarks.is_empty() {
+            ui.add_space(18.0);
             ui.horizontal(|ui| {
-                widgets::icon_circle(ui, g, glyph_color, circle, size::ICON_CIRCLE);
+                ui.add_space(6.0);
+                ui.label(glyph(icon::BOOKMARK_SIMPLE, 18.0, c::ORANGE));
                 ui.label(
-                    RichText::new(heading)
+                    RichText::new("Закладки")
                         .font(semibold(16.0))
                         .color(c::TEXT_STRONG),
                 );
             });
-            ui.add_space(10.0);
-            body(ui);
-        });
-}
-
-#[cfg(test)]
-mod tests {
-    use super::people;
-
-    #[test]
-    fn russian_plurals() {
-        for (n, word) in [
-            (1, "участник"),
-            (2, "участника"),
-            (4, "участника"),
-            (5, "участников"),
-            (11, "участников"),
-            (12, "участников"),
-            (21, "участник"),
-            (22, "участника"),
-            (111, "участников"),
-        ] {
-            assert_eq!(people(n), format!("{n} {word}"));
+            ui.add_space(4.0);
+            for b in &self.cfg.bookmarks {
+                let r = widgets::tree_row(ui, 0.0, false, |ui| {
+                    ui.label(glyph(icon::HARD_DRIVES, 16.0, c::ACCENT));
+                    ui.label(title(&b.name));
+                    ui.label(secondary(&b.address));
+                });
+                if r.clicked() && !connecting {
+                    act.push(Action::Connect(b.clone()));
+                }
+            }
         }
     }
+
+    fn tree_rows(&self, ui: &mut Ui, o: &Online, act: &mut Vec<Action>) {
+        ui.spacing_mut().item_spacing.y = 2.0;
+        let r = widgets::tree_row(ui, 0.0, self.selected == Selected::Server, |ui| {
+            ui.label(glyph(icon::HARD_DRIVES, 17.0, c::ACCENT));
+            ui.label(
+                RichText::new(&o.server_name)
+                    .font(semibold(15.0))
+                    .color(c::TEXT_STRONG),
+            );
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.label(secondary(&format!("{} в сети", o.users.len())));
+            });
+        });
+        if r.clicked() {
+            act.push(Action::Select(Selected::Server));
+        }
+        let mine = o.my_channel();
+        for ch in &o.channels {
+            let users: Vec<&User> = o.users.values().filter(|u| u.channel == ch.id).collect();
+            let is_mine = ch.id == mine;
+            let r = widgets::tree_row(ui, 18.0, self.selected == Selected::Channel(ch.id), |ui| {
+                let color = if is_mine { c::ACCENT } else { c::GREY };
+                ui.label(glyph(icon::SPEAKER_HIGH, 16.0, color));
+                let font = if is_mine {
+                    semibold(14.0)
+                } else {
+                    regular(14.0)
+                };
+                ui.label(RichText::new(&ch.name).font(font).color(c::TEXT));
+                if !users.is_empty() {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.label(secondary(&users.len().to_string()));
+                    });
+                }
+            });
+            if r.clicked() {
+                act.push(Action::Select(Selected::Channel(ch.id)));
+            }
+            if r.double_clicked() {
+                act.push(Action::Join(ch.id));
+            }
+            r.on_hover_text("Двойной щелчок — перейти")
+                .context_menu(|ui| {
+                    if ui
+                        .add_enabled(!is_mine, Button::new("Перейти в канал"))
+                        .clicked()
+                    {
+                        act.push(Action::Join(ch.id));
+                        ui.close();
+                    }
+                });
+            for u in users {
+                let talking = self.speaking(o, u);
+                let r = widgets::tree_row(ui, 44.0, self.selected == Selected::User(u.id), |ui| {
+                    widgets::status_dot(ui, talking);
+                    let me = u.id == o.me;
+                    let font = if me { semibold(14.0) } else { regular(14.0) };
+                    let color = if talking { c::TEXT_STRONG } else { c::TEXT };
+                    ui.label(RichText::new(&u.nickname).font(font).color(color));
+                    if me {
+                        ui.label(secondary("(вы)"));
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if u.deafened {
+                            ui.label(glyph(icon::SPEAKER_SLASH, 14.0, c::RED));
+                        }
+                        if u.muted {
+                            ui.label(glyph(icon::MICROPHONE_SLASH, 14.0, c::RED));
+                        }
+                    });
+                });
+                if r.clicked() {
+                    act.push(Action::Select(Selected::User(u.id)));
+                }
+            }
+        }
+    }
+
+    fn connect_dialog(&mut self, ctx: &egui::Context, root: egui::Id) {
+        if !self.connect.open {
+            return;
+        }
+        let mut submit = false;
+        let mut cancel = false;
+        let f = &mut self.connect;
+        let r = Modal::new(root.with("connect")).show(ctx, |ui| {
+            ui.set_width(380.0);
+            ui.label(
+                RichText::new("Подключение")
+                    .font(bold(22.0))
+                    .color(c::TEXT_STRONG),
+            );
+            ui.add_space(10.0);
+            field(
+                ui,
+                "Адрес сервера",
+                &mut f.address,
+                "example.org или 203.0.113.5:7443",
+            );
+            field(
+                ui,
+                "Отпечаток сертификата",
+                &mut f.fingerprint,
+                "teamsay-server fingerprint",
+            );
+            field(ui, "Ник", &mut f.nickname, "как вас будут видеть");
+            ui.checkbox(&mut f.save, "Сохранить в закладки");
+            if f.save {
+                field(ui, "Название закладки", &mut f.name, "например, Команда");
+            }
+            if let Some(e) = &f.error {
+                ui.add_space(4.0);
+                ui.label(RichText::new(e).font(regular(13.0)).color(c::RED));
+            }
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                ui.allocate_ui(egui::vec2(180.0, 40.0), |ui| {
+                    if widgets::primary_button(ui, icon::PLUGS_CONNECTED, "Подключиться").clicked()
+                    {
+                        submit = true;
+                    }
+                });
+                if ui.button("Отмена").clicked() {
+                    cancel = true;
+                }
+            });
+            if ui.input(|i| i.key_pressed(Key::Enter)) {
+                submit = true;
+            }
+        });
+        if r.should_close() || cancel {
+            self.connect.open = false;
+            return;
+        }
+        if !submit {
+            return;
+        }
+        let f = &mut self.connect;
+        let Some(nick) = validate_nickname(&f.nickname) else {
+            f.error = Some("Ник: от 1 до 32 символов, без управляющих символов".into());
+            return;
+        };
+        if f.address.trim().is_empty() {
+            f.error = Some("Укажите адрес сервера".into());
+            return;
+        }
+        if f.fingerprint.trim().parse::<Fingerprint>().is_err() {
+            f.error = Some("Отпечаток не похож на SHA-256 (64 hex-символа)".into());
+            return;
+        }
+        let b = Bookmark {
+            name: if f.name.trim().is_empty() {
+                f.address.trim().to_owned()
+            } else {
+                f.name.trim().to_owned()
+            },
+            address: f.address.trim().to_owned(),
+            fingerprint: f.fingerprint.trim().to_owned(),
+        };
+        f.open = false;
+        f.error = None;
+        let save = f.save;
+        self.cfg.nickname = nick;
+        if save && !self.cfg.bookmarks.iter().any(|x| x.address == b.address) {
+            self.cfg.bookmarks.push(b.clone());
+        }
+        self.save_config();
+        self.actions.push(Action::Connect(b));
+    }
+
+    fn settings_dialog(&mut self, ctx: &egui::Context, root: egui::Id) {
+        let Some(form) = &mut self.settings else {
+            return;
+        };
+        let mut save = false;
+        let mut cancel = false;
+        let r = Modal::new(root.with("settings")).show(ctx, |ui| {
+            ui.set_width(420.0);
+            ui.label(RichText::new("Звук").font(bold(22.0)).color(c::TEXT_STRONG));
+            ui.add_space(10.0);
+            device_combo(ui, "Микрофон", &mut form.draft.input, &form.inputs);
+            device_combo(
+                ui,
+                "Динамики или наушники",
+                &mut form.draft.output,
+                &form.outputs,
+            );
+            ui.add_space(6.0);
+            ui.label(secondary("Передача голоса"));
+            let mut ptt = !form.draft.ptt.is_empty();
+            ui.horizontal(|ui| {
+                if ui.radio(ptt, "Push-to-talk").clicked() && !ptt {
+                    ptt = true;
+                    form.draft.ptt = "CapsLock".into();
+                }
+                if ui.radio(!ptt, "Открытый микрофон").clicked() {
+                    ptt = false;
+                    form.draft.ptt.clear();
+                }
+            });
+            if ptt {
+                ComboBox::from_id_salt("ptt-key")
+                    .selected_text(form.draft.ptt.clone())
+                    .width(200.0)
+                    .show_ui(ui, |ui| {
+                        for k in PTT_KEYS {
+                            ui.selectable_value(&mut form.draft.ptt, k.to_owned(), k);
+                        }
+                    });
+                ui.label(secondary(
+                    "Клавиша работает и когда окно в фоне или открыта игра.",
+                ));
+            }
+            ui.add_space(12.0);
+            ui.horizontal(|ui| {
+                ui.allocate_ui(egui::vec2(160.0, 40.0), |ui| {
+                    if widgets::primary_button(ui, icon::CHECK, "Сохранить").clicked() {
+                        save = true;
+                    }
+                });
+                if ui.button("Отмена").clicked() {
+                    cancel = true;
+                }
+            });
+        });
+        if r.should_close() || cancel {
+            self.settings = None;
+            return;
+        }
+        if save {
+            let draft = self.settings.take().expect("open").draft;
+            let audio_changed = (&draft.input, &draft.output, &draft.ptt)
+                != (&self.cfg.input, &self.cfg.output, &self.cfg.ptt);
+            self.cfg.input = draft.input;
+            self.cfg.output = draft.output;
+            self.cfg.ptt = draft.ptt;
+            self.save_config();
+            if audio_changed {
+                self.restart_audio();
+            }
+        }
+    }
+}
+
+fn log_line(ui: &mut Ui, l: &Line) {
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        match l.kind {
+            Kind::Info => {
+                ui.label(
+                    RichText::new(&l.text)
+                        .font(regular(13.0))
+                        .color(c::TEXT_SECONDARY),
+                );
+            }
+            Kind::Error => {
+                ui.label(RichText::new(&l.text).font(regular(13.0)).color(c::RED));
+            }
+            Kind::Chat => {
+                if let Some(from) = &l.from {
+                    ui.label(
+                        RichText::new(from)
+                            .font(semibold(14.0))
+                            .color(c::ACCENT_TEXT),
+                    );
+                }
+                ui.label(RichText::new(&l.text).font(regular(14.0)).color(c::TEXT));
+            }
+        }
+    });
+}
+
+fn kv(ui: &mut Ui, key: &str, value: &str) {
+    ui.horizontal(|ui| {
+        ui.label(secondary(key));
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.label(RichText::new(value).font(semibold(14.0)).color(c::TEXT));
+        });
+    });
+}
+
+fn field(ui: &mut Ui, label: &str, value: &mut String, hint: &str) {
+    ui.label(secondary(label));
+    ui.add(
+        TextEdit::singleline(value)
+            .hint_text(hint)
+            .margin(Margin::symmetric(14, 8))
+            .desired_width(f32::INFINITY),
+    );
+    ui.add_space(4.0);
+}
+
+fn device_combo(ui: &mut Ui, label: &str, value: &mut String, names: &[String]) {
+    ui.label(secondary(label));
+    let shown = if value.is_empty() {
+        "По умолчанию".to_owned()
+    } else {
+        value.clone()
+    };
+    ComboBox::from_id_salt(label)
+        .selected_text(shown)
+        .width(ui.available_width())
+        .show_ui(ui, |ui| {
+            ui.selectable_value(value, String::new(), "По умолчанию");
+            for n in names {
+                ui.selectable_value(value, n.clone(), n);
+            }
+        });
+    ui.add_space(4.0);
 }

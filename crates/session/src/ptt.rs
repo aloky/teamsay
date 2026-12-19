@@ -11,7 +11,9 @@ use std::time::Duration;
 
 use device_query::{DeviceQuery, DeviceState, Keycode};
 
-#[derive(Debug, Clone, Copy)]
+use crate::pipeline::Gate;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PttKey {
     Key(Keycode),
     /// Mouse button 1..=5 (4 and 5 are the side buttons).
@@ -43,12 +45,8 @@ impl std::fmt::Display for PttKey {
     }
 }
 
-/// Mirrors the key state into `transmit` until `stop` is set.
-pub fn spawn(
-    key: PttKey,
-    transmit: Arc<AtomicBool>,
-    stop: Arc<AtomicBool>,
-) -> std::thread::JoinHandle<()> {
+/// Mirrors the key state into `gate.ptt` until `stop` is set.
+pub fn spawn(key: PttKey, gate: Arc<Gate>, stop: Arc<AtomicBool>) -> std::thread::JoinHandle<()> {
     std::thread::Builder::new()
         .name("ptt".into())
         .spawn(move || {
@@ -63,10 +61,10 @@ pub fn spawn(
                         .copied()
                         .unwrap_or(false),
                 };
-                transmit.store(down, Ordering::Relaxed);
+                gate.ptt.store(down, Ordering::Relaxed);
                 std::thread::sleep(Duration::from_millis(5));
             }
-            transmit.store(false, Ordering::Relaxed);
+            gate.ptt.store(false, Ordering::Relaxed);
         })
         .expect("spawn ptt thread")
 }

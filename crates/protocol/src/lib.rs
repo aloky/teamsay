@@ -1,8 +1,10 @@
 //! Team Say wire protocol (PRD §9).
 //!
-//! P0 scope: the voice datagram format and sequence/timestamp arithmetic.
-//! Control messages (Hello, Authenticate, ...) arrive in P1.
+//! - [`voice`]: voice datagrams (ADR-0001) and wrapping sequence arithmetic ([`seq`]).
+//! - [`control`]: nickname, channels, users and chat on the reliable stream (ADR-0005).
+//!   Authentication arrives later (PRD §9).
 
+pub mod control;
 pub mod seq;
 pub mod voice;
 

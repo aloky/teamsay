@@ -10,12 +10,15 @@ Self-hosted desktop voice chat for gaming teams. Client and server in Rust.
 ## Status
 P0 (technical spike) in progress. Done so far:
 
-- `crates/protocol` — voice datagram format, wrapping sequence arithmetic.
+- `crates/protocol` — voice datagrams, control messages: nickname, channels, users, chat
+  ([ADR-0005](docs/adr/0005-control-protocol.md)).
 - `crates/transport` — QUIC (Quinn), TLS 1.3, pinned server certificate.
 - `crates/audio` — capture, resampling, Opus, jitter buffer, mixer, playback.
-- `apps/spike` — console voice client with push-to-talk ([ADR-0004](docs/adr/0004-p0-audio-pipeline.md)).
-- `apps/desktop` — GUI prototype (egui) with demo data, not yet connected to audio or
-  network. Visual style: [docs/design.md](docs/design.md).
+- `crates/session` — client engine: encoder/playout threads, push-to-talk, network session.
+- `apps/desktop` — the client: TeamSpeak-like layout (server tree, info panel, chat, status
+  bar) in the style of [docs/design.md](docs/design.md); settings and bookmarks in
+  `%APPDATA%\TeamSay\client.cfg`. Memory: [ADR-0006](docs/adr/0006-client-memory.md).
+- `apps/spike` — console voice client and mouth-to-ear latency test ([ADR-0004](docs/adr/0004-p0-audio-pipeline.md)).
 
 ## Try it
 
@@ -24,14 +27,17 @@ cargo run --release -p teamsay-spike -- devices
 # Hear yourself through codec + jitter buffer, no server (use headphones):
 cargo run --release -p teamsay-spike -- local --open
 # Through a server (see teamsay-server README for the fingerprint):
-cargo run --release -p teamsay-spike -- connect 127.0.0.1:7443 <fingerprint> --ptt CapsLock
+cargo run --release -p teamsay-spike -- connect 127.0.0.1:7443 <fingerprint> --nick spike --ptt CapsLock
 ```
 
-GUI prototype (hold Space or the round button to "talk"; click a channel to join it):
+Desktop client (menu "Подключения → Подключиться…", or straight from the command line):
 
 ```sh
 cargo run --release -p teamsay-desktop
+cargo run --release -p teamsay-desktop -- --connect example.org:7443 <fingerprint> --nick Name
 ```
+
+Double-click a channel to join it. Push-to-talk key and devices: "Настройки → Звук".
 
 Options: `--ptt KEY` (CapsLock, LAlt, Grave, F13, V, Mouse4, Mouse5, ...) or `--open`,
 `--input`/`--output` (part of a device name), `--jitter-frames N` (20 ms each),

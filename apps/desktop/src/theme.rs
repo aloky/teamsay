@@ -68,6 +68,7 @@ pub mod size {
     pub const ROW_HEIGHT: f32 = 52.0;
 }
 
+const REGULAR: &str = "inter";
 const SEMIBOLD: &str = "inter-semibold";
 const BOLD: &str = "inter-bold";
 const ICONS_FILL: &str = "phosphor-fill";
@@ -107,25 +108,36 @@ pub fn icon(glyph: &str, size: f32) -> FontId {
 
 /// Installs fonts (Inter, Phosphor Fill and Bold) and the dark style.
 pub fn install(ctx: &egui::Context) {
-    let mut fonts = FontDefinitions::default();
+    // Only our own fonts: egui's bundled ones (Ubuntu, Hack, emoji) are not used
+    // and cost memory (PRD §13).
+    let mut fonts = FontDefinitions::empty();
     let font = |bytes: &'static [u8]| Arc::new(FontData::from_static(bytes));
-    fonts.font_data.insert(
-        "inter".into(),
-        font(include_bytes!("../assets/fonts/Inter-Regular.ttf")),
-    );
-    fonts.font_data.insert(
-        SEMIBOLD.into(),
-        font(include_bytes!("../assets/fonts/Inter-SemiBold.ttf")),
-    );
-    fonts.font_data.insert(
-        BOLD.into(),
-        font(include_bytes!("../assets/fonts/Inter-Bold.ttf")),
-    );
+    for (name, bytes) in [
+        (
+            REGULAR,
+            &include_bytes!("../assets/fonts/Inter-Regular.ttf")[..],
+        ),
+        (
+            SEMIBOLD,
+            &include_bytes!("../assets/fonts/Inter-SemiBold.ttf")[..],
+        ),
+        (BOLD, &include_bytes!("../assets/fonts/Inter-Bold.ttf")[..]),
+    ] {
+        fonts.font_data.insert(name.into(), font(bytes));
+        // Weights fall back to regular Inter for any glyph they lack.
+        let chain = if name == REGULAR {
+            vec![REGULAR.into()]
+        } else {
+            vec![name.into(), REGULAR.into()]
+        };
+        fonts.families.insert(FontFamily::Name(name.into()), chain);
+    }
     fonts
         .families
-        .entry(FontFamily::Proportional)
-        .or_default()
-        .insert(0, "inter".into());
+        .insert(FontFamily::Proportional, vec![REGULAR.into()]);
+    fonts
+        .families
+        .insert(FontFamily::Monospace, vec![REGULAR.into()]);
     for (name, variant) in [
         (ICONS_FILL, egui_phosphor::Variant::Fill),
         (ICONS_LINE, egui_phosphor::Variant::Bold),
@@ -136,14 +148,6 @@ pub fn install(ctx: &egui::Context) {
         fonts
             .families
             .insert(FontFamily::Name(name.into()), vec![name.into()]);
-    }
-    let fallback = fonts.families[&FontFamily::Proportional][1..].to_vec();
-    for weight in [SEMIBOLD, BOLD] {
-        let mut chain = vec![weight.to_string()];
-        chain.extend(fallback.iter().cloned());
-        fonts
-            .families
-            .insert(FontFamily::Name(weight.into()), chain);
     }
     ctx.set_fonts(fonts);
 
