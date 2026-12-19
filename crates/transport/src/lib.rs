@@ -1,0 +1,53 @@
+//! Team Say transport (PRD §7.1, §10).
+//!
+//! - QUIC (Quinn) on one UDP port; voice as DATAGRAM frames, control on streams.
+//! - TLS 1.3 only, ALPN `teamsay/1`.
+//! - The server presents a self-signed certificate created on first start; the client
+//!   trusts it only by an explicitly pinned SHA-256 fingerprint (TOFU). Certificate
+//!   verification is never disabled: the pinned certificate must match and the
+//!   handshake signature is checked against it.
+
+mod endpoint;
+mod identity;
+mod verify;
+
+pub use endpoint::{accept, client_endpoint, connect, server_endpoint};
+pub use identity::{Fingerprint, ServerIdentity};
+pub use quinn;
+
+use std::time::Duration;
+
+/// Default server UDP port (PRD §14).
+pub const DEFAULT_PORT: u16 = 7443;
+
+/// Upper bound on the QUIC + TLS handshake (PRD §10).
+pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Keep-alive keeps NAT bindings open and detects dead peers.
+pub const KEEP_ALIVE_INTERVAL: Duration = Duration::from_secs(5);
+
+/// Idle timeout after which a silent peer is dropped. Short enough to start the
+/// reconnect within the PRD's 10 s recovery target (§13).
+pub const IDLE_TIMEOUT: Duration = Duration::from_secs(10);
+
+#[derive(Debug, thiserror::Error)]
+pub enum TransportError {
+    #[error("i/o error: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("tls configuration error: {0}")]
+    Tls(#[from] rustls::Error),
+    #[error("certificate generation failed: {0}")]
+    CertGen(#[from] rcgen::Error),
+    #[error("invalid server identity: {0}")]
+    InvalidIdentity(String),
+    #[error("invalid certificate fingerprint")]
+    InvalidFingerprint,
+    #[error("cannot start connection: {0}")]
+    Connect(#[from] quinn::ConnectError),
+    #[error("connection failed: {0}")]
+    Connection(#[from] quinn::ConnectionError),
+    #[error("handshake timed out")]
+    HandshakeTimeout,
+    #[error("connection cannot carry voice datagrams (unsupported or too small)")]
+    DatagramsUnsupported,
+}

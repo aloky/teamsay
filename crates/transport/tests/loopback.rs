@@ -1,0 +1,78 @@
+use std::net::SocketAddr;
+
+use bytes::Bytes;
+use teamsay_transport::{
+    Fingerprint, ServerIdentity, TransportError, accept, client_endpoint, connect, server_endpoint,
+};
+
+fn localhost() -> SocketAddr {
+    "127.0.0.1:0".parse().unwrap()
+}
+
+fn start_server() -> (quinn::Endpoint, Fingerprint) {
+    let id = ServerIdentity::generate(vec!["localhost".into()]).unwrap();
+    let ep = server_endpoint(localhost(), &id).unwrap();
+    (ep, id.fingerprint())
+}
+
+use teamsay_transport::quinn;
+
+#[tokio::test]
+async fn datagrams_flow_both_ways_with_pinned_certificate() {
+    let (server, pin) = start_server();
+    let addr = server.local_addr().unwrap();
+
+    let srv = tokio::spawn(async move {
+        let conn = accept(server.accept().await.unwrap()).await.unwrap();
+        let full = conn.read_datagram().await.unwrap();
+        assert_eq!(full.len(), teamsay_protocol::MAX_DATAGRAM_SIZE);
+        let got = conn.read_datagram().await.unwrap();
+        conn.send_datagram(Bytes::from([b"echo:".as_slice(), &got].concat()))
+            .unwrap();
+        // Keep the connection open until the client has read the reply.
+        conn.closed().await;
+    });
+
+    let client = client_endpoint(localhost()).unwrap();
+    let conn = connect(&client, addr, "localhost", pin).await.unwrap();
+    // A full-size voice datagram fits from the very first packet, before MTU discovery.
+    let full = Bytes::from(vec![0u8; teamsay_protocol::MAX_DATAGRAM_SIZE]);
+    conn.send_datagram(full).unwrap();
+    assert_eq!(
+        conn.handshake_data()
+            .unwrap()
+            .downcast::<quinn::crypto::rustls::HandshakeData>()
+            .unwrap()
+            .protocol
+            .unwrap(),
+        teamsay_protocol::ALPN
+    );
+
+    conn.send_datagram(Bytes::from_static(b"hi")).unwrap();
+    assert_eq!(&conn.read_datagram().await.unwrap()[..], b"echo:hi");
+    conn.close(0u32.into(), b"done");
+    srv.await.unwrap();
+}
+
+#[tokio::test]
+async fn wrong_fingerprint_is_rejected() {
+    let (server, _pin) = start_server();
+    let addr = server.local_addr().unwrap();
+    tokio::spawn(async move {
+        if let Some(inc) = server.accept().await {
+            let _ = accept(inc).await;
+        }
+    });
+
+    let other = ServerIdentity::generate(vec!["localhost".into()])
+        .unwrap()
+        .fingerprint();
+    let client = client_endpoint(localhost()).unwrap();
+    let err = connect(&client, addr, "localhost", other)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, TransportError::Connection(_)),
+        "expected a TLS failure, got {err:?}"
+    );
+}

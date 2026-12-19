@@ -12,8 +12,12 @@ pub const ALPN: &[u8] = b"teamsay/1";
 /// Voice datagram format version.
 pub const VOICE_VERSION: u8 = 1;
 
-/// Initial upper bound for a voice datagram, before QUIC negotiates its own limit (PRD §9).
-pub const MAX_DATAGRAM_SIZE: usize = 1200;
+/// Upper bound for a voice datagram payload (ADR-0001).
+///
+/// QUIC guarantees 1200-byte packets on every path (the PRD's initial bound). After
+/// QUIC headers, AEAD tag and DATAGRAM frame header, Quinn offers 1162 bytes of
+/// datagram payload at that MTU; 1100 keeps a margin for longer connection IDs.
+pub const MAX_DATAGRAM_SIZE: usize = 1100;
 
 /// Upper bound for a reliable control frame (PRD §9).
 pub const MAX_CONTROL_FRAME_SIZE: usize = 64 * 1024;
