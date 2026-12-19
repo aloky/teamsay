@@ -4,8 +4,10 @@
 //! teamsay-spike devices
 //! teamsay-spike local   [--open | --ptt KEY]          # mic → Opus → jitter → speakers
 //! teamsay-spike connect ADDR FINGERPRINT [--open | --ptt KEY]
+//! teamsay-spike latency [ADDR FINGERPRINT]            # mouth-to-ear by acoustic loop
 //! ```
 
+mod latency;
 mod net;
 mod pipeline;
 mod ptt;
@@ -21,7 +23,8 @@ use clap::{Args, Parser, Subcommand};
 use teamsay_audio::{FRAME, SAMPLE_RATE, capture, codec, devices, playback};
 use teamsay_transport::Fingerprint;
 
-use crate::pipeline::{EncoderConfig, Sink, Stats};
+use crate::latency::{Detector, Event};
+use crate::pipeline::{EncoderConfig, FrameTap, PlayoutControl, Sink, Stats};
 use crate::ptt::PttKey;
 
 #[derive(Parser)]
@@ -36,7 +39,7 @@ enum Command {
     /// List audio devices.
     Devices,
     /// Hear yourself through the full codec and jitter path, without a server.
-    Local(AudioArgs),
+    Local(TalkArgs),
     /// Talk through a Team Say server.
     Connect {
         /// Server address, e.g. 203.0.113.5:7443.
@@ -44,18 +47,40 @@ enum Command {
         /// Certificate fingerprint from `teamsay-server fingerprint`.
         fingerprint: Fingerprint,
         #[command(flatten)]
-        audio: AudioArgs,
+        talk: TalkArgs,
+    },
+    /// Measure mouth-to-ear latency with an acoustic loop: the microphone must hear
+    /// the speaker. Without a server the network is skipped.
+    Latency {
+        /// Server address; omit to measure without network.
+        #[arg(requires = "fingerprint")]
+        addr: Option<SocketAddr>,
+        fingerprint: Option<Fingerprint>,
+        /// Number of measurements.
+        #[arg(long, default_value_t = 10)]
+        trials: usize,
+        /// Detection level (0..1); derived from the noise floor if omitted.
+        #[arg(long)]
+        threshold: Option<f32>,
+        #[command(flatten)]
+        device: DeviceArgs,
     },
 }
 
 #[derive(Args)]
-struct AudioArgs {
+struct TalkArgs {
     /// Push-to-talk key: CapsLock, LAlt, LControl, Grave, F13, V, Mouse4, Mouse5, ...
     #[arg(long, default_value = "CapsLock", conflicts_with = "open")]
     ptt: PttKey,
     /// Transmit continuously instead of push-to-talk.
     #[arg(long)]
     open: bool,
+    #[command(flatten)]
+    device: DeviceArgs,
+}
+
+#[derive(Args)]
+struct DeviceArgs {
     /// Input device (substring of its name); default device if omitted.
     #[arg(long)]
     input: Option<String>,
@@ -70,6 +95,15 @@ struct AudioArgs {
     bitrate: i32,
 }
 
+enum Mode {
+    Ptt(PttKey),
+    Open,
+    Latency {
+        trials: usize,
+        threshold: Option<f32>,
+    },
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     match Cli::parse().command {
@@ -77,12 +111,30 @@ async fn main() -> anyhow::Result<()> {
             print_devices();
             Ok(())
         }
-        Command::Local(audio) => run(audio, None).await,
+        Command::Local(talk) => run(talk_mode(&talk), &talk.device, None).await,
         Command::Connect {
             addr,
             fingerprint,
-            audio,
-        } => run(audio, Some((addr, fingerprint))).await,
+            talk,
+        } => run(talk_mode(&talk), &talk.device, Some((addr, fingerprint))).await,
+        Command::Latency {
+            addr,
+            fingerprint,
+            trials,
+            threshold,
+            device,
+        } => {
+            let server = addr.zip(fingerprint);
+            run(Mode::Latency { trials, threshold }, &device, server).await
+        }
+    }
+}
+
+fn talk_mode(talk: &TalkArgs) -> Mode {
+    if talk.open {
+        Mode::Open
+    } else {
+        Mode::Ptt(talk.ptt)
     }
 }
 
@@ -98,34 +150,62 @@ fn print_devices() {
     }
 }
 
-async fn run(audio: AudioArgs, server: Option<(SocketAddr, Fingerprint)>) -> anyhow::Result<()> {
+async fn run(
+    mode: Mode,
+    dev: &DeviceArgs,
+    server: Option<(SocketAddr, Fingerprint)>,
+) -> anyhow::Result<()> {
     let stop = Arc::new(AtomicBool::new(false));
     let stats = Arc::new(Stats::default());
-    let transmit = Arc::new(AtomicBool::new(audio.open));
+    let control = Arc::new(PlayoutControl::default());
+    let transmit = Arc::new(AtomicBool::new(matches!(mode, Mode::Open)));
+    let measuring = matches!(mode, Mode::Latency { .. });
 
     // Connect first: no point opening devices if the server is unreachable.
-    let conn = match server {
+    // The latency test needs a second connection to hear its own voice back.
+    let conns = match server {
         Some((addr, pin)) => {
             let ep = teamsay_transport::client_endpoint("0.0.0.0:0".parse()?)?;
-            let conn = teamsay_transport::connect(&ep, addr, "teamsay", pin)
-                .await
-                .with_context(|| format!("cannot connect to {addr}"))?;
+            let connect = || async {
+                teamsay_transport::connect(&ep, addr, "teamsay", pin)
+                    .await
+                    .with_context(|| format!("cannot connect to {addr}"))
+            };
+            let send = connect().await?;
+            let recv = if measuring {
+                connect().await?
+            } else {
+                send.clone()
+            };
             println!("connected to {addr}");
-            Some(conn)
+            Some((send, recv))
         }
         None => None,
     };
 
-    let mic = capture::start(&devices::input(audio.input.as_deref())?)
-        .context("cannot open microphone")?;
-    let spk = playback::start(&devices::output(audio.output.as_deref())?)
+    let mic =
+        capture::start(&devices::input(dev.input.as_deref())?).context("cannot open microphone")?;
+    let spk = playback::start(&devices::output(dev.output.as_deref())?)
         .context("cannot open speakers")?;
     println!("input : {} ({} Hz)", mic.device_name, mic.device_rate);
     println!("output: {} (48000 Hz)", spk.device_name);
-    if audio.open {
-        println!("mode  : open microphone");
-    } else {
-        println!("mode  : push-to-talk, hold {}", audio.ptt);
+    match &mode {
+        Mode::Open => println!("mode  : open microphone"),
+        Mode::Ptt(key) => println!("mode  : push-to-talk, hold {key}"),
+        Mode::Latency { trials, .. } => {
+            println!(
+                "mode  : latency test, {trials} trials, {}",
+                if conns.is_some() {
+                    "through the server"
+                } else {
+                    "no network"
+                }
+            );
+            println!(
+                "        The microphone must hear the speaker. Keep the room quiet;\n        \
+                 the first second measures background noise."
+            );
+        }
     }
     println!("Ctrl+C to quit\n");
 
@@ -147,50 +227,94 @@ async fn run(audio: AudioArgs, server: Option<(SocketAddr, Fingerprint)>) -> any
     let playout = pipeline::spawn_playout(
         spk_samples,
         in_rx,
-        audio.jitter_frames as usize,
+        dev.jitter_frames as usize,
         Arc::clone(&stats),
         Arc::clone(&stop),
+        Arc::clone(&control),
     );
 
-    let (sink, net_task) = match conn {
-        Some(conn) => {
+    let (sink, net_task) = match conns {
+        Some((send, recv)) => {
             let (out_tx, out_rx) = tokio::sync::mpsc::channel(64);
-            let task = tokio::spawn(net::run(conn, out_rx, in_tx, Arc::clone(&stats)));
+            let task = tokio::spawn(net::run(send, recv, out_rx, in_tx, Arc::clone(&stats)));
             (Sink::Net(out_tx), Some(task))
         }
         None => (Sink::Local(in_tx), None),
     };
+
+    let (events_tx, events) = std::sync::mpsc::channel::<Event>();
+    let tap: Option<FrameTap> = match &mode {
+        Mode::Latency { threshold, .. } => {
+            let mut detector = Detector::new(*threshold);
+            let transmit = Arc::clone(&transmit);
+            let control = Arc::clone(&control);
+            Some(Box::new(move |frame, position| {
+                detector.feed(frame, position, &mut |e| {
+                    match e {
+                        Event::StartTrial => {
+                            transmit.store(true, Ordering::Relaxed);
+                            control.click();
+                        }
+                        Event::DirectHeard { gain } => control.set_gain(gain),
+                        Event::Measured { .. } | Event::NoDirect | Event::NoEcho => {
+                            transmit.store(false, Ordering::Relaxed);
+                        }
+                        Event::Calibrated { .. } => {}
+                    }
+                    let _ = events_tx.send(e);
+                });
+            }))
+        }
+        _ => None,
+    };
+
     let encoder = pipeline::spawn_encoder(
         mic_samples,
         EncoderConfig {
             device_rate,
-            bitrate: audio.bitrate,
+            bitrate: dev.bitrate,
         },
         Arc::clone(&transmit),
         sink,
         Arc::clone(&stats),
         Arc::clone(&stop),
+        tap,
     )?;
-    let ptt =
-        (!audio.open).then(|| ptt::spawn(audio.ptt, Arc::clone(&transmit), Arc::clone(&stop)));
+    let ptt = match mode {
+        Mode::Ptt(key) => Some(ptt::spawn(key, Arc::clone(&transmit), Arc::clone(&stop))),
+        _ => None,
+    };
 
     let mut net_task = net_task;
     let mut ticker = tokio::time::interval(Duration::from_millis(250));
-    let mut printed_latency = false;
+    let mut printed_budget = false;
+    let mut results = Vec::new();
+    let mut finished_trials = 0;
     let started = std::time::Instant::now();
     let outcome = loop {
         tokio::select! {
             _ = ticker.tick() => {
-                if !printed_latency && started.elapsed() > Duration::from_secs(1) {
-                    printed_latency = true;
+                if !printed_budget && started.elapsed() > Duration::from_secs(1) {
+                    printed_budget = true;
                     print_latency_budget(
                         mic_stats.callback_frames.load(Ordering::Relaxed),
                         device_rate,
                         spk_stats.callback_frames.load(Ordering::Relaxed),
-                        audio.jitter_frames,
+                        dev.jitter_frames,
                     );
                 }
-                print_status(&stats, &mic_stats, &spk_stats);
+                if let Mode::Latency { trials, .. } = mode {
+                    while let Ok(e) = events.try_recv() {
+                        if report(e, &mut results) {
+                            finished_trials += 1;
+                        }
+                    }
+                    if finished_trials >= trials {
+                        break Ok(());
+                    }
+                } else {
+                    print_status(&stats, &mic_stats, &spk_stats);
+                }
             }
             res = tokio::signal::ctrl_c() => {
                 res?;
@@ -213,7 +337,53 @@ async fn run(audio: AudioArgs, server: Option<(SocketAddr, Fingerprint)>) -> any
     if let Some(p) = ptt {
         let _ = p.join();
     }
+    if measuring {
+        print_latency_summary(&results, finished_trials);
+    }
     outcome
+}
+
+/// Prints one latency-test event; returns `true` when it ends a trial.
+fn report(e: Event, results: &mut Vec<f64>) -> bool {
+    match e {
+        Event::Calibrated {
+            noise_peak,
+            threshold,
+        } => {
+            println!(
+                "noise peak {:.1} dBFS, detection threshold {:.1} dBFS",
+                20.0 * noise_peak.max(1e-5).log10(),
+                20.0 * threshold.log10()
+            );
+            false
+        }
+        Event::StartTrial | Event::DirectHeard { .. } => false,
+        Event::Measured { ms } => {
+            results.push(ms);
+            println!("trial {:>2}: {ms:7.1} ms", results.len());
+            true
+        }
+        Event::NoDirect => {
+            println!(
+                "trial   : click not heard by the microphone (raise speaker volume or move closer)"
+            );
+            true
+        }
+        Event::NoEcho => {
+            println!("trial   : click heard, echo through the voice path not heard");
+            true
+        }
+    }
+}
+
+fn print_latency_summary(results: &[f64], trials: usize) {
+    match latency::summary(results) {
+        Some((min, p50, p95, max)) => println!(
+            "mouth-to-ear over {} of {trials} trials: min {min:.1}  p50 {p50:.1}  p95 {p95:.1}  max {max:.1} ms",
+            results.len()
+        ),
+        None => println!("no successful measurement"),
+    }
 }
 
 /// What the pipeline adds on top of the network, from known buffer sizes.

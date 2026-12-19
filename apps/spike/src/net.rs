@@ -10,9 +10,13 @@ use teamsay_transport::quinn::Connection;
 
 use crate::pipeline::{Incoming, Outgoing, Stats};
 
-/// Runs until the connection closes or the encoder side hangs up.
+/// Runs until a connection closes or the encoder side hangs up.
+///
+/// `send` and `recv` are the same connection for a normal client. The latency test
+/// uses two, because the relay never returns a sender's own frames.
 pub async fn run(
-    conn: Connection,
+    send: Connection,
+    recv: Connection,
     mut outgoing: tokio::sync::mpsc::Receiver<Outgoing>,
     incoming: SyncSender<Incoming>,
     stats: Arc<Stats>,
@@ -30,9 +34,9 @@ pub async fn run(
                 }
                 .encode(&mut buf);
                 // Unreliable: a full send buffer drops the frame like a lost packet.
-                let _ = conn.send_datagram(Bytes::copy_from_slice(&buf));
+                let _ = send.send_datagram(Bytes::copy_from_slice(&buf));
             }
-            datagram = conn.read_datagram() => {
+            datagram = recv.read_datagram() => {
                 let datagram = datagram?;
                 let Ok(v) = ServerVoice::decode(&datagram) else {
                     continue;

@@ -64,6 +64,57 @@ pub struct EncoderConfig {
     pub bitrate: i32,
 }
 
+/// Sees every captured 48 kHz frame with the position of its first sample, counted
+/// in 48 kHz samples since capture started (skipped backlog included). Runs on the
+/// encoder thread before the transmit gate is read, so it may change the gate for
+/// the frame it is looking at.
+pub type FrameTap = Box<dyn FnMut(&[f32; FRAME], u64) + Send>;
+
+/// Run-time controls of the playout thread.
+#[derive(Debug)]
+pub struct PlayoutControl {
+    /// f32 bits: gain applied to every received sender.
+    gain: AtomicU32,
+    /// Set to play [`CLICK`] once, mixed after the receive path.
+    click: AtomicBool,
+}
+
+impl Default for PlayoutControl {
+    fn default() -> Self {
+        Self {
+            gain: AtomicU32::new(1.0f32.to_bits()),
+            click: AtomicBool::new(false),
+        }
+    }
+}
+
+impl PlayoutControl {
+    pub fn set_gain(&self, gain: f32) {
+        self.gain.store(gain.to_bits(), Ordering::Relaxed);
+    }
+
+    fn gain(&self) -> f32 {
+        f32::from_bits(self.gain.load(Ordering::Relaxed))
+    }
+
+    pub fn click(&self) {
+        self.click.store(true, Ordering::Relaxed);
+    }
+}
+
+/// 5 ms, 2 kHz tone burst with a Hann envelope: short, and well inside the band of
+/// small speakers and 16 kHz microphones.
+fn click_waveform() -> Vec<f32> {
+    let n = 240;
+    (0..n)
+        .map(|i| {
+            let t = i as f32 / teamsay_audio::SAMPLE_RATE as f32;
+            let env = 0.5 - 0.5 * (2.0 * std::f32::consts::PI * i as f32 / (n - 1) as f32).cos();
+            0.8 * env * (2.0 * std::f32::consts::PI * 2000.0 * t).sin()
+        })
+        .collect()
+}
+
 /// Reads the capture ring, resamples to 48 kHz frames, encodes while `transmit` is
 /// set. Frames captured while not transmitting are measured and discarded, so a
 /// PTT press starts from fresh audio. Each press starts a new stream epoch.
@@ -74,9 +125,11 @@ pub fn spawn_encoder(
     sink: Sink,
     stats: Arc<Stats>,
     stop: Arc<AtomicBool>,
+    mut tap: Option<FrameTap>,
 ) -> anyhow::Result<std::thread::JoinHandle<()>> {
     let mut resampler = FrameResampler::new(cfg.device_rate)?;
     let mut encoder = VoiceEncoder::new(cfg.bitrate)?;
+    let device_rate = u64::from(cfg.device_rate);
     Ok(std::thread::Builder::new()
         .name("encoder".into())
         .spawn(move || {
@@ -85,6 +138,8 @@ pub fn spawn_encoder(
             let mut sequence: u32 = 0;
             let mut timestamp: u32 = 0;
             let mut was_on = false;
+            // Position of the next frame in 48 kHz samples.
+            let mut position: u64 = 0;
             while !stop.load(Ordering::Relaxed) {
                 let need = resampler.input_needed();
                 let available = capture.slots();
@@ -102,6 +157,7 @@ pub fn spawn_encoder(
                     stats
                         .capture_skipped
                         .fetch_add(skip as u64, Ordering::Relaxed);
+                    position += skip as u64 * u64::from(teamsay_audio::SAMPLE_RATE) / device_rate;
                     continue;
                 }
                 let Ok(chunk) = capture.read_chunk(need) else {
@@ -119,6 +175,10 @@ pub fn spawn_encoder(
                     .mic_peak_db
                     .store(level::peak_dbfs(&frame).to_bits(), Ordering::Relaxed);
                 timestamp = timestamp.wrapping_add(FRAME as u32);
+                if let Some(tap) = tap.as_mut() {
+                    tap(&frame, position);
+                }
+                position += FRAME as u64;
 
                 let on = transmit.load(Ordering::Relaxed);
                 stats.transmitting.store(on, Ordering::Relaxed);
@@ -175,6 +235,7 @@ pub fn spawn_playout(
     jitter_frames: usize,
     stats: Arc<Stats>,
     stop: Arc<AtomicBool>,
+    control: Arc<PlayoutControl>,
 ) -> std::thread::JoinHandle<()> {
     std::thread::Builder::new()
         .name("playout".into())
@@ -185,6 +246,8 @@ pub fn spawn_playout(
             let mut pcm = [0.0f32; FRAME];
             let mut mix = [0.0f32; FRAME];
             let mut last_gc = Instant::now();
+            let click = click_waveform();
+            let mut click_at: Option<usize> = None;
 
             while !stop.load(Ordering::Relaxed) {
                 while let Ok(frame) = incoming.try_recv() {
@@ -204,6 +267,7 @@ pub fn spawn_playout(
 
                 mix.fill(0.0);
                 let mut active = 0;
+                let gain = control.gain();
                 for s in speakers.values_mut() {
                     let ok = match s.jitter.pop(&mut packet) {
                         Pop::Idle => continue,
@@ -218,9 +282,17 @@ pub fn spawn_playout(
                         }
                     };
                     if ok {
-                        mixer::add(&mut mix, &pcm, 1.0);
+                        mixer::add(&mut mix, &pcm, gain);
                         active += 1;
                     }
+                }
+                if control.click.swap(false, Ordering::Relaxed) {
+                    click_at = Some(0);
+                }
+                if let Some(at) = click_at {
+                    let n = (click.len() - at).min(FRAME);
+                    mixer::add(&mut mix[..n], &click[at..at + n], 1.0);
+                    click_at = (at + n < click.len()).then_some(at + n);
                 }
                 mixer::limit(&mut mix);
                 stats.speakers.store(active, Ordering::Relaxed);
