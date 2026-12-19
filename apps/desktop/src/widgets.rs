@@ -1,6 +1,6 @@
 //! Components of the novo-auto look (`docs/design.md` → Components).
 
-use eframe::egui::{
+use egui::{
     Align, Align2, Color32, CornerRadius, CursorIcon, Layout, Response, RichText, Sense, Stroke,
     Ui, UiBuilder, Vec2, vec2,
 };
@@ -78,10 +78,10 @@ pub fn tool_button(ui: &mut Ui, glyph: &str, d: f32, alert: bool, enabled: bool)
 
 /// Pill with a glyph and text, as novo-auto's period selector.
 pub fn pill(ui: &mut Ui, glyph: &str, glyph_color: Color32, text: &str) {
-    eframe::egui::Frame::new()
+    egui::Frame::new()
         .fill(c::PILL)
         .corner_radius(FULL)
-        .inner_margin(eframe::egui::Margin::symmetric(12, 7))
+        .inner_margin(egui::Margin::symmetric(12, 7))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
@@ -135,14 +135,14 @@ pub fn primary_button(ui: &mut Ui, glyph: &str, text: &str) -> Response {
     let glyph_w = 22.0;
     let left = rect.center().x - (galley.size().x + glyph_w) / 2.0;
     p.text(
-        eframe::egui::pos2(left + 8.0, rect.center().y),
+        egui::pos2(left + 8.0, rect.center().y),
         Align2::CENTER_CENTER,
         glyph,
         icon(glyph, 16.0),
         c::ON_ACCENT,
     );
     p.galley(
-        eframe::egui::pos2(left + glyph_w, rect.center().y - galley.size().y / 2.0),
+        egui::pos2(left + glyph_w, rect.center().y - galley.size().y / 2.0),
         galley,
         c::ON_ACCENT,
     );

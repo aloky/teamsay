@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use eframe::egui::{
+use egui::{
     self, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Margin, Stroke, TextStyle,
     Vec2,
 };
@@ -11,7 +11,7 @@ use eframe::egui::{
 /// a screen does not use a token yet.
 #[allow(dead_code)]
 pub mod c {
-    use eframe::egui::Color32;
+    use egui::Color32;
 
     const fn hex(v: u32) -> Color32 {
         Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)

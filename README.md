@@ -39,6 +39,10 @@ cargo run --release -p teamsay-desktop -- --connect example.org:7443 <fingerprin
 
 Double-click a channel to join it. Push-to-talk key and devices: "Настройки → Звук".
 
+Closing or minimizing the window hides Team Say to the tray: voice keeps working and the
+window is destroyed to free memory (~2 MiB in the tray, [ADR-0006](docs/adr/0006-client-memory.md)).
+`--tray` starts straight into the tray. Starting Team Say again opens the running instance.
+
 Options: `--ptt KEY` (CapsLock, LAlt, Grave, F13, V, Mouse4, Mouse5, ...) or `--open`,
 `--input`/`--output` (part of a device name), `--jitter-frames N` (20 ms each),
 `--bitrate`.

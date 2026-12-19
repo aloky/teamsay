@@ -22,6 +22,10 @@ pub struct Config {
     pub ptt: String,
     pub muted: bool,
     pub deafened: bool,
+    /// Closing the window keeps Team Say running in the tray.
+    pub close_to_tray: bool,
+    /// Minimizing closes the window (and frees its memory), leaving the tray icon.
+    pub minimize_to_tray: bool,
     pub bookmarks: Vec<Bookmark>,
 }
 
@@ -34,6 +38,8 @@ impl Default for Config {
             ptt: "CapsLock".into(),
             muted: false,
             deafened: false,
+            close_to_tray: true,
+            minimize_to_tray: true,
             bookmarks: Vec::new(),
         }
     }
@@ -91,6 +97,8 @@ impl Config {
                 (None, "ptt") => c.ptt = v,
                 (None, "muted") => c.muted = v == "true",
                 (None, "deafened") => c.deafened = v == "true",
+                (None, "close_to_tray") => c.close_to_tray = v == "true",
+                (None, "minimize_to_tray") => c.minimize_to_tray = v == "true",
                 _ => {}
             }
         }
@@ -102,13 +110,16 @@ impl Config {
         // Values come from single-line text fields; strip line breaks anyway.
         let clean = |s: &str| s.replace(['\r', '\n'], " ");
         let mut out = format!(
-            "nickname={}\ninput={}\noutput={}\nptt={}\nmuted={}\ndeafened={}\n",
+            "nickname={}\ninput={}\noutput={}\nptt={}\nmuted={}\ndeafened={}\n\
+             close_to_tray={}\nminimize_to_tray={}\n",
             clean(&self.nickname),
             clean(&self.input),
             clean(&self.output),
             clean(&self.ptt),
             self.muted,
             self.deafened,
+            self.close_to_tray,
+            self.minimize_to_tray,
         );
         for b in &self.bookmarks {
             out += &format!(
@@ -135,6 +146,8 @@ mod tests {
             ptt: "Mouse4".into(),
             muted: true,
             deafened: false,
+            close_to_tray: false,
+            minimize_to_tray: true,
             bookmarks: vec![
                 Bookmark {
                     name: "Дом".into(),

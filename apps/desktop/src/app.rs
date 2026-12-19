@@ -7,9 +7,9 @@ use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::Duration;
 
-use eframe::egui::{
+use egui::{
     self, Align, Button, CentralPanel, ComboBox, Frame, Key, Layout, Margin, Modal, Panel,
-    RichText, ScrollArea, TextEdit, Ui, ViewportCommand,
+    RichText, ScrollArea, TextEdit, Ui,
 };
 use egui_phosphor::fill as icon;
 use teamsay_protocol::control::{
@@ -130,7 +130,12 @@ enum Action {
 
 pub struct App {
     rt: tokio::runtime::Runtime,
-    ctx: egui::Context,
+    /// Wakes the event loop (and repaints the window, if any) after network events.
+    wake: Wake,
+    /// Window title wanted by the app; the shell applies it.
+    pub title: String,
+    /// Set when the user chose "Выход".
+    pub quit: bool,
     cfg: Config,
     shared: Shared,
     conn: Conn,
@@ -144,7 +149,7 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(ctx: egui::Context) -> Self {
+    pub fn new(wake: Wake) -> Self {
         // One worker: the network task does little work per packet.
         let rt = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(1)
@@ -160,7 +165,9 @@ impl App {
             .set_gain(if cfg.deafened { 0.0 } else { 1.0 });
         Self {
             rt,
-            ctx,
+            wake,
+            title: "Team Say".into(),
+            quit: false,
             cfg,
             shared,
             conn: Conn::Idle,
@@ -174,12 +181,19 @@ impl App {
         }
     }
 
+    /// See [`crate::single::claim`]; uses the app's runtime.
+    pub fn claim_single_instance(&self, on_open: impl Fn() + Send + Sync + 'static) -> bool {
+        crate::single::claim(&self.rt, on_open)
+    }
+
     /// Connects as soon as the window is up (command line `--connect`).
     pub fn connect_on_start(&mut self, b: Bookmark, nick: Option<String>) {
         if let Some(n) = nick {
             self.cfg.nickname = n;
         }
         self.actions.push(Action::Connect(b));
+        // Runs now: with --tray there may be no frame for a long time.
+        self.run_actions();
     }
 
     fn audio_settings(&self) -> AudioSettings {
@@ -250,16 +264,15 @@ impl App {
         self.disconnect(false);
         self.connect.fingerprint = b.fingerprint.clone();
         let (tx, rx) = std::sync::mpsc::channel();
-        let ctx = self.ctx.clone();
-        let wake: Wake = Arc::new(move || ctx.request_repaint());
-        let done = self.ctx.clone();
+        let wake = Arc::clone(&self.wake);
+        let done = Arc::clone(&self.wake);
         let stats = Arc::clone(&self.shared.stats);
         let address = b.address.trim().to_owned();
         let addr = address.clone();
         self.rt.spawn(async move {
             let r = Link::connect(&addr, pin, &nickname, stats, wake).await;
             let _ = tx.send(r);
-            done.request_repaint();
+            done();
         });
         self.info(format!("Подключение к {address}…"));
         self.conn = Conn::Connecting {
@@ -295,10 +308,7 @@ impl App {
             });
         }
         self.info(format!("Подключено к «{}»", w.server_name));
-        self.ctx.send_viewport_cmd(ViewportCommand::Title(format!(
-            "{} — Team Say",
-            w.server_name
-        )));
+        self.title = format!("{} — Team Say", w.server_name);
         self.selected = Selected::Server;
         self.conn = Conn::Online(Box::new(Online {
             link,
@@ -326,8 +336,7 @@ impl App {
             if log {
                 self.info("Отключено".into());
             }
-            self.ctx
-                .send_viewport_cmd(ViewportCommand::Title("Team Say".into()));
+            self.title = "Team Say".into();
         }
     }
 
@@ -365,8 +374,9 @@ impl App {
         }
     }
 
-    /// Applies results and events that arrived since the last frame.
-    fn poll(&mut self) {
+    /// Applies results and events that arrived since the last call. Called before
+    /// each frame and, while the window is closed, whenever the network wakes us.
+    pub fn poll(&mut self) {
         if let Conn::Connecting { result, address } = &self.conn {
             match result.try_recv() {
                 Ok(Ok(link)) => {
@@ -464,7 +474,7 @@ impl App {
                 }
                 Action::Connect(b) => self.start_connect(b),
                 Action::Disconnect => self.disconnect(true),
-                Action::Quit => self.ctx.send_viewport_cmd(ViewportCommand::Close),
+                Action::Quit => self.quit = true,
                 Action::AddBookmark => {
                     if let Some(b) = self.current_bookmark()
                         && !self.cfg.bookmarks.iter().any(|x| x.address == b.address)
@@ -542,6 +552,55 @@ impl App {
         })
     }
 
+    // ----- for the tray -----
+
+    pub fn muted(&self) -> bool {
+        self.cfg.muted
+    }
+
+    pub fn deafened(&self) -> bool {
+        self.cfg.deafened
+    }
+
+    pub fn toggle_mute(&mut self) {
+        self.actions.push(Action::ToggleMute);
+        self.run_actions();
+    }
+
+    pub fn toggle_deafen(&mut self) {
+        self.actions.push(Action::ToggleDeafen);
+        self.run_actions();
+    }
+
+    /// Hide to the tray instead of closing / minimizing (settings).
+    pub fn close_to_tray(&self) -> bool {
+        self.cfg.close_to_tray
+    }
+
+    pub fn minimize_to_tray(&self) -> bool {
+        self.cfg.minimize_to_tray
+    }
+
+    /// One line for the tray icon tooltip.
+    pub fn status_line(&self) -> String {
+        let mut s = match &self.conn {
+            Conn::Online(o) => format!("Team Say — {}", o.server_name),
+            Conn::Connecting { .. } => "Team Say — подключение…".into(),
+            Conn::Idle => "Team Say — не подключено".into(),
+        };
+        if self.cfg.muted {
+            s += " · микрофон выкл.";
+        }
+        if self.cfg.deafened {
+            s += " · звук выкл.";
+        }
+        s
+    }
+
+    pub fn note_hidden(&mut self) {
+        self.info("Окно закрыто, Team Say работает в трее".into());
+    }
+
     fn speaking(&self, o: &Online, u: &User) -> bool {
         if u.id == o.me {
             self.shared.stats.transmitting.load(Ordering::Relaxed)
@@ -570,8 +629,9 @@ fn connect_error(e: &anyhow::Error) -> String {
 
 // ----- drawing -----
 
-impl eframe::App for App {
-    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+impl App {
+    /// Draws one frame into the window's root `Ui`.
+    pub fn ui(&mut self, ui: &mut Ui) {
         self.poll();
         if self.online().is_some() {
             // Speaking indicators and ping.
@@ -659,7 +719,7 @@ impl App {
                         }
                     });
                     ui.menu_button("Настройки", |ui| {
-                        if ui.button("Звук и push-to-talk…").clicked() {
+                        if ui.button("Звук, push-to-talk, трей…").clicked() {
                             act.push(Action::OpenSettings);
                         }
                     });
@@ -751,7 +811,7 @@ impl App {
                         act.push(Action::AddBookmark);
                     }
                     if widgets::tool_button(ui, icon::GEAR_SIX, d, false, true)
-                        .on_hover_text("Звук и push-to-talk")
+                        .on_hover_text("Настройки")
                         .clicked()
                     {
                         act.push(Action::OpenSettings);
@@ -1325,7 +1385,11 @@ impl App {
         let mut cancel = false;
         let r = Modal::new(root.with("settings")).show(ctx, |ui| {
             ui.set_width(420.0);
-            ui.label(RichText::new("Звук").font(bold(22.0)).color(c::TEXT_STRONG));
+            ui.label(
+                RichText::new("Настройки")
+                    .font(bold(22.0))
+                    .color(c::TEXT_STRONG),
+            );
             ui.add_space(10.0);
             device_combo(ui, "Микрофон", &mut form.draft.input, &form.inputs);
             device_combo(
@@ -1360,6 +1424,16 @@ impl App {
                     "Клавиша работает и когда окно в фоне или открыта игра.",
                 ));
             }
+            ui.add_space(10.0);
+            ui.label(secondary("Окно"));
+            ui.checkbox(
+                &mut form.draft.close_to_tray,
+                "Закрытие окна убирает Team Say в трей",
+            );
+            ui.checkbox(
+                &mut form.draft.minimize_to_tray,
+                "Сворачивание убирает в трей и освобождает память",
+            );
             ui.add_space(12.0);
             ui.horizontal(|ui| {
                 ui.allocate_ui(egui::vec2(160.0, 40.0), |ui| {
@@ -1383,6 +1457,8 @@ impl App {
             self.cfg.input = draft.input;
             self.cfg.output = draft.output;
             self.cfg.ptt = draft.ptt;
+            self.cfg.close_to_tray = draft.close_to_tray;
+            self.cfg.minimize_to_tray = draft.minimize_to_tray;
             self.save_config();
             if audio_changed {
                 self.restart_audio();
