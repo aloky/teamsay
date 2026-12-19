@@ -1,4 +1,0 @@
-[env]
-# libopus bundled by audiopus_sys declares cmake_minimum_required < 3.5,
-# which CMake 4 rejects without this policy floor.
-CMAKE_POLICY_VERSION_MINIMUM = "3.5"

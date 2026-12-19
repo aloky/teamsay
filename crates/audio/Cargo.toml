@@ -1,0 +1,23 @@
+[package]
+name = "teamsay-audio"
+description = "Team Say audio: capture, Opus, jitter buffer, mixer, playback"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+teamsay-protocol = { path = "../protocol" }
+# Device I/O (PRD §7). WASAPI on Windows.
+cpal = "0.18"
+# libopus bindings (PRD §7); builds libopus with CMake.
+opus = "0.4"
+# Lock-free SPSC ring buffers between audio callbacks and worker threads (PRD §7.2).
+rtrb = "0.4"
+# Resampling device rates to 48 kHz (PRD §7); e.g. 16 kHz webcam microphones.
+rubato = "5"
+thiserror = "2"
+
+[lints]
+workspace = true
