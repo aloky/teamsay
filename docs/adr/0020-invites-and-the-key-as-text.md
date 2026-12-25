@@ -24,6 +24,7 @@ person on every server, without the role.
 
 ## Limits
 - The Mac app does not receive `teamsay://` links: winit offers no way to. There the link is pasted.
+  Since 0.4.0 it does: the app takes the Apple event (`GURL`) itself.
 - Whoever sees the clipboard sees the key. It is not protected with a password.
 
 ## Verification

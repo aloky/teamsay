@@ -13,7 +13,7 @@
 pub mod auth;
 pub mod control;
 mod endpoint;
-mod identity;
+pub mod identity;
 mod verify;
 
 pub use endpoint::{accept, client_endpoint, connect, connect_trusting, server_endpoint};

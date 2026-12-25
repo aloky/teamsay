@@ -319,6 +319,58 @@ pub fn register_links() {
     set(&format!(r"{root}\shell\open\command"), "", &command);
 }
 
+/// Runs `open` with every `teamsay:` link that macOS passes to this app, also the one that
+/// started it. To be called before the event loop runs, which delivers them.
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+pub fn on_link(open: impl Fn(String) + 'static) {
+    use objc2::rc::Retained;
+    use objc2::runtime::{AnyObject, NSObject};
+    use objc2::{AnyThread as _, DefinedClass as _, define_class, msg_send, sel};
+    use objc2_foundation::{NSAppleEventDescriptor, NSAppleEventManager};
+
+    const fn code(name: &[u8; 4]) -> u32 {
+        u32::from_be_bytes(*name)
+    }
+
+    define_class!(
+        // SAFETY: NSObject asks nothing of its subclasses, and this one has no `Drop`.
+        #[unsafe(super(NSObject))]
+        #[name = "TeamSayLinks"]
+        #[ivars = Box<dyn Fn(String)>]
+        struct Links;
+
+        impl Links {
+            // SAFETY: the signature that `setEventHandler` documents for its selector.
+            #[unsafe(method(open:reply:))]
+            fn open(&self, event: &NSAppleEventDescriptor, _reply: &NSAppleEventDescriptor) {
+                // SAFETY: a method of the event with this signature.
+                let link: Option<Retained<NSAppleEventDescriptor>> =
+                    unsafe { msg_send![event, paramDescriptorForKeyword: code(b"----")] };
+                let link = link.and_then(|d| d.stringValue());
+                if let Some(l) = link {
+                    (self.ivars())(l.to_string());
+                }
+            }
+        }
+    );
+
+    let links = Links::alloc().set_ivars(Box::new(open) as Box<dyn Fn(String)>);
+    // SAFETY: `init` of NSObject on an object whose variables are set.
+    let links: Retained<Links> = unsafe { msg_send![super(links), init] };
+    let target: &AnyObject = &links;
+    // SAFETY: the object has this method, and is never freed: the manager does not keep it.
+    unsafe {
+        let () = msg_send![
+            &*NSAppleEventManager::sharedAppleEventManager(),
+            setEventHandler: target,
+            andSelector: sel!(open:reply:),
+            forEventClass: code(b"GURL"),
+            andEventID: code(b"GURL"),
+        ];
+    }
+    std::mem::forget(links);
+}
 /// Opens a page of ours in the browser.
 pub fn open_page(url: &str) {
     let opener = if cfg!(windows) {

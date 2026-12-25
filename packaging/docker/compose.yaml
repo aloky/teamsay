@@ -1,0 +1,13 @@
+# docker compose up -d
+# docker compose exec teamsay teamsay-server owner-token
+services:
+  teamsay:
+    image: ghcr.io/aloky/teamsay-server:latest
+    restart: unless-stopped
+    ports:
+      - "7443:7443/udp"
+    volumes:
+      - teamsay:/data
+
+volumes:
+  teamsay:

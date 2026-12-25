@@ -30,9 +30,30 @@
 
 <main class="wrap changes">
   <h1>What’s new</h1>
+  <article id="v0.4.0">
+    <header>
+      <h2>0.4.0<em>Latest</em></h2>
+      <time datetime="2026-12-26">December 26, 2026</time>
+      <a href="https://github.com/aloky/teamsay/releases/tag/v0.4.0">Files on GitHub</a>
+    </header>
+    <div>
+      <p>The Mac app catches up, and a server is easy to move. This version works with 0.2.0 and 0.3.0 servers.</p>
+      <h3>New</h3>
+      <ul>
+        <li><strong>Invite links open the Mac app.</strong> Press the button on the invite page, nothing has to be copied any more.</li>
+        <li><strong>Update with one click on a Mac.</strong> This version is the last one to download by hand. TeamSay has to be in Applications. After an update macOS asks once more for the microphone and, for the push-to-talk key, for Accessibility.</li>
+        <li><strong>Server in Docker.</strong> The image is <code>ghcr.io/aloky/teamsay-server</code>, for 64-bit x86.</li>
+        <li><strong>Backup of a server in one file.</strong> <code>teamsay-server backup</code> saves channels, roles, people and the server&#x27;s key while the server is running, <code>teamsay-server restore</code> brings it back, here or on another computer. Everybody&#x27;s app sees the same server. The install script does it with <code>--restore</code>.</li>
+      </ul>
+      <h3>Fixed</h3>
+      <ul>
+        <li>The server&#x27;s install script no longer offers an owner token when the server already has an owner.</li>
+      </ul>
+    </div>
+  </article>
   <article id="v0.3.0">
     <header>
-      <h2>0.3.0<em>Latest</em></h2>
+      <h2>0.3.0</h2>
       <time datetime="2026-12-26">December 26, 2026</time>
       <a href="https://github.com/aloky/teamsay/releases/tag/v0.3.0">Files on GitHub</a>
     </header>

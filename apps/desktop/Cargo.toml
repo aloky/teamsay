@@ -60,6 +60,11 @@ windows-sys = { version = "0.61", features = [
 # The local time.
 libc = "0.2"
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# Invite links arrive as Apple events; already in the tree through winit and tray-icon.
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSAppleEventDescriptor", "NSAppleEventManager", "NSObject", "NSString"] }
+
 # The workspace forbids unsafe code. Here it is denied and allowed only in
 # src/platform.rs, see ADR-0006.
 [lints.rust]

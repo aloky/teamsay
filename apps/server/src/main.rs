@@ -1,6 +1,7 @@
 //! TeamSay server CLI (PRD §14): `serve`, `fingerprint`, `owner-token`, `staff`,
-//! `set-role`, `bans`, `unban`, `audit`, `set-password`, `version`.
+//! `set-role`, `bans`, `unban`, `audit`, `set-password`, `backup`, `restore`, `version`.
 
+use std::io::{IsTerminal as _, Read as _, Write as _};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -10,6 +11,7 @@ use clap::{Parser, Subcommand};
 use teamsay_protocol::channel::Password;
 use teamsay_protocol::control::{MAX_CHANNEL_NAME_CHARS, MAX_SERVER_NAME_CHARS, validate_name};
 use teamsay_protocol::moderation::{AuditAction, RoleId};
+use teamsay_server::backup;
 use teamsay_server::relay::{Relay, RelayConfig};
 use teamsay_server::store::Store;
 use teamsay_transport::ServerIdentity;
@@ -112,6 +114,24 @@ enum Command {
         #[arg(long, default_value = "data")]
         data_dir: PathBuf,
     },
+    /// Save the whole server in one file: channels, roles, people and the server's key. The
+    /// server may be running. Keep the file secret.
+    Backup {
+        /// Without it the backup goes to the standard output.
+        file: Option<PathBuf>,
+        #[arg(long, default_value = "data")]
+        data_dir: PathBuf,
+    },
+    /// Bring a server back from a backup, here or on another computer. Stop the server first.
+    Restore {
+        /// Without it the backup is read from the standard input.
+        file: Option<PathBuf>,
+        #[arg(long, default_value = "data")]
+        data_dir: PathBuf,
+        /// Put it in the place of the server that is there; the old files are kept beside it.
+        #[arg(long)]
+        replace: bool,
+    },
     /// Print the server and protocol version.
     Version,
 }
@@ -196,6 +216,49 @@ async fn main() -> anyhow::Result<()> {
                 "asks everyone but the owner for the password"
             };
             println!("The server {now}.");
+        }
+        Command::Backup { file, data_dir } => {
+            // A mistyped directory is an error before anything is written.
+            drop(existing_store(&data_dir)?);
+            let mut out = std::io::stdout();
+            anyhow::ensure!(
+                file.is_some() || !out.is_terminal(),
+                "give a file: teamsay-server backup teamsay.backup"
+            );
+            let backup = backup::make(&data_dir)?;
+            match file {
+                Some(f) => {
+                    backup::write_private(&f, &backup)?;
+                    println!(
+                        "Saved to {}. Keep it secret: it holds the server's key.",
+                        f.display()
+                    );
+                }
+                None => {
+                    out.write_all(&backup)?;
+                    out.flush()?;
+                }
+            }
+        }
+        Command::Restore {
+            file,
+            data_dir,
+            replace,
+        } => {
+            let backup = match file {
+                Some(f) => {
+                    std::fs::read(&f).with_context(|| format!("cannot read {}", f.display()))?
+                }
+                None => {
+                    let mut all = Vec::new();
+                    std::io::stdin().read_to_end(&mut all)?;
+                    all
+                }
+            };
+            if let Some(old) = backup::restore(&data_dir, &backup, replace)? {
+                println!("The files of the old server are in {}.", old.display());
+            }
+            println!("The server is restored. It is the same one for everybody's app.");
         }
         Command::Bans { data_dir } => {
             let store = existing_store(&data_dir)?;

@@ -72,6 +72,16 @@ It installs the server as a service, opens **UDP 7443** in ufw or firewalld, and
 and a one-time owner token: enter it in the client, ⋯ → Become owner… Run the same command to
 update. The script: [site/install.sh](site/install.sh).
 
+Or with Docker, using [compose.yaml](packaging/docker/compose.yaml):
+
+```sh
+curl -fsSLO https://raw.githubusercontent.com/aloky/teamsay/main/packaging/docker/compose.yaml
+docker compose up -d
+docker compose exec teamsay teamsay-server owner-token
+```
+
+Move a server or keep a copy of it: `teamsay-server backup` and `restore`.
+
 Windows, the server name, updates and backups are covered [on the website](https://teamsay.novo.kg/#server).
 
 ## Good to know
