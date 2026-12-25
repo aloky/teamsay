@@ -17,7 +17,6 @@ Work status as of 2026-12-26. P0 is done (see ADR-0008 for measurements); the pl
 9. **Channel settings and passwords**: icons, limits, order, AFK channel, passwords of the server and of
    channels (ADR-0017).
 10. **Roles of the server's own**, a default role, channels for some roles only (ADR-0018).
-11. **Overlay** over games on Windows (ADR-0019).
 11. **Overlay** over games (ADR-0019).
 12. **Easy start** (ADR-0020, ADR-0021): invite links, updates, microphone check, opening by voice,
     volume of single people, the key on another computer.
