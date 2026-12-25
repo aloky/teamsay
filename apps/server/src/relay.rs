@@ -330,7 +330,10 @@ impl Relay {
         }
         if let Some(old) = members.by_id.remove(&id) {
             tracing::info!(user = id, "new session replaces the old one");
-            old.conn.close(2u32.into(), b"replaced by a new session");
+            old.conn.close(
+                teamsay_transport::CLOSE_REPLACED.into(),
+                b"replaced by a new session",
+            );
             members.announce(StateEvent::UserLeft { user: id });
         }
         let user = User {

@@ -7,10 +7,10 @@ Work status as of 2026-12-25. P0 is done (see ADR-0008 for measurements); P1 is 
 1. **Client identity**: Ed25519 key in the OS keyring, challenge bound to the TLS exporter, persistent user ids in SQLite (ADR-0009).
 2. **TOFU**: the first connection remembers the server certificate in `known_servers`; a changed certificate is blocked with a warning (ADR-0010).
 3. **Protocol hardening**: control protocol v3 with request ids and error codes, event revisions, snapshots, Ping/Pong (ADR-0011).
+4. **Auto-reconnect** (US-05): backoff with jitter; identity, channel and mute state are kept (ADR-0012).
 
 ## Next P1 stages, in order
 
-4. **Auto-reconnect** (US-05): bounded exponential backoff with jitter; recover in 10 s or less after a network blip; show the state in the UI; keep the identity and the channel.
 5. **Server state in SQLite**: channels and server settings in migrations; channel create/rename/delete.
 
 ## Later

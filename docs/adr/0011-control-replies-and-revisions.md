@@ -28,7 +28,7 @@ clients still get a readable `VersionMismatch`.
   events until it arrives, then continues from its revision. If the request is refused,
   the client asks again at the next ping.
 - **Ping**: `Ping { token }` / `Pong { token }`. The client pings at once and then every
-  5 s; no answer for 10 s ends the connection. QUIC keep-alive (5 s, idle timeout 10 s)
+  5 s; no answer for 10 s ends the connection. QUIC keep-alive
   already finds a dead network; the ping finds a stuck server and measures the round trip
   including server handling. Pings have their own limit (5/s, excess ignored) so that a
   burst of requests cannot make the server look dead.

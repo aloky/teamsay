@@ -1,48 +1,67 @@
 //! The client session against a real server on localhost.
 
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
+use std::net::SocketAddr;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use teamsay_protocol::control::{ErrorCode, Request, StateEvent};
 use teamsay_server::relay::{Relay, RelayConfig};
 use teamsay_server::store::Store;
-use teamsay_session::link::{Event, Link};
+use teamsay_session::link::{Event, Link, Replaced, RequestError};
 use teamsay_session::pipeline::Stats;
 use teamsay_transport::auth::ClientKey;
-use teamsay_transport::{ServerIdentity, Trust};
+use teamsay_transport::{ServerIdentity, Trust, server_endpoint};
+
+fn relay() -> Arc<Relay> {
+    let cfg = RelayConfig {
+        channels: vec!["Лобби".into(), "Рейд".into()],
+        ..RelayConfig::default()
+    };
+    Relay::new(cfg, Store::open_in_memory().unwrap())
+}
+
+fn key() -> Arc<ClientKey> {
+    Arc::new(ClientKey::ephemeral().unwrap())
+}
+
+async fn connect(addr: SocketAddr, id: &ServerIdentity, key: &Arc<ClientKey>) -> Link {
+    Link::connect(
+        &addr.to_string(),
+        Trust::Pinned(id.fingerprint()),
+        "a",
+        Arc::clone(key),
+        Arc::new(Stats::default()),
+        Arc::new(|| {}),
+    )
+    .await
+    .unwrap()
+}
 
 async fn next(link: &Link) -> Event {
-    let deadline = Instant::now() + Duration::from_secs(2);
+    next_within(link, Duration::from_secs(2)).await
+}
+
+async fn next_within(link: &Link, limit: Duration) -> Event {
+    let deadline = Instant::now() + limit;
     while Instant::now() < deadline {
         if let Ok(e) = link.events.try_recv() {
             return e;
         }
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
-    panic!("no event within 2 s");
+    panic!("no event within {limit:?}");
 }
 
 #[tokio::test]
 async fn requests_events_refusals_and_ping() {
     let id = ServerIdentity::generate(vec!["localhost".into()]).unwrap();
-    let ep = teamsay_transport::server_endpoint("127.0.0.1:0".parse().unwrap(), &id).unwrap();
-    let addr = ep.local_addr().unwrap().to_string();
-    let cfg = RelayConfig {
-        channels: vec!["Лобби".into(), "Рейд".into()],
-        ..RelayConfig::default()
-    };
-    tokio::spawn(Relay::new(cfg, Store::open_in_memory().unwrap()).serve(ep));
-
-    let link = Link::connect(
-        &addr,
-        Trust::Pinned(id.fingerprint()),
-        "a",
-        &ClientKey::ephemeral().unwrap(),
-        Arc::new(Stats::default()),
-        Arc::new(|| {}),
-    )
-    .await
-    .unwrap();
+    let ep = server_endpoint("127.0.0.1:0".parse().unwrap(), &id).unwrap();
+    let addr = ep.local_addr().unwrap();
+    tokio::spawn(relay().serve(ep));
+    let link = connect(addr, &id, &key()).await;
 
     link.send(Request::Join { channel: 2 });
     match next(&link).await {
@@ -57,7 +76,7 @@ async fn requests_events_refusals_and_ping() {
         next(&link).await,
         Event::RequestFailed {
             request: Request::Join { channel: 99 },
-            code: ErrorCode::UnknownChannel,
+            error: RequestError::Refused(ErrorCode::UnknownChannel),
         }
     ));
 
@@ -70,5 +89,150 @@ async fn requests_events_refusals_and_ping() {
         e => panic!("expected Snapshot, got {e:?}"),
     }
     assert!(link.control_rtt().is_some(), "first ping is answered");
+    link.disconnect();
+}
+
+/// Waits for the reconnect, then until the user is muted and back in channel 2.
+async fn expect_restored(link: &Link, limit: Duration) {
+    let deadline = Instant::now() + limit;
+    let (mut reconnected, mut moved, mut muted) = (false, false, false);
+    while !(reconnected && moved && muted) {
+        match next_within(link, deadline.saturating_duration_since(Instant::now())).await {
+            Event::Reconnecting { attempt, .. } => assert!(attempt > 0 && !reconnected),
+            Event::Reconnected(w) => {
+                assert_eq!(w.user_id, link.welcome.user_id, "identity is kept");
+                reconnected = true;
+            }
+            Event::State(StateEvent::UserMoved { channel: 2, .. }) => moved = true,
+            Event::State(StateEvent::UserState { muted: true, .. }) => muted = true,
+            e => panic!("unexpected {e:?}"),
+        }
+    }
+}
+
+/// Joins channel 2 and mutes, so that there is something to restore.
+async fn settle(link: &Link) {
+    link.send(Request::Join { channel: 2 });
+    assert!(matches!(next(link).await, Event::State(_)));
+    let (muted, deafened) = (true, false);
+    link.send(Request::SetState { muted, deafened });
+    assert!(matches!(next(link).await, Event::State(_)));
+}
+
+#[tokio::test]
+async fn a_restarted_server_gets_the_session_back() {
+    let id = ServerIdentity::generate(vec!["localhost".into()]).unwrap();
+    let ep = server_endpoint("127.0.0.1:0".parse().unwrap(), &id).unwrap();
+    let addr = ep.local_addr().unwrap();
+    let relay = relay();
+    tokio::spawn(Arc::clone(&relay).serve(ep.clone()));
+    let link = connect(addr, &id, &key()).await;
+    settle(&link).await;
+
+    ep.close(0u32.into(), b"restart");
+    ep.wait_idle().await;
+    drop(ep);
+    assert!(matches!(
+        next(&link).await,
+        Event::Reconnecting { attempt: 1, .. }
+    ));
+    // Chat cannot wait for the connection: it is refused, not sent much later.
+    link.send(Request::Chat {
+        target: teamsay_protocol::control::ChatTarget::Server,
+        text: "x".into(),
+    });
+    assert!(matches!(
+        next(&link).await,
+        Event::RequestFailed {
+            error: RequestError::Disconnected,
+            ..
+        }
+    ));
+    let ep = loop {
+        match server_endpoint(addr, &id) {
+            Ok(ep) => break ep,
+            Err(_) => tokio::time::sleep(Duration::from_millis(20)).await,
+        }
+    };
+    tokio::spawn(relay.serve(ep));
+    expect_restored(&link, Duration::from_secs(10)).await;
+    link.disconnect();
+}
+
+#[tokio::test]
+async fn a_session_replaced_by_the_same_user_does_not_fight_back() {
+    let id = ServerIdentity::generate(vec!["localhost".into()]).unwrap();
+    let ep = server_endpoint("127.0.0.1:0".parse().unwrap(), &id).unwrap();
+    let addr = ep.local_addr().unwrap();
+    tokio::spawn(relay().serve(ep));
+    let key = key();
+    let old = connect(addr, &id, &key).await;
+    let new = connect(addr, &id, &key).await;
+    match next(&old).await {
+        Event::Closed(e) => assert!(e.is::<Replaced>(), "{e:#}"),
+        e => panic!("expected Closed, got {e:?}"),
+    }
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    assert!(new.events.try_recv().is_err(), "the new session stays");
+}
+
+/// Forwards datagrams between clients and `server`, or drops all while `down`.
+async fn proxy(server: SocketAddr, down: Arc<AtomicBool>) -> SocketAddr {
+    let front = Arc::new(tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap());
+    let addr = front.local_addr().unwrap();
+    tokio::spawn(async move {
+        let mut backs: HashMap<SocketAddr, Arc<tokio::net::UdpSocket>> = HashMap::new();
+        let mut buf = [0; 2048];
+        loop {
+            // Windows reports an earlier unreachable peer here; not our concern.
+            let Ok((n, client)) = front.recv_from(&mut buf).await else {
+                continue;
+            };
+            if let Entry::Vacant(slot) = backs.entry(client) {
+                let back = Arc::new(tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap());
+                back.connect(server).await.unwrap();
+                slot.insert(Arc::clone(&back));
+                let (front, down) = (Arc::clone(&front), Arc::clone(&down));
+                tokio::spawn(async move {
+                    let mut buf = [0; 2048];
+                    while let Ok(n) = back.recv(&mut buf).await {
+                        if !down.load(Ordering::Relaxed) {
+                            let _ = front.send_to(&buf[..n], client).await;
+                        }
+                    }
+                });
+            }
+            if !down.load(Ordering::Relaxed) {
+                let _ = backs[&client].send(&buf[..n]).await;
+            }
+        }
+    });
+    addr
+}
+
+/// PRD §13: recovery within 10 s after the network is back.
+#[tokio::test]
+async fn a_network_outage_is_survived() {
+    let id = ServerIdentity::generate(vec!["localhost".into()]).unwrap();
+    let ep = server_endpoint("127.0.0.1:0".parse().unwrap(), &id).unwrap();
+    let down = Arc::new(AtomicBool::new(false));
+    let addr = proxy(ep.local_addr().unwrap(), Arc::clone(&down)).await;
+    tokio::spawn(relay().serve(ep));
+    let link = connect(addr, &id, &key()).await;
+    settle(&link).await;
+
+    down.store(true, Ordering::Relaxed);
+    let lost = Instant::now();
+    assert!(matches!(
+        next_within(&link, Duration::from_secs(8)).await,
+        Event::Reconnecting { attempt: 1, .. }
+    ));
+    println!("loss noticed after {:?}", lost.elapsed());
+    // Long enough for the first attempt to be under way.
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    down.store(false, Ordering::Relaxed);
+    let back = Instant::now();
+    expect_restored(&link, Duration::from_secs(10)).await;
+    println!("restored {:?} after the network", back.elapsed());
     link.disconnect();
 }

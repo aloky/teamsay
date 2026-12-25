@@ -16,7 +16,7 @@ use teamsay_protocol::control::{
     Channel, ChatTarget, ErrorCode, Request, StateEvent, User, validate_chat, validate_nickname,
 };
 use teamsay_session::audio::{Audio, AudioSettings, Shared};
-use teamsay_session::link::{Event, Link, Wake, server_key};
+use teamsay_session::link::{Event, Link, Replaced, RequestError, Wake, server_key};
 use teamsay_session::ptt::PttKey;
 use teamsay_transport::{Fingerprint, Trust};
 
@@ -63,6 +63,10 @@ struct Online {
     link: Link,
     audio: Option<Audio>,
     address: String,
+    /// What was asked for, to retry after trusting a changed certificate.
+    bookmark: Bookmark,
+    /// The connection is lost and this attempt to restore it is under way.
+    reconnecting: Option<u32>,
     me: u32,
     server_name: String,
     channels: Vec<Channel>,
@@ -116,6 +120,22 @@ struct CertChanged {
     bookmark: Bookmark,
     expected: Fingerprint,
     presented: Fingerprint,
+}
+
+impl CertChanged {
+    fn from_error(e: &anyhow::Error, bookmark: &Bookmark) -> Option<Self> {
+        match e.downcast_ref()? {
+            teamsay_transport::TransportError::CertificateChanged {
+                expected,
+                presented,
+            } => Some(Self {
+                bookmark: bookmark.clone(),
+                expected: *expected,
+                presented: *presented,
+            }),
+            _ => None,
+        }
+    }
 }
 
 struct SettingsForm {
@@ -308,7 +328,7 @@ impl App {
         let address = b.address.trim().to_owned();
         let addr = address.clone();
         self.rt.spawn(async move {
-            let r = Link::connect(&addr, trust, &nickname, &key, stats, wake).await;
+            let r = Link::connect(&addr, trust, &nickname, key, stats, wake).await;
             let _ = tx.send(r);
             done();
         });
@@ -321,7 +341,7 @@ impl App {
         };
     }
 
-    fn on_connected(&mut self, mut link: Link, address: String) {
+    fn on_connected(&mut self, mut link: Link, address: String, bookmark: Bookmark) {
         let w = link.welcome.clone();
         let users = w.users.iter().map(|u| (u.id, u.clone())).collect();
         let mut audio = None;
@@ -354,6 +374,8 @@ impl App {
             link,
             audio,
             address,
+            bookmark,
+            reconnecting: None,
             me: w.user_id,
             server_name: w.server_name,
             channels: w.channels,
@@ -427,6 +449,7 @@ impl App {
             match result.try_recv() {
                 Ok(Ok(link)) => {
                     let (address, first_use) = (address.clone(), *first_use);
+                    let bookmark = bookmark.clone();
                     let key = server_key(&address);
                     if self.known.get(&key) != Some(link.fingerprint) {
                         if let Err(e) = self.known.remember(&key, link.fingerprint) {
@@ -439,21 +462,12 @@ impl App {
                             short_fp(&link.fingerprint)
                         ));
                     }
-                    self.on_connected(link, address);
+                    self.on_connected(link, address, bookmark);
                 }
                 Ok(Err(e)) => {
-                    if let Some(teamsay_transport::TransportError::CertificateChanged {
-                        expected,
-                        presented,
-                    }) = e.downcast_ref()
-                    {
-                        self.cert_changed = Some(CertChanged {
-                            bookmark: bookmark.clone(),
-                            expected: *expected,
-                            presented: *presented,
-                        });
+                    if let Some(ch) = CertChanged::from_error(&e, bookmark) {
                         self.conn = Conn::Idle;
-                        self.error("Сертификат сервера изменился — подключение остановлено".into());
+                        self.certificate_changed(ch);
                         return;
                     }
                     let msg = connect_error(&e);
@@ -474,18 +488,7 @@ impl App {
             match e {
                 Event::State(e) => self.apply(e),
                 Event::Snapshot(s) => {
-                    if let Conn::Online(o) = &mut self.conn {
-                        o.channels = s.channels;
-                        o.users = s.users.into_iter().map(|u| (u.id, u)).collect();
-                        let gone = match self.selected {
-                            Selected::Server => false,
-                            Selected::Channel(id) => !o.channels.iter().any(|c| c.id == id),
-                            Selected::User(id) => !o.users.contains_key(&id),
-                        };
-                        if gone {
-                            self.selected = Selected::Server;
-                        }
-                    }
+                    self.replace_state(s.channels, s.users);
                 }
                 Event::Chat { from, target, text } => {
                     let Some(nick) = self.online().map(|o| o.nick(from)) else {
@@ -493,18 +496,64 @@ impl App {
                     };
                     self.push(chat_tab(target), Kind::Chat, Some(nick), text);
                 }
-                Event::RequestFailed { request, code } => {
+                Event::RequestFailed { request, error } => {
                     let tab = match &request {
                         Request::Chat { target, .. } => chat_tab(*target),
                         _ => Tab::Server,
                     };
-                    self.push(tab, Kind::Error, None, request_error(&request, code));
+                    self.push(tab, Kind::Error, None, request_error(&request, error));
                 }
-                Event::Closed(reason) => {
+                Event::Reconnecting { attempt, reason } => {
+                    if let Conn::Online(o) = &mut self.conn {
+                        let first = o.reconnecting.is_none();
+                        o.reconnecting = Some(attempt);
+                        if first {
+                            self.error(format!("Соединение потеряно ({reason}), переподключение…"));
+                        }
+                    }
+                }
+                Event::Reconnected(w) => {
+                    if let Conn::Online(o) = &mut self.conn {
+                        o.reconnecting = None;
+                        o.me = w.user_id;
+                        o.server_name = w.server_name;
+                    }
+                    self.replace_state(w.channels, w.users);
+                    self.info("Соединение восстановлено".into());
+                }
+                Event::Closed(e) => {
+                    let changed = self
+                        .online()
+                        .and_then(|o| CertChanged::from_error(&e, &o.bookmark));
                     self.disconnect(false);
-                    self.error(format!("Соединение потеряно: {reason}"));
+                    match changed {
+                        Some(ch) => self.certificate_changed(ch),
+                        None => self.error(format!("Соединение закрыто: {}", connect_error(&e))),
+                    }
                 }
             }
+        }
+    }
+
+    fn certificate_changed(&mut self, ch: CertChanged) {
+        self.cert_changed = Some(ch);
+        self.error("Сертификат сервера изменился — подключение остановлено".into());
+    }
+
+    /// Channels and users as the server lists them now.
+    fn replace_state(&mut self, channels: Vec<Channel>, users: Vec<User>) {
+        let Conn::Online(o) = &mut self.conn else {
+            return;
+        };
+        o.channels = channels;
+        o.users = users.into_iter().map(|u| (u.id, u)).collect();
+        let gone = match self.selected {
+            Selected::Server => false,
+            Selected::Channel(id) => !o.channels.iter().any(|c| c.id == id),
+            Selected::User(id) => !o.users.contains_key(&id),
+        };
+        if gone {
+            self.selected = Selected::Server;
         }
     }
 
@@ -614,8 +663,10 @@ impl App {
                         Tab::Server => ChatTarget::Server,
                         Tab::Channel => ChatTarget::Channel,
                     };
-                    if let (Some(o), Some(text)) = (self.online(), validate_chat(&self.chat_input))
-                    {
+                    if let (Some(o), Some(text)) = (
+                        self.online().filter(|o| o.reconnecting.is_none()),
+                        validate_chat(&self.chat_input),
+                    ) {
                         o.link.send(Request::Chat { target, text });
                         self.chat_input.clear();
                     }
@@ -674,6 +725,7 @@ impl App {
     /// One line for the tray icon tooltip.
     pub fn status_line(&self) -> String {
         let mut s = match &self.conn {
+            Conn::Online(o) if o.reconnecting.is_some() => "Team Say — переподключение…".into(),
             Conn::Online(o) => format!("Team Say — {}", o.server_name),
             Conn::Connecting { .. } => "Team Say — подключение…".into(),
             Conn::Idle => "Team Say — не подключено".into(),
@@ -692,7 +744,9 @@ impl App {
     }
 
     fn speaking(&self, o: &Online, u: &User) -> bool {
-        if u.id == o.me {
+        if o.reconnecting.is_some() {
+            false
+        } else if u.id == o.me {
             self.shared.stats.transmitting.load(Ordering::Relaxed)
         } else {
             u.channel == o.my_channel() && self.shared.activity.is_speaking(u.id)
@@ -712,12 +766,15 @@ fn chat_tab(target: ChatTarget) -> Tab {
     }
 }
 
-fn request_error(request: &Request, code: ErrorCode) -> String {
+fn request_error(request: &Request, error: RequestError) -> String {
     let what = match request {
         Request::Join { .. } => "Не удалось перейти в канал",
         Request::SetState { .. } => "Сервер не принял состояние микрофона и звука",
         Request::Chat { .. } => "Сообщение не отправлено",
         Request::Snapshot => "Не удалось обновить список пользователей",
+    };
+    let RequestError::Refused(code) = error else {
+        return format!("{what}: нет связи с сервером");
     };
     let why = match code {
         ErrorCode::RateLimited => "слишком много запросов, повторите через секунду",
@@ -730,6 +787,9 @@ fn request_error(request: &Request, code: ErrorCode) -> String {
 fn connect_error(e: &anyhow::Error) -> String {
     use teamsay_protocol::control::RefuseReason as R;
     use teamsay_transport::TransportError as T;
+    if e.is::<Replaced>() {
+        return "вы подключились к этому серверу с другого клиента".into();
+    }
     match e.downcast_ref::<T>() {
         Some(T::Refused(R::NicknameTaken)) => "этот ник уже занят".into(),
         Some(T::Refused(R::NicknameInvalid)) => "недопустимый ник".into(),
@@ -855,9 +915,12 @@ impl App {
         let connecting = matches!(self.conn, Conn::Connecting { .. });
         let (muted, deafened) = (self.cfg.muted, self.cfg.deafened);
         let status = match &self.conn {
+            Conn::Online(o) if o.reconnecting.is_some() => {
+                (c::ORANGE, format!("{} · переподключение…", o.server_name))
+            }
             Conn::Online(o) => (
                 c::GREEN,
-                format!("{} · {} мс", o.server_name, o.link.conn.rtt().as_millis()),
+                format!("{} · {} мс", o.server_name, o.link.conn().rtt().as_millis()),
             ),
             Conn::Connecting { address, .. } => (c::ORANGE, format!("Подключение к {address}…")),
             Conn::Idle => (c::GREY, "Не подключено".to_owned()),
@@ -944,8 +1007,9 @@ impl App {
 
     fn status_bar(&mut self, ui: &mut Ui) {
         let transmitting = self.shared.stats.transmitting.load(Ordering::Relaxed);
+        let lost = self.online().and_then(|o| o.reconnecting);
         let net = self.online().map(|o| {
-            let s = o.link.conn.stats();
+            let s = o.link.conn().stats();
             let loss = if s.path.sent_packets > 0 {
                 s.path.lost_packets as f64 * 100.0 / s.path.sent_packets as f64
             } else {
@@ -953,7 +1017,7 @@ impl App {
             };
             format!(
                 "Пинг {} мс · потери {:.1} % · {} в сети",
-                o.link.conn.rtt().as_millis(),
+                o.link.conn().rtt().as_millis(),
                 loss,
                 o.users.len()
             )
@@ -973,6 +1037,13 @@ impl App {
             .show(ui, |ui| {
                 ui.horizontal_centered(|ui| {
                     match &net {
+                        Some(_) if lost.is_some() => {
+                            ui.label(glyph(icon::WIFI_SLASH, 14.0, c::ORANGE));
+                            ui.label(secondary(&format!(
+                                "Нет связи с сервером, попытка {}",
+                                lost.unwrap_or_default()
+                            )));
+                        }
                         Some(t) => {
                             ui.label(glyph(icon::WIFI_HIGH, 14.0, c::GREEN));
                             ui.label(secondary(t));
@@ -990,6 +1061,8 @@ impl App {
                                 c::RED,
                                 "Микрофон выключен".to_owned(),
                             )
+                        } else if lost.is_some() {
+                            (icon::WARNING, c::ORANGE, "Голос не передаётся".to_owned())
                         } else if transmitting {
                             (icon::MICROPHONE, c::ACCENT, "Передача".to_owned())
                         } else if ptt.is_empty() {
@@ -1013,7 +1086,7 @@ impl App {
     }
 
     fn chat_panel(&mut self, ui: &mut Ui) {
-        let online = self.online().is_some();
+        let online = self.online().is_some_and(|o| o.reconnecting.is_none());
         let channel_name = self
             .online()
             .map(|o| o.channel_name(o.my_channel()).to_owned());
@@ -1168,7 +1241,11 @@ impl App {
                 );
                 ui.add_space(8.0);
                 kv(ui, "Адрес", &o.address);
-                kv(ui, "Пинг", &format!("{} мс", o.link.conn.rtt().as_millis()));
+                kv(
+                    ui,
+                    "Пинг",
+                    &format!("{} мс", o.link.conn().rtt().as_millis()),
+                );
                 if let Some(rtt) = o.link.control_rtt() {
                     kv(ui, "Отклик", &format!("{} мс", rtt.as_millis()));
                 }

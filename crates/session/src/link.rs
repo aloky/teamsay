@@ -1,22 +1,36 @@
 //! The network side of a client session: QUIC connection, control stream and
 //! voice datagrams, driven by one task on the caller's Tokio runtime.
+//!
+//! A lost connection is made again by the same task (ADR-0012): the [`Link`], its
+//! audio channels and its event queue stay, the user's channel and mute state are
+//! restored.
 
 use std::net::SocketAddr;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::Receiver;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
-use teamsay_protocol::control::{ChatTarget, ErrorCode, Request, ServerMsg, Snapshot, StateEvent};
+use teamsay_protocol::control::{
+    ChatTarget, ErrorCode, RefuseReason, Request, ServerMsg, Snapshot, StateEvent,
+};
 use teamsay_protocol::voice::{ClientVoice, SERVER_HEADER_LEN, ServerVoice};
 use teamsay_transport::auth::ClientKey;
 use teamsay_transport::control::{Welcome, read_frame, write_frames};
-use teamsay_transport::quinn::{Connection, RecvStream, SendStream};
-use teamsay_transport::{Fingerprint, Trust};
+use teamsay_transport::quinn::{Connection, ConnectionError, RecvStream, SendStream};
+use teamsay_transport::{CLOSE_REPLACED, Fingerprint, TransportError, Trust};
 
 use crate::control::{ControlState, PING_INTERVAL};
 use crate::pipeline::{Incoming, Outgoing, Stats};
+
+/// Delay before the first reconnect attempt, doubled for each next one.
+const BACKOFF_FIRST: Duration = Duration::from_millis(500);
+/// Longest delay: with the connect timeout it keeps recovery within 10 s of the
+/// network coming back (PRD §13).
+const BACKOFF_MAX: Duration = Duration::from_secs(4);
+/// A session shorter than this does not reset the backoff.
+const STABLE_AFTER: Duration = Duration::from_secs(10);
 
 /// From the network task to the UI.
 #[derive(Debug)]
@@ -30,19 +44,47 @@ pub enum Event {
         target: ChatTarget,
         text: String,
     },
-    /// The server did not carry out a request.
-    RequestFailed { request: Request, code: ErrorCode },
-    /// The connection ended; no more events follow.
-    Closed(String),
+    /// A request was not carried out.
+    RequestFailed {
+        request: Request,
+        error: RequestError,
+    },
+    /// The connection was lost; attempt number `attempt` (from 1) follows.
+    Reconnecting { attempt: u32, reason: String },
+    /// Connected again. Replaces everything known from the previous `Welcome`.
+    Reconnected(Welcome),
+    /// The session is over and will not be made again; no more events follow.
+    /// May be a [`TransportError`] or [`Replaced`].
+    Closed(anyhow::Error),
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RequestError {
+    Refused(ErrorCode),
+    /// No connection, or it was lost before the server confirmed the request.
+    Disconnected,
+}
+
+/// The same identity connected from elsewhere.
+#[derive(Debug)]
+pub struct Replaced;
+
+impl std::fmt::Display for Replaced {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("replaced by a new session of the same user")
+    }
+}
+
+impl std::error::Error for Replaced {}
 
 /// Called after each event is queued, e.g. to repaint the window.
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
-/// A connected, welcomed session.
+/// A welcomed session, kept alive across lost connections.
 pub struct Link {
+    /// Of the first connection; later ones come as [`Event::Reconnected`].
     pub welcome: Welcome,
-    pub conn: Connection,
+    conn: Arc<Mutex<Connection>>,
     /// The server certificate's fingerprint, to remember on first use.
     pub fingerprint: Fingerprint,
     commands: tokio::sync::mpsc::UnboundedSender<Request>,
@@ -56,48 +98,94 @@ pub struct Link {
     task: tokio::task::JoinHandle<()>,
 }
 
-impl Link {
-    /// Resolves `address` (`host:port`, port 7443 if omitted), connects trusting the
-    /// server certificate as `trust` says, introduces the user and proves its
-    /// identity with `key`. Runs on a Tokio runtime.
-    pub async fn connect(
-        address: &str,
-        trust: Trust,
-        nickname: &str,
-        key: &ClientKey,
-        stats: Arc<Stats>,
-        wake: Wake,
-    ) -> anyhow::Result<Self> {
-        let addr = resolve(address).await?;
+/// Where and as whom to connect.
+struct Target {
+    address: String,
+    trust: Trust,
+    nickname: String,
+    key: Arc<ClientKey>,
+}
+
+/// A connection past `Welcome`.
+struct Dialed {
+    conn: Connection,
+    fingerprint: Fingerprint,
+    send: SendStream,
+    recv: RecvStream,
+    welcome: Welcome,
+}
+
+impl Target {
+    async fn dial(&self) -> anyhow::Result<Dialed> {
+        let addr = resolve(&self.address).await?;
         let bind: SocketAddr = if addr.is_ipv6() {
             "[::]:0".parse()?
         } else {
             "0.0.0.0:0".parse()?
         };
+        // A new socket each time: the network interface may have changed.
         let endpoint = teamsay_transport::client_endpoint(bind)?;
-        let host = address.rsplit_once(':').map_or(address, |(h, _)| h);
+        let host = self
+            .address
+            .rsplit_once(':')
+            .map_or(self.address.as_str(), |(h, _)| h);
         let (conn, fingerprint) =
-            teamsay_transport::connect_trusting(&endpoint, addr, host, trust).await?;
-        let (send, recv, welcome) = teamsay_transport::control::hello(&conn, nickname, key).await?;
+            teamsay_transport::connect_trusting(&endpoint, addr, host, self.trust).await?;
+        let (send, recv, welcome) =
+            teamsay_transport::control::hello(&conn, &self.nickname, &self.key).await?;
+        Ok(Dialed {
+            conn,
+            fingerprint,
+            send,
+            recv,
+            welcome,
+        })
+    }
+}
+
+impl Link {
+    /// Resolves `address` (`host:port`, port 7443 if omitted), connects trusting the
+    /// server certificate as `trust` says, introduces the user and proves its
+    /// identity with `key`. Runs on a Tokio runtime. A failure here is returned, not
+    /// retried; reconnects accept only the certificate seen now.
+    pub async fn connect(
+        address: &str,
+        trust: Trust,
+        nickname: &str,
+        key: Arc<ClientKey>,
+        stats: Arc<Stats>,
+        wake: Wake,
+    ) -> anyhow::Result<Self> {
+        let mut target = Target {
+            address: address.to_owned(),
+            trust,
+            nickname: nickname.to_owned(),
+            key,
+        };
+        let first = target.dial().await?;
+        target.trust = Trust::Pinned(first.fingerprint);
 
         let (commands, cmd_rx) = tokio::sync::mpsc::unbounded_channel();
         let (outgoing, out_rx) = tokio::sync::mpsc::channel(64);
         let (in_tx, in_rx) = std::sync::mpsc::sync_channel(256);
         let (ev_tx, events) = std::sync::mpsc::channel();
         let control_rtt = Arc::new(AtomicU64::new(0));
-        let task = tokio::spawn(run(
-            conn.clone(),
-            send,
-            recv,
-            ControlState::new(welcome.revision),
-            Arc::clone(&control_rtt),
-            cmd_rx,
-            out_rx,
-            in_tx,
-            ev_tx,
+        let conn = Arc::new(Mutex::new(first.conn.clone()));
+        let (welcome, fingerprint) = (first.welcome.clone(), first.fingerprint);
+        let driver = Driver {
+            target,
+            conn: Arc::clone(&conn),
+            control_rtt: Arc::clone(&control_rtt),
+            commands: cmd_rx,
+            outgoing: out_rx,
+            incoming: in_tx,
+            events: ev_tx,
             stats,
             wake,
-        ));
+            me: welcome.user_id,
+            channel: None,
+            state: (false, false),
+        };
         Ok(Self {
             welcome,
             conn,
@@ -107,8 +195,13 @@ impl Link {
             outgoing,
             incoming: Some(in_rx),
             events,
-            task,
+            task: tokio::spawn(driver.run(first)),
         })
+    }
+
+    /// The current connection, or the last one while reconnecting.
+    pub fn conn(&self) -> Connection {
+        self.conn.lock().expect("connection lock").clone()
     }
 
     pub fn send(&self, request: Request) {
@@ -116,7 +209,7 @@ impl Link {
     }
 
     /// Round trip of the last ping on the control stream, server handling included
-    /// (`conn.rtt()` is the network alone).
+    /// (`conn().rtt()` is the network alone).
     pub fn control_rtt(&self) -> Option<Duration> {
         match self.control_rtt.load(Ordering::Relaxed) {
             0 => None,
@@ -125,8 +218,8 @@ impl Link {
     }
 
     pub fn disconnect(self) {
-        self.conn.close(0u32.into(), b"bye");
         self.task.abort();
+        self.conn().close(0u32.into(), b"bye");
     }
 }
 
@@ -159,102 +252,292 @@ fn has_port(s: &str) -> bool {
         .is_some_and(|(h, p)| !h.contains(':') && p.parse::<u16>().is_ok())
 }
 
-#[allow(clippy::too_many_arguments)]
-async fn run(
-    conn: Connection,
-    mut send: SendStream,
-    recv: RecvStream,
-    mut control: ControlState,
+/// Why one connection ended.
+enum End {
+    /// The [`Link`] was dropped.
+    Stopped,
+    Lost(String),
+    Replaced,
+}
+
+/// The task behind a [`Link`].
+struct Driver {
+    target: Target,
+    conn: Arc<Mutex<Connection>>,
     control_rtt: Arc<AtomicU64>,
-    mut commands: tokio::sync::mpsc::UnboundedReceiver<Request>,
-    mut outgoing: tokio::sync::mpsc::Receiver<Outgoing>,
+    commands: tokio::sync::mpsc::UnboundedReceiver<Request>,
+    outgoing: tokio::sync::mpsc::Receiver<Outgoing>,
     incoming: std::sync::mpsc::SyncSender<Incoming>,
     events: std::sync::mpsc::Sender<Event>,
     stats: Arc<Stats>,
     wake: Wake,
-) {
-    // Frame reads are not cancel-safe: a separate task owns the receive half.
-    let (ctl_tx, mut ctl_rx) = tokio::sync::mpsc::channel::<Result<ServerMsg, String>>(64);
-    let reader = tokio::spawn(read_control(recv, ctl_tx));
-    let emit = |e: Event| {
-        let _ = events.send(e);
-        wake();
-    };
+    me: u32,
+    /// The user's channel, to return to after a reconnect.
+    channel: Option<u32>,
+    /// Muted, deafened: likewise.
+    state: (bool, bool),
+}
 
-    let mut buf = Vec::with_capacity(teamsay_protocol::MAX_DATAGRAM_SIZE);
-    let mut frame = Vec::new();
-    let mut ticker = tokio::time::interval(PING_INTERVAL);
-    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    let reason = loop {
-        // Control messages to send after this turn.
-        frame.clear();
-        tokio::select! {
-            f = outgoing.recv() => {
-                let Some(f) = f else { continue };
-                ClientVoice {
-                    stream_epoch: f.epoch,
-                    sequence: f.sequence,
-                    timestamp: f.timestamp,
-                    payload: &f.payload,
-                }
-                .encode(&mut buf);
-                // Unreliable: a full send buffer drops the frame like a lost packet.
-                let _ = conn.send_datagram(Bytes::copy_from_slice(&buf));
+impl Driver {
+    fn emit(&self, e: Event) {
+        let _ = self.events.send(e);
+        (self.wake)();
+    }
+
+    async fn run(mut self, first: Dialed) {
+        self.channel = own_channel(&first.welcome);
+        let mut dialed = first;
+        let mut requests = Vec::new();
+        let mut attempt = 0;
+        loop {
+            let started = Instant::now();
+            let mut reason = match self.session(dialed, std::mem::take(&mut requests)).await {
+                End::Stopped => return,
+                End::Replaced => return self.emit(Event::Closed(Replaced.into())),
+                End::Lost(reason) => reason,
+            };
+            if started.elapsed() >= STABLE_AFTER {
+                attempt = 0;
             }
-            d = conn.read_datagram() => {
-                let d = match d {
-                    Ok(d) => d,
-                    Err(e) => break e.to_string(),
-                };
-                let Ok(v) = ServerVoice::decode(&d) else { continue };
-                let frame = Incoming {
-                    sender: v.sender_id,
-                    epoch: v.stream_epoch,
-                    sequence: v.sequence,
-                    payload: d.slice(SERVER_HEADER_LEN..),
-                };
-                // Playout behind or not running: drop, the jitter buffer conceals it.
-                if incoming.try_send(frame).is_err() {
-                    stats.incoming_dropped.fetch_add(1, Ordering::Relaxed);
+            dialed = loop {
+                attempt += 1;
+                self.emit(Event::Reconnecting { attempt, reason });
+                match self.redial(attempt).await {
+                    None => return,
+                    Some(Ok(d)) => break d,
+                    Some(Err(e)) if is_final(&e) => return self.emit(Event::Closed(e)),
+                    Some(Err(e)) => reason = format!("{e:#}"),
                 }
+            };
+            *self.conn.lock().expect("connection lock") = dialed.conn.clone();
+            self.control_rtt.store(0, Ordering::Relaxed);
+            self.me = dialed.welcome.user_id;
+            if self.state != (false, false) {
+                let (muted, deafened) = self.state;
+                requests.push(Request::SetState { muted, deafened });
             }
-            m = ctl_rx.recv() => match m {
-                Some(Ok(m)) => match control.receive(m, Instant::now()) {
-                    Ok(o) => {
-                        if let Some(rtt) = control.rtt() {
-                            let us = u64::try_from(rtt.as_micros()).unwrap_or(u64::MAX);
-                            control_rtt.store(us.max(1), Ordering::Relaxed);
-                        }
-                        if let Some(e) = o.event {
-                            emit(e);
-                        }
-                        if let Some(m) = o.send {
-                            m.encode_frame(&mut frame);
-                        }
+            if let Some(channel) = self.channel
+                && own_channel(&dialed.welcome) != Some(channel)
+                && dialed.welcome.channels.iter().any(|c| c.id == channel)
+            {
+                requests.push(Request::Join { channel });
+            }
+            self.emit(Event::Reconnected(dialed.welcome.clone()));
+        }
+    }
+
+    /// Waits for the backoff and connects. Meanwhile voice is dropped and requests
+    /// are remembered or refused. `None` if the [`Link`] was dropped.
+    async fn redial(&mut self, attempt: u32) -> Option<anyhow::Result<Dialed>> {
+        let Self {
+            target,
+            commands,
+            outgoing,
+            events,
+            wake,
+            channel,
+            state,
+            ..
+        } = self;
+        let dial = async {
+            tokio::time::sleep(backoff(attempt, random())).await;
+            target.dial().await
+        };
+        tokio::pin!(dial);
+        loop {
+            tokio::select! {
+                r = &mut dial => return Some(r),
+                Some(_) = outgoing.recv() => {}
+                c = commands.recv() => match c? {
+                    Request::Join { channel: c } => *channel = Some(c),
+                    Request::SetState { muted, deafened } => *state = (muted, deafened),
+                    // The next Welcome is a snapshot.
+                    Request::Snapshot => {}
+                    request => {
+                        let error = RequestError::Disconnected;
+                        let _ = events.send(Event::RequestFailed { request, error });
+                        wake();
                     }
-                    Err(e) => break e,
                 },
-                Some(Err(e)) => break e,
-                None => break "control stream closed".into(),
-            },
-            c = commands.recv() => {
-                let Some(c) = c else { break "closed".into() };
-                control.request(c).encode_frame(&mut frame);
             }
-            _ = ticker.tick() => match control.tick(Instant::now()) {
-                Ok(due) => due.iter().for_each(|m| m.encode_frame(&mut frame)),
-                Err(e) => break e,
-            },
         }
-        if !frame.is_empty()
-            && let Err(e) = write_frames(&mut send, &frame).await
-        {
-            break e.to_string();
+    }
+
+    /// Runs one connection until it ends. `requests` are sent first.
+    async fn session(&mut self, dialed: Dialed, requests: Vec<Request>) -> End {
+        let Dialed {
+            conn,
+            mut send,
+            recv,
+            welcome,
+            ..
+        } = dialed;
+        // Frame reads are not cancel-safe: a separate task owns the receive half.
+        let (ctl_tx, mut ctl_rx) = tokio::sync::mpsc::channel::<Result<ServerMsg, String>>(64);
+        let reader = AbortOnDrop(tokio::spawn(read_control(recv, ctl_tx)));
+        let mut control = ControlState::new(welcome.revision);
+
+        let mut buf = Vec::with_capacity(teamsay_protocol::MAX_DATAGRAM_SIZE);
+        // Control messages to send after this turn.
+        let mut frame = Vec::new();
+        for r in requests {
+            control.request(r).encode_frame(&mut frame);
         }
-    };
-    reader.abort();
-    conn.close(0u32.into(), b"bye");
-    emit(Event::Closed(reason));
+        // Back in the user's channel first: nobody else may hear what is said now.
+        let mut hold_voice = control.joining();
+        let mut ticker = tokio::time::interval(PING_INTERVAL);
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let end = loop {
+            if !frame.is_empty() {
+                if let Err(e) = write_frames(&mut send, &frame).await {
+                    break End::Lost(e.to_string());
+                }
+                frame.clear();
+            }
+            tokio::select! {
+                f = self.outgoing.recv() => {
+                    let Some(f) = f else { break End::Stopped };
+                    if hold_voice {
+                        continue;
+                    }
+                    ClientVoice {
+                        stream_epoch: f.epoch,
+                        sequence: f.sequence,
+                        timestamp: f.timestamp,
+                        payload: &f.payload,
+                    }
+                    .encode(&mut buf);
+                    // Unreliable: a full send buffer drops the frame like a lost packet.
+                    let _ = conn.send_datagram(Bytes::copy_from_slice(&buf));
+                }
+                d = conn.read_datagram() => {
+                    let d = match d {
+                        Ok(d) => d,
+                        Err(e) => break End::Lost(e.to_string()),
+                    };
+                    let Ok(v) = ServerVoice::decode(&d) else { continue };
+                    let voice = Incoming {
+                        sender: v.sender_id,
+                        epoch: v.stream_epoch,
+                        sequence: v.sequence,
+                        payload: d.slice(SERVER_HEADER_LEN..),
+                    };
+                    // Playout behind or not running: drop, the jitter buffer conceals it.
+                    if self.incoming.try_send(voice).is_err() {
+                        self.stats.incoming_dropped.fetch_add(1, Ordering::Relaxed);
+                    }
+                }
+                m = ctl_rx.recv() => {
+                    let m = match m {
+                        Some(Ok(m)) => m,
+                        Some(Err(e)) => break End::Lost(e),
+                        None => break End::Lost("control stream closed".into()),
+                    };
+                    let o = match control.receive(m, Instant::now()) {
+                        Ok(o) => o,
+                        Err(e) => break End::Lost(e),
+                    };
+                    hold_voice = hold_voice && control.joining();
+                    if let Some(rtt) = control.rtt() {
+                        let us = u64::try_from(rtt.as_micros()).unwrap_or(u64::MAX);
+                        self.control_rtt.store(us.max(1), Ordering::Relaxed);
+                    }
+                    if let Some(m) = o.send {
+                        m.encode_frame(&mut frame);
+                    }
+                    if let Some(e) = o.event {
+                        self.note_channel(&e);
+                        self.emit(e);
+                    }
+                }
+                c = self.commands.recv() => {
+                    let Some(c) = c else { break End::Stopped };
+                    if let Request::SetState { muted, deafened } = c {
+                        self.state = (muted, deafened);
+                    }
+                    control.request(c).encode_frame(&mut frame);
+                }
+                _ = ticker.tick() => match control.tick(Instant::now()) {
+                    Ok(due) => due.iter().for_each(|m| m.encode_frame(&mut frame)),
+                    Err(e) => break End::Lost(e),
+                },
+            }
+        };
+        drop(reader);
+        // Read before closing from this side, which would hide the server's reason.
+        let replaced = matches!(
+            conn.close_reason(),
+            Some(ConnectionError::ApplicationClosed(c)) if c.error_code == CLOSE_REPLACED.into()
+        );
+        conn.close(0u32.into(), b"bye");
+        for request in control.unanswered() {
+            match request {
+                // Tried again after the reconnect.
+                Request::Join { channel } => self.channel = Some(channel),
+                Request::SetState { .. } | Request::Snapshot => {}
+                request => self.emit(Event::RequestFailed {
+                    request,
+                    error: RequestError::Disconnected,
+                }),
+            }
+        }
+        if replaced { End::Replaced } else { end }
+    }
+
+    fn note_channel(&mut self, e: &Event) {
+        match e {
+            Event::State(StateEvent::UserMoved { user, channel }) if *user == self.me => {
+                self.channel = Some(*channel);
+            }
+            Event::Snapshot(s) => {
+                if let Some(u) = s.users.iter().find(|u| u.id == self.me) {
+                    self.channel = Some(u.channel);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+struct AbortOnDrop(tokio::task::JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+fn own_channel(w: &Welcome) -> Option<u32> {
+    w.users
+        .iter()
+        .find(|u| u.id == w.user_id)
+        .map(|u| u.channel)
+}
+
+/// Failures that trying again cannot fix, or must not (a changed certificate).
+fn is_final(e: &anyhow::Error) -> bool {
+    match e.downcast_ref::<TransportError>() {
+        Some(TransportError::CertificateChanged { .. }) => true,
+        Some(TransportError::Refused(r)) => !matches!(
+            r,
+            RefuseReason::ServerFull | RefuseReason::ServerError | RefuseReason::Timeout
+        ),
+        _ => false,
+    }
+}
+
+/// Exponential with a cap; `random` (0..=1) spreads clients over the second half of
+/// the delay so that they do not all return to a restarted server at once.
+fn backoff(attempt: u32, random: f64) -> Duration {
+    let factor = 1 << attempt.saturating_sub(1).min(10);
+    let full = (BACKOFF_FIRST * factor).min(BACKOFF_MAX);
+    full.mul_f64(0.5 + 0.5 * random.clamp(0.0, 1.0))
+}
+
+fn random() -> f64 {
+    teamsay_transport::auth::nonce().map_or(1.0, |n| {
+        f64::from(u16::from_be_bytes([n[0], n[1]])) / f64::from(u16::MAX)
+    })
 }
 
 async fn read_control(
@@ -277,7 +560,7 @@ async fn read_control(
 
 #[cfg(test)]
 mod tests {
-    use super::{has_port, server_key};
+    use super::*;
 
     #[test]
     fn server_keys_are_normalised() {
@@ -295,5 +578,33 @@ mod tests {
         assert!(!has_port("example.org"));
         assert!(!has_port("::1"));
         assert!(!has_port("host:abc"));
+    }
+
+    #[test]
+    fn backoff_grows_to_a_cap_and_is_spread() {
+        assert_eq!(backoff(1, 1.0), Duration::from_millis(500));
+        assert_eq!(backoff(1, 0.0), Duration::from_millis(250));
+        assert_eq!(backoff(2, 1.0), Duration::from_secs(1));
+        assert_eq!(backoff(4, 1.0), BACKOFF_MAX);
+        assert_eq!(backoff(u32::MAX, 1.0), BACKOFF_MAX);
+        assert!((0.0..=1.0).contains(&random()));
+    }
+
+    #[test]
+    fn only_hopeless_failures_are_final() {
+        let refused = |r| is_final(&TransportError::Refused(r).into());
+        assert!(refused(RefuseReason::NicknameTaken));
+        assert!(refused(RefuseReason::VersionMismatch));
+        assert!(!refused(RefuseReason::ServerFull));
+        assert!(!is_final(&TransportError::HandshakeTimeout.into()));
+        assert!(!is_final(&anyhow::anyhow!("address not found")));
+        let fp: Fingerprint = "ab".repeat(32).parse().unwrap();
+        assert!(is_final(
+            &TransportError::CertificateChanged {
+                expected: fp,
+                presented: fp,
+            }
+            .into()
+        ));
     }
 }

@@ -30,11 +30,16 @@ pub const DEFAULT_PORT: u16 = 7443;
 pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Keep-alive keeps NAT bindings open and detects dead peers.
-pub const KEEP_ALIVE_INTERVAL: Duration = Duration::from_secs(5);
+pub const KEEP_ALIVE_INTERVAL: Duration = Duration::from_millis(1500);
 
 /// Idle timeout after which a silent peer is dropped. Short enough to start the
-/// reconnect within the PRD's 10 s recovery target (§13).
-pub const IDLE_TIMEOUT: Duration = Duration::from_secs(10);
+/// reconnect within the PRD's 10 s recovery target (§13), long enough to miss two
+/// keep-alives (ADR-0012).
+pub const IDLE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Application close code: the same user connected again, this session is over.
+/// The client must not reconnect, or two clients would replace each other forever.
+pub const CLOSE_REPLACED: u32 = 2;
 
 #[derive(Debug, thiserror::Error)]
 pub enum TransportError {

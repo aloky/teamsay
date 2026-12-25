@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use teamsay_protocol::control::{ClientMsg, Request, ServerMsg};
 
-use crate::link::Event;
+use crate::link::{Event, RequestError};
 
 /// How often [`ControlState::tick`] should be called; also the time between pings.
 pub const PING_INTERVAL: Duration = Duration::from_secs(5);
@@ -72,6 +72,20 @@ impl ControlState {
         ClientMsg::Request { id, request }
     }
 
+    /// Whether a `Join` is waiting for its reply.
+    pub fn joining(&self) -> bool {
+        self.pending
+            .values()
+            .any(|r| matches!(r, Request::Join { .. }))
+    }
+
+    /// Requests left without a reply when the connection ended, oldest first.
+    pub fn unanswered(self) -> Vec<Request> {
+        let mut left: Vec<_> = self.pending.into_iter().collect();
+        left.sort_by_key(|(id, _)| *id);
+        left.into_iter().map(|(_, r)| r).collect()
+    }
+
     pub fn receive(&mut self, msg: ServerMsg, now: Instant) -> Result<Outcome, String> {
         let mut out = Outcome::default();
         match msg {
@@ -102,7 +116,10 @@ impl ControlState {
                 match (request, result) {
                     (Request::Snapshot, Err(_)) => self.resync = Resync::Needed,
                     (request, Err(code)) => {
-                        out.event = Some(Event::RequestFailed { request, code });
+                        out.event = Some(Event::RequestFailed {
+                            request,
+                            error: RequestError::Refused(code),
+                        });
                     }
                     (_, Ok(())) => {}
                 }
@@ -242,7 +259,7 @@ mod tests {
             s.receive(refused.clone(), now).unwrap().event,
             Some(Event::RequestFailed {
                 request: Request::Join { channel: 99 },
-                code: ErrorCode::UnknownChannel,
+                error: RequestError::Refused(ErrorCode::UnknownChannel),
             })
         ));
         let ok = ServerMsg::Reply {
