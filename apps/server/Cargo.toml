@@ -1,6 +1,6 @@
 [package]
 name = "teamsay-server"
-description = "Team Say self-hosted voice server"
+description = "TeamSay self-hosted voice server"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

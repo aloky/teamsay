@@ -1,4 +1,4 @@
-//! Team Say audio pipeline (PRD §8).
+//! TeamSay audio pipeline (PRD §8).
 //!
 //! ```text
 //! mic → [capture callback] → ring → [encoder thread] resample 48 kHz mono → Opus

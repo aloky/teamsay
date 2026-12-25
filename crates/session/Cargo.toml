@@ -1,6 +1,6 @@
 [package]
 name = "teamsay-session"
-description = "Team Say client engine: audio pipeline, push-to-talk, network session"
+description = "TeamSay client engine: audio pipeline, push-to-talk, network session"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -21,6 +21,10 @@ cpal = "0.18"
 # Push-to-talk: polls key state (GetAsyncKeyState on Windows), works while the
 # window is in the background without a keyboard hook.
 device_query = "4"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# Whether push-to-talk may see keys; already in the tree through device_query.
+macos-accessibility-client = "0.0.1"
 
 [dev-dependencies]
 teamsay-server = { path = "../../apps/server" }

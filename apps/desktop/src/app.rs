@@ -24,15 +24,21 @@ use teamsay_session::link::{Event, Link, Removed, Replaced, RequestError, Wake, 
 use teamsay_session::ptt::PttKey;
 use teamsay_transport::{Fingerprint, Trust};
 
-use crate::config::{Bookmark, Config};
+use crate::config::{Bookmark, Config, DEFAULT_PTT};
 use crate::known::KnownServers;
+use crate::lang::{self, Lang, tf, tr};
 use crate::theme::{bold, c, regular, semibold, size};
 use crate::widgets::{self, glyph, secondary, title};
 
 /// Keys offered for push-to-talk (any `device_query` key name also works in the file).
+#[cfg(not(target_os = "macos"))]
 const PTT_KEYS: [&str; 12] = [
     "CapsLock", "LAlt", "RAlt", "LControl", "RControl", "LShift", "Grave", "V", "B", "F13",
     "Mouse4", "Mouse5",
+];
+#[cfg(target_os = "macos")]
+const PTT_KEYS: [&str; 10] = [
+    "ROption", "LOption", "RCommand", "LControl", "RControl", "LShift", "Grave", "V", "B", "F13",
 ];
 const MAX_LOG: usize = 500;
 
@@ -200,13 +206,15 @@ enum AdminDialog {
 }
 
 /// Ban durations offered, in minutes; 0: forever.
-const BAN_MINUTES: [(u32, &str); 5] = [
-    (60, "1 час"),
-    (24 * 60, "1 день"),
-    (7 * 24 * 60, "7 дней"),
-    (30 * 24 * 60, "30 дней"),
-    (0, "навсегда"),
-];
+fn ban_terms() -> [(u32, &'static str); 5] {
+    [
+        (60, tr("1 hour", "1 час")),
+        (24 * 60, tr("1 day", "1 день")),
+        (7 * 24 * 60, tr("7 days", "7 дней")),
+        (30 * 24 * 60, tr("30 days", "30 дней")),
+        (0, tr("forever", "навсегда")),
+    ]
+}
 
 /// A window with a list from the server, loaded page by page.
 enum ListWindow {
@@ -293,6 +301,7 @@ impl App {
     }
 
     fn with(cfg: Config, known: KnownServers, wake: Wake) -> Self {
+        lang::set(cfg.language);
         // One worker: the network task does little work per packet.
         let rt = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(1)
@@ -308,7 +317,7 @@ impl App {
         Self {
             rt,
             wake,
-            title: "Team Say".into(),
+            title: "TeamSay".into(),
             quit: false,
             cfg,
             shared,
@@ -386,7 +395,10 @@ impl App {
 
     fn save_config(&mut self) {
         if let Err(e) = self.cfg.save() {
-            self.error(format!("Не удалось сохранить настройки: {e}"));
+            self.error(tf!(
+                "Could not save the settings: {e}",
+                "Не удалось сохранить настройки: {e}"
+            ));
         }
     }
 
@@ -404,7 +416,13 @@ impl App {
                 Err(_) => {
                     self.connect.address = b.address;
                     self.connect.fingerprint = b.fingerprint;
-                    self.connect.error = Some("Неверный отпечаток сертификата".into());
+                    self.connect.error = Some(
+                        tr(
+                            "Invalid certificate fingerprint",
+                            "Неверный отпечаток сертификата",
+                        )
+                        .into(),
+                    );
                     self.connect.open = true;
                     return;
                 }
@@ -413,7 +431,13 @@ impl App {
         let Some(nickname) = validate_nickname(&self.cfg.nickname) else {
             self.connect.address = b.address;
             self.connect.fingerprint = b.fingerprint;
-            self.connect.error = Some("Укажите ник: от 1 до 32 символов".into());
+            self.connect.error = Some(
+                tr(
+                    "Enter a nickname: 1 to 32 characters",
+                    "Укажите ник: от 1 до 32 символов",
+                )
+                .into(),
+            );
             self.connect.open = true;
             return;
         };
@@ -422,8 +446,8 @@ impl App {
         if self.identity.is_none() {
             let id = crate::identity::load_or_create();
             if let Some(p) = &id.problem {
-                self.error(format!(
-                    "Ключ пользователя не сохранён в хранилище Windows ({p}). \
+                self.error(tf!(
+                    "Your user key is not saved in the system's credential store ({p}). Servers will see you as a new user after every start.", "Ключ пользователя не сохранён в системном хранилище ({p}). \
                      Серверы увидят вас как нового пользователя при каждом запуске."
                 ));
             }
@@ -441,7 +465,7 @@ impl App {
             let _ = tx.send(r);
             done();
         });
-        self.info(format!("Подключение к {address}…"));
+        self.info(tf!("Connecting to {address}…", "Подключение к {address}…"));
         self.conn = Conn::Connecting {
             address,
             bookmark: b,
@@ -464,7 +488,8 @@ impl App {
                 Ok(a) => audio = Some(a),
                 Err((e, rx)) => {
                     link.incoming = Some(rx);
-                    self.error(format!(
+                    self.error(tf!(
+                        "Audio did not start: {e:#}. Check the devices in the settings.",
                         "Звук не запущен: {e:#}. Проверьте устройства в настройках."
                     ));
                 }
@@ -476,8 +501,8 @@ impl App {
                 deafened: self.cfg.deafened,
             });
         }
-        self.info(format!("Подключено к «{}»", w.server_name));
-        self.title = format!("{} — Team Say", w.server_name);
+        self.info(tf!("Connected to “{}”", "Подключено к «{}»", w.server_name));
+        self.title = format!("{} — TeamSay", w.server_name);
         self.selected = Selected::Server;
         self.conn = Conn::Online(Box::new(Online {
             link,
@@ -508,9 +533,9 @@ impl App {
                 .transmitting
                 .store(false, Ordering::Relaxed);
             if log {
-                self.info("Отключено".into());
+                self.info(tr("Disconnected", "Отключено").into());
             }
-            self.title = "Team Say".into();
+            self.title = "TeamSay".into();
             self.sync_gate();
         }
     }
@@ -529,13 +554,18 @@ impl App {
         };
         match Audio::start(&settings, o.link.outgoing.clone(), rx, &self.shared) {
             Ok(a) => {
-                let msg = format!("Звук: {} → {}", a.input_name, a.output_name);
+                let msg = tf!(
+                    "Audio: {} → {}",
+                    "Звук: {} → {}",
+                    a.input_name,
+                    a.output_name
+                );
                 o.audio = Some(a);
                 self.info(msg);
             }
             Err((e, rx)) => {
                 o.link.incoming = Some(rx);
-                self.error(format!("Звук не запущен: {e:#}"));
+                self.error(tf!("Audio did not start: {e:#}", "Звук не запущен: {e:#}"));
             }
         }
     }
@@ -573,11 +603,15 @@ impl App {
                     let key = server_key(&address);
                     if self.known.get(&key) != Some(link.fingerprint) {
                         if let Err(e) = self.known.remember(&key, link.fingerprint) {
-                            self.error(format!("Не удалось сохранить отпечаток сервера: {e}"));
+                            self.error(tf!(
+                                "Could not save the server's fingerprint: {e}",
+                                "Не удалось сохранить отпечаток сервера: {e}"
+                            ));
                         }
                     }
                     if first_use {
-                        self.info(format!(
+                        self.info(tf!(
+                            "New server: its certificate is remembered ({})",
                             "Новый сервер: сертификат запомнен ({})",
                             short_fp(&link.fingerprint)
                         ));
@@ -592,7 +626,10 @@ impl App {
                     }
                     let msg = connect_error(&e);
                     self.conn = Conn::Idle;
-                    self.error(format!("Не удалось подключиться: {msg}"));
+                    self.error(tf!(
+                        "Could not connect: {msg}",
+                        "Не удалось подключиться: {msg}"
+                    ));
                     self.connect.error = Some(msg);
                     self.connect.open = true;
                 }
@@ -644,7 +681,10 @@ impl App {
                         let first = o.reconnecting.is_none();
                         o.reconnecting = Some(attempt);
                         if first {
-                            self.error(format!("Соединение потеряно ({reason}), переподключение…"));
+                            self.error(tf!(
+                                "Connection lost ({reason}), reconnecting…",
+                                "Соединение потеряно ({reason}), переподключение…"
+                            ));
                         }
                     }
                 }
@@ -655,7 +695,7 @@ impl App {
                         o.server_name = w.server_name;
                     }
                     self.replace_state(w.channels, w.users);
-                    self.info("Соединение восстановлено".into());
+                    self.info(tr("Connection restored", "Соединение восстановлено").into());
                 }
                 Event::Closed(e) => {
                     let changed = self
@@ -664,7 +704,11 @@ impl App {
                     self.disconnect(false);
                     match changed {
                         Some(ch) => self.certificate_changed(ch),
-                        None => self.error(format!("Соединение закрыто: {}", connect_error(&e))),
+                        None => self.error(tf!(
+                            "Connection closed: {}",
+                            "Соединение закрыто: {}",
+                            connect_error(&e)
+                        )),
                     }
                 }
             }
@@ -673,7 +717,13 @@ impl App {
 
     fn certificate_changed(&mut self, ch: CertChanged) {
         self.cert_changed = Some(ch);
-        self.error("Сертификат сервера изменился — подключение остановлено".into());
+        self.error(
+            tr(
+                "The server's certificate has changed, connection stopped",
+                "Сертификат сервера изменился — подключение остановлено",
+            )
+            .into(),
+        );
     }
 
     /// Channels and users as the server lists them now.
@@ -700,19 +750,27 @@ impl App {
         };
         let text = match e {
             StateEvent::ChannelCreated(c) => {
-                let t = format!("Создан канал «{}»", c.name);
+                let t = tf!("Channel “{}” created", "Создан канал «{}»", c.name);
                 o.channels.push(c);
                 t
             }
             StateEvent::ChannelRenamed { channel, name } => {
-                let t = format!("Канал «{}» теперь «{name}»", o.channel_name(channel));
+                let t = tf!(
+                    "Channel “{}” is now “{name}”",
+                    "Канал «{}» теперь «{name}»",
+                    o.channel_name(channel)
+                );
                 if let Some(c) = o.channels.iter_mut().find(|c| c.id == channel) {
                     c.name = name;
                 }
                 t
             }
             StateEvent::ChannelDeleted { channel } => {
-                let t = format!("Канал «{}» удалён", o.channel_name(channel));
+                let t = tf!(
+                    "Channel “{}” deleted",
+                    "Канал «{}» удалён",
+                    o.channel_name(channel)
+                );
                 o.channels.retain(|c| c.id != channel);
                 if self.selected == Selected::Channel(channel) {
                     self.selected = Selected::Server;
@@ -724,9 +782,18 @@ impl App {
                     u.role = role;
                 }
                 if user == o.me {
-                    format!("Ваша роль теперь: {}", role_name(role))
+                    tf!(
+                        "Your role is now: {}",
+                        "Ваша роль теперь: {}",
+                        role_name(role)
+                    )
                 } else {
-                    format!("{}: новая роль — {}", o.nick(user), role_name(role))
+                    tf!(
+                        "{}: new role, {}",
+                        "{}: новая роль — {}",
+                        o.nick(user),
+                        role_name(role)
+                    )
                 }
             }
             StateEvent::UserServerMuted { user, muted } => {
@@ -734,22 +801,34 @@ impl App {
                     u.server_muted = muted;
                 }
                 match (user == o.me, muted) {
-                    (true, true) => "Модератор заглушил вас: вас никто не слышит".into(),
-                    (true, false) => "Модератор вернул вам голос".into(),
-                    (false, true) => format!("{} заглушён модератором", o.nick(user)),
-                    (false, false) => format!("{} снова может говорить", o.nick(user)),
+                    (true, true) => tr(
+                        "A moderator muted you: nobody hears you",
+                        "Модератор заглушил вас: вас никто не слышит",
+                    )
+                    .into(),
+                    (true, false) => {
+                        tr("A moderator unmuted you", "Модератор вернул вам голос").into()
+                    }
+                    (false, true) => tf!(
+                        "{} was muted by a moderator",
+                        "{} заглушён модератором",
+                        o.nick(user)
+                    ),
+                    (false, false) => {
+                        tf!("{} can talk again", "{} снова может говорить", o.nick(user))
+                    }
                 }
             }
             StateEvent::UserJoined(u) => {
-                let t = format!("{} подключился", u.nickname);
+                let t = tf!("{} connected", "{} подключился", u.nickname);
                 o.users.insert(u.id, u);
                 t
             }
             StateEvent::UserLeft { user, cause } => {
                 let what = match cause {
-                    LeaveCause::Left => "отключился",
-                    LeaveCause::Kicked => "отключён модератором",
-                    LeaveCause::Banned => "забанен",
+                    LeaveCause::Left => tr("disconnected", "отключился"),
+                    LeaveCause::Kicked => tr("was kicked by a moderator", "отключён модератором"),
+                    LeaveCause::Banned => tr("was banned", "забанен"),
                 };
                 let t = format!("{} {what}", o.nick(user));
                 o.users.remove(&user);
@@ -764,9 +843,9 @@ impl App {
                 }
                 let ch = o.channel_name(channel).to_owned();
                 if user == o.me {
-                    format!("Вы перешли в «{ch}»")
+                    tf!("You joined “{ch}”", "Вы перешли в «{ch}»")
                 } else {
-                    format!("{} перешёл в «{ch}»", o.nick(user))
+                    tf!("{} joined “{ch}”", "{} перешёл в «{ch}»", o.nick(user))
                 }
             }
             StateEvent::UserState {
@@ -802,7 +881,11 @@ impl App {
                     if let Some(b) = self.current_bookmark()
                         && !self.cfg.bookmarks.iter().any(|x| x.address == b.address)
                     {
-                        self.info(format!("Закладка «{}» добавлена", b.name));
+                        self.info(tf!(
+                            "Bookmark “{}” added",
+                            "Закладка «{}» добавлена",
+                            b.name
+                        ));
                         self.cfg.bookmarks.push(b);
                         self.save_config();
                     }
@@ -922,22 +1005,30 @@ impl App {
     /// One line for the tray icon tooltip.
     pub fn status_line(&self) -> String {
         let mut s = match &self.conn {
-            Conn::Online(o) if o.reconnecting.is_some() => "Team Say — переподключение…".into(),
-            Conn::Online(o) => format!("Team Say — {}", o.server_name),
-            Conn::Connecting { .. } => "Team Say — подключение…".into(),
-            Conn::Idle => "Team Say — не подключено".into(),
+            Conn::Online(o) if o.reconnecting.is_some() => {
+                tr("TeamSay: reconnecting…", "TeamSay — переподключение…").into()
+            }
+            Conn::Online(o) => format!("TeamSay — {}", o.server_name),
+            Conn::Connecting { .. } => tr("TeamSay: connecting…", "TeamSay — подключение…").into(),
+            Conn::Idle => tr("TeamSay: not connected", "TeamSay — не подключено").into(),
         };
         if self.cfg.muted {
-            s += " · микрофон выкл.";
+            s += tr(" · microphone off", " · микрофон выкл.");
         }
         if self.cfg.deafened {
-            s += " · звук выкл.";
+            s += tr(" · sound off", " · звук выкл.");
         }
         s
     }
 
     pub fn note_hidden(&mut self) {
-        self.info("Окно закрыто, Team Say работает в трее".into());
+        self.info(
+            tr(
+                "Window closed, TeamSay keeps running in the tray",
+                "Окно закрыто, TeamSay работает в трее",
+            )
+            .into(),
+        );
     }
 
     fn speaking(&self, o: &Online, u: &User) -> bool {
@@ -965,37 +1056,66 @@ fn chat_tab(target: ChatTarget) -> Tab {
 
 fn request_error(request: &Request, error: RequestError) -> String {
     let what = match request {
-        Request::Join { .. } => "Не удалось перейти в канал",
-        Request::SetState { .. } => "Сервер не принял состояние микрофона и звука",
-        Request::Chat { .. } => "Сообщение не отправлено",
-        Request::Snapshot => "Не удалось обновить список пользователей",
-        Request::CreateChannel { .. } => "Канал не создан",
-        Request::RenameChannel { .. } => "Канал не переименован",
-        Request::DeleteChannel { .. } => "Канал не удалён",
-        Request::ClaimOwner { .. } => "Права владельца не получены",
-        Request::SetRole { .. } => "Роль не изменена",
-        Request::SetServerMute { .. } => "Голос участника не изменён",
-        Request::Kick { .. } => "Участник не отключён",
-        Request::Ban { .. } => "Участник не забанен",
-        Request::Unban { .. } => "Бан не снят",
-        Request::ListBans { .. } => "Не удалось получить список банов",
-        Request::ListAudit { .. } => "Не удалось получить журнал",
+        Request::Join { .. } => tr("Could not join the channel", "Не удалось перейти в канал"),
+        Request::SetState { .. } => tr(
+            "The server did not accept the microphone and sound state",
+            "Сервер не принял состояние микрофона и звука",
+        ),
+        Request::Chat { .. } => tr("Message not sent", "Сообщение не отправлено"),
+        Request::Snapshot => tr(
+            "Could not update the user list",
+            "Не удалось обновить список пользователей",
+        ),
+        Request::CreateChannel { .. } => tr("Channel not created", "Канал не создан"),
+        Request::RenameChannel { .. } => tr("Channel not renamed", "Канал не переименован"),
+        Request::DeleteChannel { .. } => tr("Channel not deleted", "Канал не удалён"),
+        Request::ClaimOwner { .. } => tr(
+            "You did not become the owner",
+            "Права владельца не получены",
+        ),
+        Request::SetRole { .. } => tr("Role not changed", "Роль не изменена"),
+        Request::SetServerMute { .. } => tr("Mute not changed", "Голос участника не изменён"),
+        Request::Kick { .. } => tr("User not kicked", "Участник не отключён"),
+        Request::Ban { .. } => tr("User not banned", "Участник не забанен"),
+        Request::Unban { .. } => tr("User not unbanned", "Бан не снят"),
+        Request::ListBans { .. } => tr(
+            "Could not load the bans",
+            "Не удалось получить список банов",
+        ),
+        Request::ListAudit { .. } => {
+            tr("Could not load the audit log", "Не удалось получить журнал")
+        }
     };
     let RequestError::Refused(code) = error else {
-        return format!("{what}: нет связи с сервером");
+        return tf!(
+            "{what}: no connection to the server",
+            "{what}: нет связи с сервером"
+        );
     };
     let why = match code {
-        ErrorCode::RateLimited => "слишком много запросов, повторите через секунду",
-        ErrorCode::UnknownChannel => "такого канала нет",
-        ErrorCode::InvalidText => "недопустимый текст",
-        ErrorCode::Forbidden => "недостаточно прав",
-        ErrorCode::InvalidName => "недопустимое название",
-        ErrorCode::NameTaken => "канал с таким названием уже есть",
-        ErrorCode::LastChannel => "это последний канал",
-        ErrorCode::TooManyChannels => "на сервере слишком много каналов",
-        ErrorCode::InvalidToken => "токен неверный, уже использован или истёк",
-        ErrorCode::ServerError => "внутренняя ошибка сервера",
-        ErrorCode::UnknownUser => "такого участника нет в сети",
+        ErrorCode::RateLimited => tr(
+            "too many requests, try again in a second",
+            "слишком много запросов, повторите через секунду",
+        ),
+        ErrorCode::UnknownChannel => tr("there is no such channel", "такого канала нет"),
+        ErrorCode::InvalidText => tr("invalid text", "недопустимый текст"),
+        ErrorCode::Forbidden => tr("you do not have the right to do this", "недостаточно прав"),
+        ErrorCode::InvalidName => tr("invalid name", "недопустимое название"),
+        ErrorCode::NameTaken => tr(
+            "a channel with this name already exists",
+            "канал с таким названием уже есть",
+        ),
+        ErrorCode::LastChannel => tr("it is the last channel", "это последний канал"),
+        ErrorCode::TooManyChannels => tr(
+            "the server has too many channels",
+            "на сервере слишком много каналов",
+        ),
+        ErrorCode::InvalidToken => tr(
+            "the token is wrong, already used or expired",
+            "токен неверный, уже использован или истёк",
+        ),
+        ErrorCode::ServerError => tr("internal server error", "внутренняя ошибка сервера"),
+        ErrorCode::UnknownUser => tr("this user is not online", "такого участника нет в сети"),
     };
     format!("{what}: {why}")
 }
@@ -1004,37 +1124,68 @@ fn connect_error(e: &anyhow::Error) -> String {
     use teamsay_protocol::control::RefuseReason as R;
     use teamsay_transport::TransportError as T;
     if e.is::<Replaced>() {
-        return "вы подключились к этому серверу с другого клиента".into();
+        return tr(
+            "you connected to this server from another client",
+            "вы подключились к этому серверу с другого клиента",
+        )
+        .into();
     }
     if let Some(r) = e.downcast_ref::<Removed>() {
         let what = if r.banned {
-            "вас забанили"
+            tr("you were banned", "вас забанили")
         } else {
-            "вас отключил модератор"
+            tr("a moderator kicked you", "вас отключил модератор")
         };
         return if r.reason.is_empty() {
             what.into()
         } else {
-            format!("{what}, причина: {}", r.reason)
+            tf!("{what}, reason: {}", "{what}, причина: {}", r.reason)
         };
     }
     match e.downcast_ref::<T>() {
-        Some(T::Refused(R::Banned { until: 0 })) => "вы забанены на этом сервере".into(),
+        Some(T::Refused(R::Banned { until: 0 })) => tr(
+            "you are banned on this server",
+            "вы забанены на этом сервере",
+        )
+        .into(),
         Some(T::Refused(R::Banned { until })) => {
-            format!(
+            tf!(
+                "you are banned on this server, {} left",
                 "вы забанены на этом сервере, осталось {}",
                 time_left(*until)
             )
         }
-        Some(T::Refused(R::NicknameTaken)) => "этот ник уже занят".into(),
-        Some(T::Refused(R::NicknameInvalid)) => "недопустимый ник".into(),
-        Some(T::Refused(R::ServerFull)) => "сервер заполнен".into(),
-        Some(T::Refused(R::VersionMismatch)) => "версия клиента не подходит к серверу".into(),
-        Some(T::Refused(R::AuthFailed)) => "сервер не принял ключ пользователя".into(),
-        Some(T::Refused(R::ServerError)) => "внутренняя ошибка сервера, попробуйте позже".into(),
-        Some(T::Refused(_)) => "сервер отклонил подключение".into(),
-        Some(T::HandshakeTimeout) => "сервер не отвечает".into(),
-        Some(T::Connection(_)) => "нет соединения: проверьте адрес и порт (UDP)".into(),
+        Some(T::Refused(R::NicknameTaken)) => {
+            tr("this nickname is taken", "этот ник уже занят").into()
+        }
+        Some(T::Refused(R::NicknameInvalid)) => tr("invalid nickname", "недопустимый ник").into(),
+        Some(T::Refused(R::ServerFull)) => tr("the server is full", "сервер заполнен").into(),
+        Some(T::Refused(R::VersionMismatch)) => tr(
+            "the client's version does not match the server",
+            "версия клиента не подходит к серверу",
+        )
+        .into(),
+        Some(T::Refused(R::AuthFailed)) => tr(
+            "the server did not accept the user key",
+            "сервер не принял ключ пользователя",
+        )
+        .into(),
+        Some(T::Refused(R::ServerError)) => tr(
+            "internal server error, try again later",
+            "внутренняя ошибка сервера, попробуйте позже",
+        )
+        .into(),
+        Some(T::Refused(_)) => tr(
+            "the server refused the connection",
+            "сервер отклонил подключение",
+        )
+        .into(),
+        Some(T::HandshakeTimeout) => tr("the server does not respond", "сервер не отвечает").into(),
+        Some(T::Connection(_)) => tr(
+            "no connection: check the address and the port (UDP)",
+            "нет соединения: проверьте адрес и порт (UDP)",
+        )
+        .into(),
         _ => format!("{e:#}"),
     }
 }
@@ -1090,19 +1241,22 @@ impl App {
             )
             .show(ui, |ui| {
                 egui::MenuBar::new().ui(ui, |ui| {
-                    ui.menu_button("Подключения", |ui| {
-                        if ui.button("Подключиться…").clicked() {
+                    ui.menu_button(tr("Connections", "Подключения"), |ui| {
+                        if ui.button(tr("Connect…", "Подключиться…")).clicked() {
                             act.push(Action::OpenConnect);
                         }
-                        if ui.add_enabled(online, Button::new("Отключиться")).clicked() {
+                        if ui
+                            .add_enabled(online, Button::new(tr("Disconnect", "Отключиться")))
+                            .clicked()
+                        {
                             act.push(Action::Disconnect);
                         }
                         ui.separator();
-                        if ui.button("Выход").clicked() {
+                        if ui.button(tr("Quit", "Выход")).clicked() {
                             act.push(Action::Quit);
                         }
                     });
-                    ui.menu_button("Закладки", |ui| {
+                    ui.menu_button(tr("Bookmarks", "Закладки"), |ui| {
                         for b in &bookmarks {
                             if ui.button(&b.name).clicked() {
                                 act.push(Action::Connect(b.clone()));
@@ -1112,32 +1266,38 @@ impl App {
                             ui.separator();
                         }
                         if ui
-                            .add_enabled(online, Button::new("Добавить текущий сервер"))
+                            .add_enabled(
+                                online,
+                                Button::new(tr("Add this server", "Добавить текущий сервер")),
+                            )
                             .clicked()
                         {
                             act.push(Action::AddBookmark);
                         }
                     });
-                    ui.menu_button("Я", |ui| {
+                    ui.menu_button(tr("Me", "Я"), |ui| {
                         let m = if muted {
-                            "Включить микрофон"
+                            tr("Unmute microphone", "Включить микрофон")
                         } else {
-                            "Выключить микрофон"
+                            tr("Mute microphone", "Выключить микрофон")
                         };
                         if ui.button(m).clicked() {
                             act.push(Action::ToggleMute);
                         }
                         let d = if deafened {
-                            "Включить звук"
+                            tr("Turn sound on", "Включить звук")
                         } else {
-                            "Выключить звук"
+                            tr("Turn sound off", "Выключить звук")
                         };
                         if ui.button(d).clicked() {
                             act.push(Action::ToggleDeafen);
                         }
                         ui.separator();
                         if ui
-                            .add_enabled(can_claim, Button::new("Стать владельцем…"))
+                            .add_enabled(
+                                can_claim,
+                                Button::new(tr("Become owner…", "Стать владельцем…")),
+                            )
                             .clicked()
                         {
                             act.push(Action::OpenAdmin(AdminDialog::Claim {
@@ -1145,14 +1305,20 @@ impl App {
                             }));
                         }
                     });
-                    ui.menu_button("Настройки", |ui| {
-                        if ui.button("Звук, push-to-talk, трей…").clicked() {
+                    ui.menu_button(tr("Settings", "Настройки"), |ui| {
+                        if ui
+                            .button(tr(
+                                "Audio, push-to-talk, language…",
+                                "Звук, push-to-talk, трей…",
+                            ))
+                            .clicked()
+                        {
                             act.push(Action::OpenSettings);
                         }
                     });
-                    ui.menu_button("Справка", |ui| {
-                        ui.label(format!("Team Say {}", env!("CARGO_PKG_VERSION")));
-                        ui.label(secondary("Протокол teamsay/1"));
+                    ui.menu_button(tr("Help", "Справка"), |ui| {
+                        ui.label(format!("TeamSay {}", env!("CARGO_PKG_VERSION")));
+                        ui.label(secondary(tr("Protocol teamsay/1", "Протокол teamsay/1")));
                     });
                 });
             });
@@ -1164,15 +1330,24 @@ impl App {
         let connecting = matches!(self.conn, Conn::Connecting { .. });
         let (muted, deafened) = (self.cfg.muted, self.cfg.deafened);
         let status = match &self.conn {
-            Conn::Online(o) if o.reconnecting.is_some() => {
-                (c::ORANGE, format!("{} · переподключение…", o.server_name))
-            }
+            Conn::Online(o) if o.reconnecting.is_some() => (
+                c::ORANGE,
+                tf!("{} · reconnecting…", "{} · переподключение…", o.server_name),
+            ),
             Conn::Online(o) => (
                 c::GREEN,
-                format!("{} · {} мс", o.server_name, o.link.conn().rtt().as_millis()),
+                tf!(
+                    "{} · {} ms",
+                    "{} · {} мс",
+                    o.server_name,
+                    o.link.conn().rtt().as_millis()
+                ),
             ),
-            Conn::Connecting { address, .. } => (c::ORANGE, format!("Подключение к {address}…")),
-            Conn::Idle => (c::GREY, "Не подключено".to_owned()),
+            Conn::Connecting { address, .. } => (
+                c::ORANGE,
+                tf!("Connecting to {address}…", "Подключение к {address}…"),
+            ),
+            Conn::Idle => (c::GREY, tr("Not connected", "Не подключено").to_owned()),
         };
         let mut act = Vec::new();
         Panel::top("toolbar")
@@ -1189,13 +1364,13 @@ impl App {
                     let d = size::ROUND_BUTTON + 4.0;
                     if online {
                         if widgets::tool_button(ui, icon::SIGN_OUT, d, false, true)
-                            .on_hover_text("Отключиться")
+                            .on_hover_text(tr("Disconnect", "Отключиться"))
                             .clicked()
                         {
                             act.push(Action::Disconnect);
                         }
                     } else if widgets::tool_button(ui, icon::PLUGS_CONNECTED, d, false, !connecting)
-                        .on_hover_text("Подключиться")
+                        .on_hover_text(tr("Connect", "Подключиться"))
                         .clicked()
                     {
                         act.push(Action::OpenConnect);
@@ -1207,9 +1382,9 @@ impl App {
                         icon::MICROPHONE
                     };
                     let tip = if muted {
-                        "Включить микрофон"
+                        tr("Unmute microphone", "Включить микрофон")
                     } else {
-                        "Выключить микрофон"
+                        tr("Mute microphone", "Выключить микрофон")
                     };
                     if widgets::tool_button(ui, mic, d, muted, true)
                         .on_hover_text(tip)
@@ -1223,9 +1398,9 @@ impl App {
                         icon::HEADPHONES
                     };
                     let tip = if deafened {
-                        "Включить звук"
+                        tr("Turn sound on", "Включить звук")
                     } else {
-                        "Выключить звук"
+                        tr("Turn sound off", "Выключить звук")
                     };
                     if widgets::tool_button(ui, spk, d, deafened, true)
                         .on_hover_text(tip)
@@ -1235,13 +1410,13 @@ impl App {
                     }
                     ui.add_space(6.0);
                     if widgets::tool_button(ui, icon::BOOKMARK_SIMPLE, d, false, online)
-                        .on_hover_text("Добавить в закладки")
+                        .on_hover_text(tr("Add to bookmarks", "Добавить в закладки"))
                         .clicked()
                     {
                         act.push(Action::AddBookmark);
                     }
                     if widgets::tool_button(ui, icon::GEAR_SIX, d, false, true)
-                        .on_hover_text("Настройки")
+                        .on_hover_text(tr("Settings", "Настройки"))
                         .clicked()
                     {
                         act.push(Action::OpenSettings);
@@ -1264,7 +1439,8 @@ impl App {
             } else {
                 0.0
             };
-            format!(
+            tf!(
+                "Ping {} ms · loss {:.1}% · {} online",
                 "Пинг {} мс · потери {:.1} % · {} в сети",
                 o.link.conn().rtt().as_millis(),
                 loss,
@@ -1289,7 +1465,8 @@ impl App {
                     match &net {
                         Some(_) if lost.is_some() => {
                             ui.label(glyph(icon::WIFI_SLASH, 14.0, c::ORANGE));
-                            ui.label(secondary(&format!(
+                            ui.label(secondary(&tf!(
+                                "No connection to the server, attempt {}",
                                 "Нет связи с сервером, попытка {}",
                                 lost.unwrap_or_default()
                             )));
@@ -1299,35 +1476,51 @@ impl App {
                             ui.label(secondary(t));
                         }
                         None => {
-                            ui.label(secondary("Нет подключения"));
+                            ui.label(secondary(tr("No connection", "Нет подключения")));
                         }
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let (g, color, text) = if !audio_ok {
-                            (icon::WARNING, c::ORANGE, "Звук не запущен".to_owned())
+                            (
+                                icon::WARNING,
+                                c::ORANGE,
+                                tr("Audio is not running", "Звук не запущен").to_owned(),
+                            )
                         } else if server_muted {
-                            (icon::PROHIBIT, c::RED, "Вас заглушил модератор".to_owned())
+                            (
+                                icon::PROHIBIT,
+                                c::RED,
+                                tr("Muted by a moderator", "Вас заглушил модератор").to_owned(),
+                            )
                         } else if muted {
                             (
                                 icon::MICROPHONE_SLASH,
                                 c::RED,
-                                "Микрофон выключен".to_owned(),
+                                tr("Microphone off", "Микрофон выключен").to_owned(),
                             )
                         } else if lost.is_some() {
-                            (icon::WARNING, c::ORANGE, "Голос не передаётся".to_owned())
+                            (
+                                icon::WARNING,
+                                c::ORANGE,
+                                tr("Voice is not sent", "Голос не передаётся").to_owned(),
+                            )
                         } else if transmitting {
-                            (icon::MICROPHONE, c::ACCENT, "Передача".to_owned())
+                            (
+                                icon::MICROPHONE,
+                                c::ACCENT,
+                                tr("Talking", "Передача").to_owned(),
+                            )
                         } else if ptt.is_empty() {
                             (
                                 icon::MICROPHONE,
                                 c::TEXT_SECONDARY,
-                                "Открытый микрофон".to_owned(),
+                                tr("Open microphone", "Открытый микрофон").to_owned(),
                             )
                         } else {
                             (
                                 icon::MICROPHONE,
                                 c::TEXT_SECONDARY,
-                                format!("Удерживайте {ptt}"),
+                                tf!("Hold {ptt}", "Удерживайте {ptt}"),
                             )
                         };
                         ui.label(RichText::new(text).font(semibold(13.0)).color(color));
@@ -1366,15 +1559,17 @@ impl App {
                             ui.add_space(4.0);
                             ui.label(glyph(icon::CHAT_CIRCLE_TEXT, 18.0, c::BLUE));
                             ui.label(
-                                RichText::new("Чат")
+                                RichText::new(tr("Chat", "Чат"))
                                     .font(semibold(16.0))
                                     .color(c::TEXT_STRONG),
                             );
                             ui.add_space(8.0);
-                            if widgets::tab(ui, "Сервер", self.tab == Tab::Server).clicked() {
+                            if widgets::tab(ui, tr("Server", "Сервер"), self.tab == Tab::Server)
+                                .clicked()
+                            {
                                 self.tab = Tab::Server;
                             }
-                            let ch = channel_name.as_deref().unwrap_or("Канал");
+                            let ch = channel_name.as_deref().unwrap_or(tr("Channel", "Канал"));
                             if widgets::tab(ui, ch, self.tab == Tab::Channel).clicked() {
                                 self.tab = Tab::Channel;
                             }
@@ -1395,8 +1590,10 @@ impl App {
                             });
                         ui.horizontal(|ui| {
                             let hint = match self.tab {
-                                Tab::Server => "Сообщение всему серверу",
-                                Tab::Channel => "Сообщение в канал",
+                                Tab::Server => {
+                                    tr("Message to the whole server", "Сообщение всему серверу")
+                                }
+                                Tab::Channel => tr("Message to the channel", "Сообщение в канал"),
                             };
                             let edit = ui.add_enabled(
                                 online,
@@ -1415,7 +1612,7 @@ impl App {
                                 false,
                                 online,
                             )
-                            .on_hover_text("Отправить");
+                            .on_hover_text(tr("Send", "Отправить"));
                             if enter || send.clicked() {
                                 act.push(Action::SendChat);
                                 edit.request_focus();
@@ -1460,27 +1657,28 @@ impl App {
 
     fn info_offline(&self, ui: &mut Ui) {
         ui.label(
-            RichText::new("Team Say")
+            RichText::new("TeamSay")
                 .font(bold(22.0))
                 .color(c::TEXT_STRONG),
         );
         ui.add_space(4.0);
-        ui.label(secondary(
+        ui.label(secondary(tr(
+            "Voice chat for your team. The server's owner gives you its address.",
             "Голосовой чат для своей команды. Адрес сервера даёт его владелец.",
-        ));
+        )));
         ui.add_space(12.0);
         let nick = if self.cfg.nickname.is_empty() {
-            "не задан"
+            tr("not set", "не задан")
         } else {
             &self.cfg.nickname
         };
-        kv(ui, "Ник", nick);
+        kv(ui, tr("Nickname", "Ник"), nick);
         let mode = if self.cfg.ptt.is_empty() {
-            "открытый микрофон".to_owned()
+            tr("open microphone", "открытый микрофон").to_owned()
         } else {
             format!("push-to-talk, {}", self.cfg.ptt)
         };
-        kv(ui, "Режим", &mode);
+        kv(ui, tr("Mode", "Режим"), &mode);
     }
 
     fn info_online(&self, ui: &mut Ui, o: &Online, act: &mut Vec<Action>) {
@@ -1495,7 +1693,12 @@ impl App {
                 );
                 if o.can(Permission::ChannelCreate) {
                     ui.add_space(8.0);
-                    if widgets::primary_button(ui, icon::PLUS, "Создать канал…").clicked()
+                    if widgets::primary_button(
+                        ui,
+                        icon::PLUS,
+                        tr("Create channel…", "Создать канал…"),
+                    )
+                    .clicked()
                     {
                         act.push(Action::OpenAdmin(AdminDialog::Create {
                             name: String::new(),
@@ -1504,28 +1707,28 @@ impl App {
                 }
                 ui.horizontal(|ui| server_buttons(ui, o, act));
                 ui.add_space(8.0);
-                kv(ui, "Адрес", &o.address);
+                kv(ui, tr("Address", "Адрес"), &o.address);
                 kv(
                     ui,
-                    "Пинг",
-                    &format!("{} мс", o.link.conn().rtt().as_millis()),
+                    tr("Ping", "Пинг"),
+                    &tf!("{} ms", "{} мс", o.link.conn().rtt().as_millis()),
                 );
                 if let Some(rtt) = o.link.control_rtt() {
                     let text = match rtt.as_millis() {
-                        0 => "<1 мс".to_owned(),
-                        ms => format!("{ms} мс"),
+                        0 => tr("<1 ms", "<1 мс").to_owned(),
+                        ms => tf!("{ms} ms", "{ms} мс"),
                     };
-                    kv(ui, "Отклик", &text);
+                    kv(ui, tr("Response", "Отклик"), &text);
                 }
-                kv(ui, "В сети", &o.users.len().to_string());
-                kv(ui, "Каналов", &o.channels.len().to_string());
-                kv(ui, "Вы", &o.nick(o.me));
+                kv(ui, tr("Online", "В сети"), &o.users.len().to_string());
+                kv(ui, tr("Channels", "Каналов"), &o.channels.len().to_string());
+                kv(ui, tr("You", "Вы"), &o.nick(o.me));
                 if let Some(u) = o.users.get(&o.me) {
-                    kv(ui, "Ваша роль", role_name(u.role));
+                    kv(ui, tr("Your role", "Ваша роль"), role_name(u.role));
                 }
                 if let Some(a) = &o.audio {
                     ui.add_space(8.0);
-                    ui.label(secondary("Звук"));
+                    ui.label(secondary(tr("Sound", "Звук")));
                     ui.label(
                         RichText::new(&a.input_name)
                             .font(regular(13.0))
@@ -1549,12 +1752,17 @@ impl App {
                 );
                 ui.add_space(8.0);
                 let n = o.users.values().filter(|u| u.channel == id).count();
-                kv(ui, "Участников", &n.to_string());
-                kv(ui, "Кодек", "Opus, 20 мс");
+                kv(ui, tr("People", "Участников"), &n.to_string());
+                kv(ui, tr("Codec", "Кодек"), tr("Opus, 20 ms", "Opus, 20 мс"));
                 ui.add_space(12.0);
                 if mine {
-                    ui.label(secondary("Вы в этом канале"));
-                } else if widgets::primary_button(ui, icon::SIGN_IN, "Перейти в канал").clicked()
+                    ui.label(secondary(tr("You are in this channel", "Вы в этом канале")));
+                } else if widgets::primary_button(
+                    ui,
+                    icon::SIGN_IN,
+                    tr("Join channel", "Перейти в канал"),
+                )
+                .clicked()
                 {
                     act.push(Action::Join(id));
                 }
@@ -1574,42 +1782,42 @@ impl App {
                         .color(c::TEXT_STRONG),
                 );
                 if id == o.me {
-                    ui.label(secondary("это вы"));
+                    ui.label(secondary(tr("this is you", "это вы")));
                 }
                 ui.add_space(8.0);
                 if can_manage(o, u) {
                     ui.horizontal_wrapped(|ui| user_buttons(ui, o, u, act));
                     ui.add_space(8.0);
                 }
-                kv(ui, "Роль", role_name(u.role));
-                kv(ui, "Канал", o.channel_name(u.channel));
+                kv(ui, tr("Role", "Роль"), role_name(u.role));
+                kv(ui, tr("Channel", "Канал"), o.channel_name(u.channel));
                 kv(
                     ui,
-                    "Микрофон",
+                    tr("Microphone", "Микрофон"),
                     if u.server_muted {
-                        "заглушён модератором"
+                        tr("muted by a moderator", "заглушён модератором")
                     } else if u.muted {
-                        "выключен"
+                        tr("off", "выключен")
                     } else {
-                        "включён"
+                        tr("on", "включён")
                     },
                 );
                 kv(
                     ui,
-                    "Звук",
+                    tr("Sound", "Звук"),
                     if u.deafened {
-                        "выключен"
+                        tr("off", "выключен")
                     } else {
-                        "включён"
+                        tr("on", "включён")
                     },
                 );
                 kv(
                     ui,
-                    "Сейчас",
+                    tr("Now", "Сейчас"),
                     if talking {
-                        "говорит"
+                        tr("talking", "говорит")
                     } else {
-                        "молчит"
+                        tr("silent", "молчит")
                     },
                 );
             }
@@ -1644,17 +1852,23 @@ impl App {
             widgets::icon_circle(ui, icon::PLUGS, c::ACCENT, c::ACCENT_CIRCLE, 56.0);
             ui.add_space(8.0);
             let t = if connecting {
-                "Подключение…"
+                tr("Connecting…", "Подключение…")
             } else {
-                "Нет подключения"
+                tr("No connection", "Нет подключения")
             };
             ui.label(RichText::new(t).font(bold(22.0)).color(c::TEXT_STRONG));
-            ui.label(secondary(
+            ui.label(secondary(tr(
+                "Choose a bookmark or connect to a new server",
                 "Выберите закладку или подключитесь к новому серверу",
-            ));
+            )));
             ui.add_space(12.0);
             ui.allocate_ui(egui::vec2(260.0, 44.0), |ui| {
-                if widgets::primary_button(ui, icon::PLUGS_CONNECTED, "Подключиться…").clicked()
+                if widgets::primary_button(
+                    ui,
+                    icon::PLUGS_CONNECTED,
+                    tr("Connect…", "Подключиться…"),
+                )
+                .clicked()
                 {
                     act.push(Action::OpenConnect);
                 }
@@ -1666,7 +1880,7 @@ impl App {
                 ui.add_space(6.0);
                 ui.label(glyph(icon::BOOKMARK_SIMPLE, 18.0, c::ORANGE));
                 ui.label(
-                    RichText::new("Закладки")
+                    RichText::new(tr("Bookmarks", "Закладки"))
                         .font(semibold(16.0))
                         .color(c::TEXT_STRONG),
                 );
@@ -1695,7 +1909,7 @@ impl App {
                     .color(c::TEXT_STRONG),
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.label(secondary(&format!("{} в сети", o.users.len())));
+                ui.label(secondary(&tf!("{} online", "{} в сети", o.users.len())));
             });
         });
         if r.clicked() {
@@ -1703,7 +1917,7 @@ impl App {
         }
         if o.can(Permission::ChannelCreate) {
             r.context_menu(|ui| {
-                if ui.button("Создать канал…").clicked() {
+                if ui.button(tr("Create channel…", "Создать канал…")).clicked() {
                     act.push(Action::OpenAdmin(AdminDialog::Create {
                         name: String::new(),
                     }));
@@ -1737,10 +1951,10 @@ impl App {
             if r.double_clicked() {
                 act.push(Action::Join(ch.id));
             }
-            r.on_hover_text("Двойной щелчок — перейти")
+            r.on_hover_text(tr("Double-click to join", "Двойной щелчок — перейти"))
                 .context_menu(|ui| {
                     if ui
-                        .add_enabled(!is_mine, Button::new("Перейти в канал"))
+                        .add_enabled(!is_mine, Button::new(tr("Join channel", "Перейти в канал")))
                         .clicked()
                     {
                         act.push(Action::Join(ch.id));
@@ -1757,7 +1971,7 @@ impl App {
                     let color = if talking { c::TEXT_STRONG } else { c::TEXT };
                     ui.label(RichText::new(&u.nickname).font(font).color(color));
                     if me {
-                        ui.label(secondary("(вы)"));
+                        ui.label(secondary(tr("(you)", "(вы)")));
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if let Some((g, color)) = role_icon(u.role) {
@@ -1766,7 +1980,7 @@ impl App {
                         }
                         if u.server_muted {
                             ui.label(glyph(icon::PROHIBIT, 14.0, c::RED))
-                                .on_hover_text("Заглушён модератором");
+                                .on_hover_text(tr("Muted by a moderator", "Заглушён модератором"));
                         }
                         if u.deafened {
                             ui.label(glyph(icon::SPEAKER_SLASH, 14.0, c::RED));
@@ -1796,27 +2010,46 @@ impl App {
         let r = Modal::new(root.with("connect")).show(ctx, |ui| {
             ui.set_width(380.0);
             ui.label(
-                RichText::new("Подключение")
+                RichText::new(tr("Connect", "Подключение"))
                     .font(bold(22.0))
                     .color(c::TEXT_STRONG),
             );
             ui.add_space(10.0);
             field(
                 ui,
-                "Адрес сервера",
+                tr("Server address", "Адрес сервера"),
                 &mut f.address,
-                "example.org или 203.0.113.5:7443",
+                tr(
+                    "example.org or 203.0.113.5:7443",
+                    "example.org или 203.0.113.5:7443",
+                ),
             );
             field(
                 ui,
-                "Отпечаток сертификата (необязательно)",
+                tr(
+                    "Certificate fingerprint (optional)",
+                    "Отпечаток сертификата (необязательно)",
+                ),
                 &mut f.fingerprint,
-                "запомнится при первом подключении",
+                tr(
+                    "remembered on the first connection",
+                    "запомнится при первом подключении",
+                ),
             );
-            field(ui, "Ник", &mut f.nickname, "как вас будут видеть");
-            ui.checkbox(&mut f.save, "Сохранить в закладки");
+            field(
+                ui,
+                tr("Nickname", "Ник"),
+                &mut f.nickname,
+                tr("how others see you", "как вас будут видеть"),
+            );
+            ui.checkbox(&mut f.save, tr("Save to bookmarks", "Сохранить в закладки"));
             if f.save {
-                field(ui, "Название закладки", &mut f.name, "например, Команда");
+                field(
+                    ui,
+                    tr("Bookmark name", "Название закладки"),
+                    &mut f.name,
+                    tr("for example, My team", "например, Команда"),
+                );
             }
             if let Some(e) = &f.error {
                 ui.add_space(4.0);
@@ -1825,12 +2058,17 @@ impl App {
             ui.add_space(10.0);
             ui.horizontal(|ui| {
                 ui.allocate_ui(egui::vec2(180.0, 40.0), |ui| {
-                    if widgets::primary_button(ui, icon::PLUGS_CONNECTED, "Подключиться").clicked()
+                    if widgets::primary_button(
+                        ui,
+                        icon::PLUGS_CONNECTED,
+                        tr("Connect", "Подключиться"),
+                    )
+                    .clicked()
                     {
                         submit = true;
                     }
                 });
-                if ui.button("Отмена").clicked() {
+                if ui.button(tr("Cancel", "Отмена")).clicked() {
                     cancel = true;
                 }
             });
@@ -1847,16 +2085,28 @@ impl App {
         }
         let f = &mut self.connect;
         let Some(nick) = validate_nickname(&f.nickname) else {
-            f.error = Some("Ник: от 1 до 32 символов, без управляющих символов".into());
+            f.error = Some(
+                tr(
+                    "Nickname: 1 to 32 characters, no control characters",
+                    "Ник: от 1 до 32 символов, без управляющих символов",
+                )
+                .into(),
+            );
             return;
         };
         if f.address.trim().is_empty() {
-            f.error = Some("Укажите адрес сервера".into());
+            f.error = Some(tr("Enter the server address", "Укажите адрес сервера").into());
             return;
         }
         if !f.fingerprint.trim().is_empty() && f.fingerprint.trim().parse::<Fingerprint>().is_err()
         {
-            f.error = Some("Отпечаток не похож на SHA-256 (64 hex-символа)".into());
+            f.error = Some(
+                tr(
+                    "The fingerprint does not look like SHA-256 (64 hex characters)",
+                    "Отпечаток не похож на SHA-256 (64 hex-символа)",
+                )
+                .into(),
+            );
             return;
         }
         let b = Bookmark {
@@ -1888,13 +2138,13 @@ impl App {
         let r = Modal::new(root.with("admin")).show(ctx, |ui| {
             ui.set_width(380.0);
             let (heading, button) = match d {
-                AdminDialog::Create { .. } => ("Новый канал", "Создать"),
-                AdminDialog::Rename { .. } => ("Переименовать канал", "Сохранить"),
-                AdminDialog::Delete { .. } => ("Удалить канал", "Удалить"),
-                AdminDialog::Claim { .. } => ("Стать владельцем", "Подтвердить"),
-                AdminDialog::Kick { .. } => ("Отключить от сервера", "Отключить"),
-                AdminDialog::Ban { .. } => ("Забанить", "Забанить"),
-                AdminDialog::Transfer { .. } => ("Передать сервер", "Передать"),
+                AdminDialog::Create { .. } => (tr("New channel", "Новый канал"), tr("Create", "Создать")),
+                AdminDialog::Rename { .. } => (tr("Rename channel", "Переименовать канал"), tr("Save", "Сохранить")),
+                AdminDialog::Delete { .. } => (tr("Delete channel", "Удалить канал"), tr("Delete", "Удалить")),
+                AdminDialog::Claim { .. } => (tr("Become owner", "Стать владельцем"), tr("Confirm", "Подтвердить")),
+                AdminDialog::Kick { .. } => (tr("Kick from the server", "Отключить от сервера"), tr("Kick", "Отключить")),
+                AdminDialog::Ban { .. } => (tr("Ban", "Забанить"), tr("Ban", "Забанить")),
+                AdminDialog::Transfer { .. } => (tr("Transfer the server", "Передать сервер"), tr("Transfer", "Передать")),
             };
             ui.label(
                 RichText::new(heading)
@@ -1904,24 +2154,24 @@ impl App {
             ui.add_space(10.0);
             match d {
                 AdminDialog::Create { name } | AdminDialog::Rename { name, .. } => {
-                    field(ui, "Название", name, "до 40 символов");
+                    field(ui, tr("Name", "Название"), name, tr("up to 40 characters", "до 40 символов"));
                 }
                 AdminDialog::Delete { name, .. } => {
-                    ui.label(format!(
-                        "Удалить канал «{name}»? Его участники перейдут в первый канал."
+                    ui.label(tf!(
+                        "Delete channel “{name}”? Its people move to the first channel.", "Удалить канал «{name}»? Его участники перейдут в первый канал."
                     ));
                 }
                 AdminDialog::Claim { token } => {
-                    field(ui, "Одноразовый токен", token, "32 символа");
+                    field(ui, tr("One-time token", "Одноразовый токен"), token, tr("32 characters", "32 символа"));
                     ui.label(secondary(
-                        "Токен печатает команда на сервере: teamsay-server owner-token. \
-                         Прежний владелец станет администратором.",
+                        tr("This command on the server prints the token: teamsay-server owner-token. The previous owner becomes an administrator.", "Токен печатает команда на сервере: teamsay-server owner-token. \
+                         Прежний владелец станет администратором."),
                     ));
                 }
                 AdminDialog::Kick { name, reason, .. } => {
-                    ui.label(format!("«{name}» сможет подключиться снова."));
+                    ui.label(tf!("“{name}” will be able to connect again.", "«{name}» сможет подключиться снова."));
                     ui.add_space(6.0);
-                    field(ui, "Причина (необязательно)", reason, "её увидит участник");
+                    field(ui, tr("Reason (optional)", "Причина (необязательно)"), reason, tr("the user will see it", "её увидит участник"));
                 }
                 AdminDialog::Ban {
                     name,
@@ -1929,20 +2179,20 @@ impl App {
                     minutes,
                     ..
                 } => {
-                    ui.label(format!("«{name}» не сможет подключиться."));
+                    ui.label(tf!("“{name}” will not be able to connect.", "«{name}» не сможет подключиться."));
                     ui.add_space(6.0);
-                    ui.label(secondary("Срок"));
+                    ui.label(secondary(tr("Duration", "Срок")));
                     ui.horizontal_wrapped(|ui| {
-                        for (m, label) in BAN_MINUTES {
+                        for (m, label) in ban_terms() {
                             ui.radio_value(minutes, m, label);
                         }
                     });
                     ui.add_space(4.0);
-                    field(ui, "Причина (необязательно)", reason, "её увидит участник");
+                    field(ui, tr("Reason (optional)", "Причина (необязательно)"), reason, tr("the user will see it", "её увидит участник"));
                 }
                 AdminDialog::Transfer { name, .. } => {
-                    ui.label(format!(
-                        "Владельцем станет «{name}», а вы — администратором. Вернуть сервер \
+                    ui.label(tf!(
+                        "“{name}” becomes the owner and you become an administrator. Only the new owner or a command on the server can give it back.", "Владельцем станет «{name}», а вы — администратором. Вернуть сервер \
                          сможет только новый владелец или команда на сервере."
                     ));
                 }
@@ -1952,7 +2202,7 @@ impl App {
                 ui.allocate_ui(egui::vec2(180.0, 40.0), |ui| {
                     submit = widgets::primary_button(ui, icon::CHECK, button).clicked();
                 });
-                cancel = ui.button("Отмена").clicked();
+                cancel = ui.button(tr("Cancel", "Отмена")).clicked();
             });
             // What cannot be undone needs a click.
             if !matches!(d, AdminDialog::Delete { .. } | AdminDialog::Transfer { .. })
@@ -2018,8 +2268,8 @@ impl App {
         let r = Modal::new(root.with("list")).show(ctx, |ui| {
             ui.set_width(560.0);
             let heading = match w {
-                ListWindow::Bans(_) => "Баны",
-                ListWindow::Audit(_) => "Журнал действий",
+                ListWindow::Bans(_) => tr("Bans", "Баны"),
+                ListWindow::Audit(_) => tr("Audit log", "Журнал действий"),
             };
             ui.label(
                 RichText::new(heading)
@@ -2033,17 +2283,24 @@ impl App {
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 4.0;
                     let next = match w {
-                        ListWindow::Bans(p) => pages(ui, p, "Банов нет", |ui, b| {
-                            ban_row(ui, b, &mut act);
-                        })
-                        .map(|b| Request::ListBans { before: b.id }),
-                        ListWindow::Audit(p) => pages(ui, p, "Действий пока не было", audit_row)
-                            .map(|e| Request::ListAudit { before: e.id }),
+                        ListWindow::Bans(p) => {
+                            pages(ui, p, tr("No bans", "Банов нет"), |ui, b| {
+                                ban_row(ui, b, &mut act);
+                            })
+                            .map(|b| Request::ListBans { before: b.id })
+                        }
+                        ListWindow::Audit(p) => pages(
+                            ui,
+                            p,
+                            tr("Nothing here yet", "Действий пока не было"),
+                            audit_row,
+                        )
+                        .map(|e| Request::ListAudit { before: e.id }),
                     };
                     act.extend(next.map(Action::Ask));
                 });
             ui.add_space(10.0);
-            close = ui.button("Закрыть").clicked();
+            close = ui.button(tr("Close", "Закрыть")).clicked();
         });
         // A window opened on top gets the Esc key.
         if close || (r.should_close() && self.admin_dialog.is_none()) {
@@ -2063,14 +2320,14 @@ impl App {
         let r = Modal::new(root.with("cert-changed")).show(ctx, |ui| {
             ui.set_width(460.0);
             ui.label(
-                RichText::new("Сертификат сервера изменился")
+                RichText::new(tr("The server's certificate has changed", "Сертификат сервера изменился"))
                     .font(bold(22.0))
                     .color(c::RED),
             );
             ui.add_space(8.0);
             ui.label(
-                RichText::new(format!(
-                    "Сервер {} предъявил не тот сертификат, что при прошлых подключениях. \
+                RichText::new(tf!(
+                    "Server {} presented a different certificate than before. This happens when an administrator reinstalled the server, or when someone is intercepting the connection. The connection was stopped.", "Сервер {} предъявил не тот сертификат, что при прошлых подключениях. \
                      Так бывает, если администратор переустановил сервер, — или если \
                      кто-то перехватывает соединение. Подключение остановлено.",
                     ch.bookmark.address.trim()
@@ -2079,21 +2336,21 @@ impl App {
                 .color(c::TEXT),
             );
             ui.add_space(8.0);
-            ui.label(secondary("Был"));
+            ui.label(secondary(tr("Before", "Был")));
             ui.label(RichText::new(ch.expected.to_string()).font(regular(11.0)));
-            ui.label(secondary("Сейчас"));
+            ui.label(secondary(tr("Now", "Сейчас")));
             ui.label(RichText::new(ch.presented.to_string()).font(regular(11.0)));
             ui.add_space(8.0);
             ui.label(secondary(
-                "Сверьте новый отпечаток с администратором (команда teamsay-server fingerprint).",
+                tr("Compare the new fingerprint with the administrator (command teamsay-server fingerprint).", "Сверьте новый отпечаток с администратором (команда teamsay-server fingerprint)."),
             ));
             ui.add_space(10.0);
             ui.horizontal(|ui| {
-                if ui.button("Отмена").clicked() {
+                if ui.button(tr("Cancel", "Отмена")).clicked() {
                     cancel = true;
                 }
                 if ui
-                    .button(RichText::new("Доверять новому сертификату").color(c::RED))
+                    .button(RichText::new(tr("Trust the new certificate", "Доверять новому сертификату")).color(c::RED))
                     .clicked()
                 {
                     trust = true;
@@ -2104,7 +2361,10 @@ impl App {
             let ch = self.cert_changed.take().expect("shown above");
             let key = server_key(&ch.bookmark.address);
             if let Err(e) = self.known.remember(&key, ch.presented) {
-                self.error(format!("Не удалось сохранить отпечаток сервера: {e}"));
+                self.error(tf!(
+                    "Could not save the server's fingerprint: {e}",
+                    "Не удалось сохранить отпечаток сервера: {e}"
+                ));
             }
             // A fingerprint pinned in a bookmark is replaced too.
             let mut b = ch.bookmark;
@@ -2117,7 +2377,8 @@ impl App {
                 }
                 self.save_config();
             }
-            self.info(format!(
+            self.info(tf!(
+                "The server's new certificate is accepted ({})",
                 "Новый сертификат сервера принят ({})",
                 short_fp(&ch.presented)
             ));
@@ -2136,27 +2397,34 @@ impl App {
         let r = Modal::new(root.with("settings")).show(ctx, |ui| {
             ui.set_width(420.0);
             ui.label(
-                RichText::new("Настройки")
+                RichText::new(tr("Settings", "Настройки"))
                     .font(bold(22.0))
                     .color(c::TEXT_STRONG),
             );
             ui.add_space(10.0);
-            device_combo(ui, "Микрофон", &mut form.draft.input, &form.inputs);
+            ui.label(secondary(tr("Language", "Язык")));
+            ui.horizontal(|ui| {
+                for l in Lang::ALL {
+                    ui.radio_value(&mut form.draft.language, l, l.name());
+                }
+            });
+            ui.add_space(6.0);
+            device_combo(ui, tr("Microphone", "Микрофон"), &mut form.draft.input, &form.inputs);
             device_combo(
                 ui,
-                "Динамики или наушники",
+                tr("Speakers or headphones", "Динамики или наушники"),
                 &mut form.draft.output,
                 &form.outputs,
             );
             ui.add_space(6.0);
-            ui.label(secondary("Передача голоса"));
+            ui.label(secondary(tr("Voice transmission", "Передача голоса")));
             let mut ptt = !form.draft.ptt.is_empty();
             ui.horizontal(|ui| {
                 if ui.radio(ptt, "Push-to-talk").clicked() && !ptt {
                     ptt = true;
-                    form.draft.ptt = "CapsLock".into();
+                    form.draft.ptt = DEFAULT_PTT.into();
                 }
-                if ui.radio(!ptt, "Открытый микрофон").clicked() {
+                if ui.radio(!ptt, tr("Open microphone", "Открытый микрофон")).clicked() {
                     ptt = false;
                     form.draft.ptt.clear();
                 }
@@ -2171,27 +2439,33 @@ impl App {
                         }
                     });
                 ui.label(secondary(
-                    "Клавиша работает и когда окно в фоне или открыта игра.",
+                    tr("The key also works while the window is in the background or a game is open.", "Клавиша работает и когда окно в фоне или открыта игра."),
                 ));
+                if cfg!(target_os = "macos") {
+                    ui.label(secondary(
+                        tr("Allow this for TeamSay: System Settings → Privacy & Security → Accessibility.", "Разрешите это TeamSay: Системные настройки → Конфиденциальность \
+                         и безопасность → Универсальный доступ."),
+                    ));
+                }
             }
             ui.add_space(10.0);
-            ui.label(secondary("Окно"));
+            ui.label(secondary(tr("Window", "Окно")));
             ui.checkbox(
                 &mut form.draft.close_to_tray,
-                "Закрытие окна убирает Team Say в трей",
+                tr("Closing the window keeps TeamSay in the tray", "Закрытие окна убирает TeamSay в трей"),
             );
             ui.checkbox(
                 &mut form.draft.minimize_to_tray,
-                "Сворачивание убирает в трей и освобождает память",
+                tr("Minimizing hides it to the tray and frees memory", "Сворачивание убирает в трей и освобождает память"),
             );
             ui.add_space(12.0);
             ui.horizontal(|ui| {
                 ui.allocate_ui(egui::vec2(160.0, 40.0), |ui| {
-                    if widgets::primary_button(ui, icon::CHECK, "Сохранить").clicked() {
+                    if widgets::primary_button(ui, icon::CHECK, tr("Save", "Сохранить")).clicked() {
                         save = true;
                     }
                 });
-                if ui.button("Отмена").clicked() {
+                if ui.button(tr("Cancel", "Отмена")).clicked() {
                     cancel = true;
                 }
             });
@@ -2204,6 +2478,8 @@ impl App {
             let draft = self.settings.take().expect("open").draft;
             let audio_changed = (&draft.input, &draft.output, &draft.ptt)
                 != (&self.cfg.input, &self.cfg.output, &self.cfg.ptt);
+            self.cfg.language = draft.language;
+            lang::set(draft.language);
             self.cfg.input = draft.input;
             self.cfg.output = draft.output;
             self.cfg.ptt = draft.ptt;
@@ -2219,7 +2495,8 @@ impl App {
 
 fn channel_admin_buttons(ui: &mut Ui, o: &Online, channel: u32, act: &mut Vec<Action>) {
     let name = o.channel_name(channel).to_owned();
-    if o.can(Permission::ChannelEdit) && ui.button("Переименовать…").clicked() {
+    if o.can(Permission::ChannelEdit) && ui.button(tr("Rename…", "Переименовать…")).clicked()
+    {
         act.push(Action::OpenAdmin(AdminDialog::Rename {
             channel,
             name: name.clone(),
@@ -2228,7 +2505,10 @@ fn channel_admin_buttons(ui: &mut Ui, o: &Online, channel: u32, act: &mut Vec<Ac
     }
     if o.can(Permission::ChannelDelete) {
         let last = o.channels.len() == 1;
-        if ui.add_enabled(!last, Button::new("Удалить…")).clicked() {
+        if ui
+            .add_enabled(!last, Button::new(tr("Delete…", "Удалить…")))
+            .clicked()
+        {
             act.push(Action::OpenAdmin(AdminDialog::Delete { channel, name }));
             ui.close();
         }
@@ -2236,11 +2516,11 @@ fn channel_admin_buttons(ui: &mut Ui, o: &Online, channel: u32, act: &mut Vec<Ac
 }
 
 fn server_buttons(ui: &mut Ui, o: &Online, act: &mut Vec<Action>) {
-    if o.can(Permission::UserBan) && ui.button("Баны…").clicked() {
+    if o.can(Permission::UserBan) && ui.button(tr("Bans…", "Баны…")).clicked() {
         act.push(Action::OpenBans);
         ui.close();
     }
-    if o.can(Permission::AuditRead) && ui.button("Журнал…").clicked() {
+    if o.can(Permission::AuditRead) && ui.button(tr("Audit log…", "Журнал…")).clicked() {
         act.push(Action::OpenAudit);
         ui.close();
     }
@@ -2265,9 +2545,9 @@ fn user_buttons(ui: &mut Ui, o: &Online, u: &User, act: &mut Vec<Action>) {
         }
     };
     let mute = if u.server_muted {
-        "Вернуть голос"
+        tr("Unmute", "Вернуть голос")
     } else {
-        "Заглушить для всех"
+        tr("Mute for everyone", "Заглушить для всех")
     };
     add(ui, mute, &|| {
         Action::Ask(Request::SetServerMute {
@@ -2276,7 +2556,7 @@ fn user_buttons(ui: &mut Ui, o: &Online, u: &User, act: &mut Vec<Action>) {
         })
     });
     if me.can_over(Permission::UserKick, u.role) {
-        add(ui, "Отключить…", &|| {
+        add(ui, tr("Kick…", "Отключить…"), &|| {
             Action::OpenAdmin(AdminDialog::Kick {
                 user,
                 name: name(),
@@ -2285,37 +2565,42 @@ fn user_buttons(ui: &mut Ui, o: &Online, u: &User, act: &mut Vec<Action>) {
         });
     }
     if me.can_over(Permission::UserBan, u.role) {
-        add(ui, "Забанить…", &|| {
+        add(ui, tr("Ban…", "Забанить…"), &|| {
             Action::OpenAdmin(AdminDialog::Ban {
                 user,
                 name: name(),
                 reason: String::new(),
-                minutes: BAN_MINUTES[0].0,
+                minutes: ban_terms()[0].0,
             })
         });
     }
     for (role, label) in [
-        (Role::Admin, "Сделать администратором"),
-        (Role::Moderator, "Сделать модератором"),
-        (Role::Member, "Сделать участником"),
+        (
+            Role::Admin,
+            tr("Make administrator", "Сделать администратором"),
+        ),
+        (Role::Moderator, tr("Make moderator", "Сделать модератором")),
+        (Role::Member, tr("Make member", "Сделать участником")),
     ] {
         if role != u.role && me.can_assign(u.role, role) {
             add(ui, label, &|| Action::Ask(Request::SetRole { user, role }));
         }
     }
     if me.can_assign(u.role, Role::Owner) {
-        add(ui, "Передать сервер…", &|| {
-            Action::OpenAdmin(AdminDialog::Transfer { user, name: name() })
-        });
+        add(
+            ui,
+            tr("Transfer the server…", "Передать сервер…"),
+            &|| Action::OpenAdmin(AdminDialog::Transfer { user, name: name() }),
+        );
     }
 }
 
 fn role_name(r: Role) -> &'static str {
     match r {
-        Role::Member => "участник",
-        Role::Moderator => "модератор",
-        Role::Admin => "администратор",
-        Role::Owner => "владелец",
+        Role::Member => tr("member", "участник"),
+        Role::Moderator => tr("moderator", "модератор"),
+        Role::Admin => tr("administrator", "администратор"),
+        Role::Owner => tr("owner", "владелец"),
     }
 }
 
@@ -2336,7 +2621,7 @@ fn pages<'a, T>(
     mut row: impl FnMut(&mut Ui, &T),
 ) -> Option<&'a T> {
     let Some(items) = &p.items else {
-        ui.label(secondary("Загрузка…"));
+        ui.label(secondary(tr("Loading…", "Загрузка…")));
         return None;
     };
     if items.is_empty() {
@@ -2345,7 +2630,7 @@ fn pages<'a, T>(
     for i in items {
         row(ui, i);
     }
-    if p.more && ui.button("Показать ещё").clicked() {
+    if p.more && ui.button(tr("Show more", "Показать ещё")).clicked() {
         items.last()
     } else {
         None
@@ -2358,16 +2643,16 @@ fn ban_row(ui: &mut Ui, b: &Ban, act: &mut Vec<Action>) {
             ui.set_width((ui.available_width() - 130.0).max(100.0));
             ui.label(title(&b.nickname));
             let term = match b.until {
-                0 => "навсегда".to_owned(),
-                t => format!("осталось {}", time_left(t)),
+                0 => tr("forever", "навсегда").to_owned(),
+                t => tf!("{} left", "осталось {}", time_left(t)),
             };
-            let mut text = format!("{term} · забанил {}", b.by);
+            let mut text = tf!("{term} · banned by {}", "{term} · забанил {}", b.by);
             if !b.reason.is_empty() {
                 text += &format!(" · {}", b.reason);
             }
             ui.label(secondary(&text));
         });
-        if ui.button("Снять бан").clicked() {
+        if ui.button(tr("Unban", "Снять бан")).clicked() {
             act.push(Action::Ask(Request::Unban { user: b.user }));
             act.push(Action::Ask(Request::ListBans { before: 0 }));
         }
@@ -2376,7 +2661,7 @@ fn ban_row(ui: &mut Ui, b: &Ban, act: &mut Vec<Action>) {
 
 fn audit_row(ui: &mut Ui, e: &AuditEntry) {
     let actor = match e.actor {
-        0 => "Консоль сервера",
+        0 => tr("Server console", "Консоль сервера"),
         _ => &e.actor_name,
     };
     ui.horizontal_wrapped(|ui| {
@@ -2400,28 +2685,42 @@ fn audit_text(e: &AuditEntry) -> String {
     let because = if detail.is_empty() {
         String::new()
     } else {
-        format!(", причина: {detail}")
+        tf!(", reason: {detail}", ", причина: {detail}")
     };
     match e.action {
-        AuditAction::ChannelCreated => format!("создание канала «{target}»"),
-        AuditAction::ChannelRenamed => format!("переименование канала «{target}» в «{detail}»"),
-        AuditAction::ChannelDeleted => format!("удаление канала «{target}»"),
+        AuditAction::ChannelCreated => {
+            tf!("created channel “{target}”", "создание канала «{target}»")
+        }
+        AuditAction::ChannelRenamed => tf!(
+            "renamed channel “{target}” to “{detail}”",
+            "переименование канала «{target}» в «{detail}»"
+        ),
+        AuditAction::ChannelDeleted => {
+            tf!("deleted channel “{target}”", "удаление канала «{target}»")
+        }
         AuditAction::RoleChanged => {
             let role = Role::from_name(detail).map_or(detail.as_str(), |r| role_name(r));
-            format!("роль для {target}: {role}")
+            tf!("role for {target}: {role}", "роль для {target}: {role}")
         }
-        AuditAction::OwnerClaimed => "получение прав владельца по токену".into(),
-        AuditAction::Muted => format!("заглушение {target}"),
-        AuditAction::Unmuted => format!("возврат голоса {target}"),
-        AuditAction::Kicked => format!("отключение {target}{because}"),
+        AuditAction::OwnerClaimed => tr(
+            "became the owner with a token",
+            "получение прав владельца по токену",
+        )
+        .into(),
+        AuditAction::Muted => tf!("muted {target}", "заглушение {target}"),
+        AuditAction::Unmuted => tf!("unmuted {target}", "возврат голоса {target}"),
+        AuditAction::Kicked => tf!("kicked {target}{because}", "отключение {target}{because}"),
         AuditAction::Banned => {
             let term = match e.minutes {
-                0 => "навсегда".to_owned(),
-                m => format!("на {}", duration(u64::from(m) * 60)),
+                0 => tr("forever", "навсегда").to_owned(),
+                m => tf!("for {}", "на {}", duration(u64::from(m) * 60)),
             };
-            format!("бан {target} {term}{because}")
+            tf!(
+                "banned {target} {term}{because}",
+                "бан {target} {term}{because}"
+            )
         }
-        AuditAction::Unbanned => format!("снятие бана с {target}"),
+        AuditAction::Unbanned => tf!("unbanned {target}", "снятие бана с {target}"),
     }
 }
 
@@ -2438,18 +2737,18 @@ fn time_left(until: u64) -> String {
 
 fn time_ago(time: u64) -> String {
     match unix_now().saturating_sub(time) {
-        0..60 => "только что".into(),
-        s => format!("{} назад", duration(s)),
+        0..60 => tr("just now", "только что").into(),
+        s => tf!("{} ago", "{} назад", duration(s)),
     }
 }
 
 /// In the largest whole unit, at least a minute.
 fn duration(seconds: u64) -> String {
     match seconds / 60 {
-        0 => "1 мин".into(),
-        m @ 1..60 => format!("{m} мин"),
-        m @ 60..1440 => format!("{} ч", m / 60),
-        m => format!("{} дн.", m / 1440),
+        0 => tr("1 min", "1 мин").into(),
+        m @ 1..60 => tf!("{m} min", "{m} мин"),
+        m @ 60..1440 => tf!("{} h", "{} ч", m / 60),
+        m => tf!("{} d", "{} дн.", m / 1440),
     }
 }
 
@@ -2504,7 +2803,7 @@ fn field(ui: &mut Ui, label: &str, value: &mut String, hint: &str) {
 fn device_combo(ui: &mut Ui, label: &str, value: &mut String, names: &[String]) {
     ui.label(secondary(label));
     let shown = if value.is_empty() {
-        "По умолчанию".to_owned()
+        tr("Default", "По умолчанию").to_owned()
     } else {
         value.clone()
     };
@@ -2512,7 +2811,7 @@ fn device_combo(ui: &mut Ui, label: &str, value: &mut String, names: &[String]) 
         .selected_text(shown)
         .width(ui.available_width())
         .show_ui(ui, |ui| {
-            ui.selectable_value(value, String::new(), "По умолчанию");
+            ui.selectable_value(value, String::new(), tr("Default", "По умолчанию"));
             for n in names {
                 ui.selectable_value(value, n.clone(), n);
             }
@@ -2532,14 +2831,7 @@ mod tests {
     fn durations_use_the_largest_whole_unit() {
         let got = [0, 59, 60, 3599, 3600, 86_399, 86_400, 30 * 86_400].map(duration);
         let want = [
-            "1 мин",
-            "1 мин",
-            "1 мин",
-            "59 мин",
-            "1 ч",
-            "23 ч",
-            "1 дн.",
-            "30 дн.",
+            "1 min", "1 min", "1 min", "59 min", "1 h", "23 h", "1 d", "30 d",
         ];
         assert_eq!(got, want);
     }

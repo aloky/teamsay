@@ -36,7 +36,7 @@ clients still get a readable `VersionMismatch`.
 
 ## Consequences
 - The desktop client shows refused requests in the log and the control round trip
-  ("Отклик") next to the network ping.
+  ("Response") next to the network ping.
 - The stream is reliable and ordered, so a gap should only come from a bug; resync keeps
   such a bug from leaving a wrong user list.
 - Client and server must be updated together.

@@ -1,8 +1,8 @@
 //! Push-to-talk by polling the key state every 5 ms.
 //!
 //! Polling needs no keyboard hook and no focus, so it works while a game has the
-//! foreground on Windows. macOS (Accessibility permission) and Wayland (no global
-//! key state) need their own handling later (PRD §6).
+//! foreground on Windows. macOS lets a program see keys only with the Accessibility
+//! permission. Wayland (no global key state) needs its own handling later (PRD §6).
 
 use std::str::FromStr;
 use std::sync::Arc;
@@ -50,7 +50,9 @@ pub fn spawn(key: PttKey, gate: Arc<Gate>, stop: Arc<AtomicBool>) -> std::thread
     std::thread::Builder::new()
         .name("ptt".into())
         .spawn(move || {
-            let state = DeviceState::new();
+            let Some(state) = device_state(&stop) else {
+                return;
+            };
             while !stop.load(Ordering::Relaxed) {
                 let down = match key {
                     PttKey::Key(k) => state.get_keys().contains(&k),
@@ -67,6 +69,29 @@ pub fn spawn(key: PttKey, gate: Arc<Gate>, stop: Arc<AtomicBool>) -> std::thread
             gate.ptt.store(false, Ordering::Relaxed);
         })
         .expect("spawn ptt thread")
+}
+
+#[cfg(not(target_os = "macos"))]
+fn device_state(_stop: &AtomicBool) -> Option<DeviceState> {
+    Some(DeviceState::new())
+}
+
+/// Asks for the Accessibility permission once and waits until the user gives it.
+/// `None` if stopped before. (`DeviceState::new` would panic without it.)
+#[cfg(target_os = "macos")]
+fn device_state(stop: &AtomicBool) -> Option<DeviceState> {
+    use macos_accessibility_client::accessibility::application_is_trusted;
+    let mut state = DeviceState::checked_new();
+    while state.is_none() {
+        if stop.load(Ordering::Relaxed) {
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+        if application_is_trusted() {
+            state = DeviceState::checked_new();
+        }
+    }
+    state
 }
 
 #[cfg(test)]

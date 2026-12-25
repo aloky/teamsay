@@ -1,7 +1,7 @@
 //! The user's identity key (PRD §10, ADR-0009).
 //!
 //! The Ed25519 secret is kept in the system credential store (Windows Credential
-//! Manager, encrypted for the Windows user), never in `client.cfg`. Created on first
+//! Manager, encrypted for the Windows user; the login keychain on macOS), never in `client.cfg`. Created on first
 //! use. If the store is unavailable the key lives only for this session and the
 //! user is told: servers then see a new user each time.
 

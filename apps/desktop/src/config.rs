@@ -5,6 +5,15 @@
 
 use std::path::PathBuf;
 
+use crate::lang::Lang;
+
+/// CapsLock is out of the way on Windows; on a Mac it is a switch and cannot be held.
+pub const DEFAULT_PTT: &str = if cfg!(target_os = "macos") {
+    "ROption"
+} else {
+    "CapsLock"
+};
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Bookmark {
     pub name: String,
@@ -14,6 +23,7 @@ pub struct Bookmark {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Config {
+    pub language: Lang,
     pub nickname: String,
     /// Part of the device name; empty = system default.
     pub input: String,
@@ -22,7 +32,7 @@ pub struct Config {
     pub ptt: String,
     pub muted: bool,
     pub deafened: bool,
-    /// Closing the window keeps Team Say running in the tray.
+    /// Closing the window keeps TeamSay running in the tray.
     pub close_to_tray: bool,
     /// Minimizing closes the window (and frees its memory), leaving the tray icon.
     pub minimize_to_tray: bool,
@@ -32,10 +42,11 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            language: Lang::default(),
             nickname: String::new(),
             input: String::new(),
             output: String::new(),
-            ptt: "CapsLock".into(),
+            ptt: DEFAULT_PTT.into(),
             muted: false,
             deafened: false,
             close_to_tray: true,
@@ -102,6 +113,7 @@ impl Config {
                 (Some(b), "name") => b.name = v,
                 (Some(b), "address") => b.address = v,
                 (Some(b), "fingerprint") => b.fingerprint = v,
+                (None, "language") => c.language = Lang::from_code(&v).unwrap_or_default(),
                 (None, "nickname") => c.nickname = v,
                 (None, "input") => c.input = v,
                 (None, "output") => c.output = v,
@@ -121,8 +133,9 @@ impl Config {
         // Values come from single-line text fields; strip line breaks anyway.
         let clean = |s: &str| s.replace(['\r', '\n'], " ");
         let mut out = format!(
-            "nickname={}\ninput={}\noutput={}\nptt={}\nmuted={}\ndeafened={}\n\
+            "language={}\nnickname={}\ninput={}\noutput={}\nptt={}\nmuted={}\ndeafened={}\n\
              close_to_tray={}\nminimize_to_tray={}\n",
+            self.language.code(),
             clean(&self.nickname),
             clean(&self.input),
             clean(&self.output),
@@ -151,6 +164,7 @@ mod tests {
     #[test]
     fn round_trips() {
         let c = Config {
+            language: Lang::Russian,
             nickname: "Алихан".into(),
             input: "HyperX".into(),
             output: String::new(),

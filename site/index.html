@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TeamSay: voice chat on your own server</title>
+<meta name="description" content="Voice chat for your team. Run the server yourself, connect from Windows or macOS. Free and open source.">
+<link rel="canonical" href="https://teamsay.novo.kg/">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://teamsay.novo.kg/">
+<meta property="og:title" content="TeamSay: voice chat on your own server">
+<meta property="og:description" content="Your server, a client for Windows and macOS. Free and open source.">
+<meta property="og:image" content="https://teamsay.novo.kg/assets/og.png">
+<meta name="theme-color" content="#0E0E0E">
+<link rel="icon" href="assets/mark.svg" type="image/svg+xml">
+<link rel="preload" href="assets/onest-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<script src="script.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <div class="wrap bar">
+    <a class="brand" href="#top" aria-label="TeamSay, back to top"><img src="assets/mark.svg" alt="" width="38" height="38"><span>TeamSay</span></a>
+    <nav aria-label="Sections">
+      <a href="#features">Features</a>
+      <a href="#client">Client</a>
+      <a href="#server">Your server</a>
+      <a href="#questions">FAQ</a>
+    </nav>
+    <div class="bar-buttons">
+      <a class="button small ghost" href="https://github.com/aloky/teamsay">GitHub</a>
+      <a class="button small" href="#client">Download</a>
+    </div>
+  </div>
+</header>
+
+<main id="top">
+  <section class="hero wrap">
+    <svg class="doodle cord" viewBox="0 0 260 200" aria-hidden="true"><path d="M-10 30C60 22 112 60 100 108 90 148 26 146 26 106 26 62 108 50 142 92 176 134 150 178 122 164 92 148 128 92 214 104"/><path d="M214 92l22 3q9 2 8 10t-10 8l-22-3zM243 101l14 2M243 108l13 2"/></svg>
+    <svg class="doodle waves" viewBox="0 0 200 200" aria-hidden="true"><path d="M52 118q14-20 0-42M80 138q28-42 0-84M108 158q44-64 0-126"/><path d="M168 18q3 22 22 25-20 3-23 25-3-22-22-25 20-3 23-25z"/></svg>
+    <h1>Voice chat that runs on your server</h1>
+    <p class="lead">Set up the server on your own machine, share the address with friends and talk. No accounts, no ads, nobody else's servers in between.</p>
+    <div class="buttons">
+      <a class="button" data-os="windows" href="https://github.com/aloky/teamsay/releases/latest/download/TeamSay.exe">Download for Windows</a>
+      <a class="button ghost" data-os="mac" href="https://github.com/aloky/teamsay/releases/latest/download/TeamSay-macos.dmg">Download for macOS</a>
+    </div>
+    <p class="note">Windows 10 and 11 (x64), macOS 11 or newer. Early version 0.1.</p>
+  </section>
+
+  <div class="wrap">
+    <div class="stage">
+      <p class="stage-title">Join a channel and you are heard</p>
+      <img src="assets/app.png" width="1100" height="751" alt="The TeamSay window: channels and people, server details, chat at the bottom">
+    </div>
+    <ul class="numbers">
+      <li class="n1"><strong>$0</strong>and open source</li>
+      <li class="n2"><strong>2.5 MB</strong>of memory in the Windows tray</li>
+      <li class="n3"><strong>1 port</strong>is all the server needs</li>
+      <li class="n4"><strong>TLS 1.3</strong>to the server and back</li>
+    </ul>
+  </div>
+
+  <section class="wrap centered" aria-labelledby="who">
+    <h2 id="who">Who it is for</h2>
+    <div class="three">
+      <div><svg class="doodle c1" viewBox="0 0 64 64" aria-hidden="true"><path d="M18 20q14-4 29 0 9 3 11 19 1 12-6 12-6 0-11-10-9 2-18 0-5 10-11 10-7-1-6-13 2-15 12-18z"/><path d="M20 27v10M15 32h10M42 28v.5M48 34v.5"/></svg><h3>People who play</h3><p>Push-to-talk works over the game, and a closed window takes almost no memory.</p></div>
+      <div><svg class="doodle c2" viewBox="0 0 64 64" aria-hidden="true"><path d="M23 29q-9-1-8-10 1-8 9-8t9 9q-1 8-10 9zM7 53q0-18 16-18 15 0 16 18M43 30q-6-1-6-8 1-7 8-6 7 1 6 8-1 6-8 6zM44 37q13 0 13 15"/></svg><h3>Small teams</h3><p>Channels for separate conversations, a shared chat and moderators you trust.</p></div>
+      <div><svg class="doodle c3" viewBox="0 0 64 64" aria-hidden="true"><path d="M7 31Q20 20 32 8q11 12 25 22M14 27q1 14 0 28 18 1 36-1-1-13-1-27M27 54q-1-9 0-15 6-3 11 0 1 7 0 15"/></svg><h3>People who self-host</h3><p>The server, the database and the keys are yours. No accounts, no third-party service.</p></div>
+    </div>
+  </section>
+
+  <section class="wrap centered" id="features" aria-labelledby="what">
+    <h2 id="what">All you need <span class="ring">for voice<svg viewBox="0 0 200 70" preserveAspectRatio="none" aria-hidden="true"><path d="M120 5C60 0 6 12 5 36c-1 22 50 30 100 29 52-1 92-12 90-34C193 10 130 4 78 9"/></svg></span> and order</h2>
+    <div class="cards">
+      <article class="card g1">
+        <h3>Channels and chat</h3><p>Only people in the same channel hear you. Write to the channel or to the whole server.</p>
+        <div class="mock" aria-hidden="true"><div class="win">
+          <div class="r hot">Lobby<i>3</i></div><div class="r u on">Alex</div><div class="r u on">Mia</div><div class="r u">Noah</div><div class="r">Raid<i>2</i></div><div class="r u">Tim</div><div class="r u">Liza</div>
+        </div></div>
+      </article>
+      <article class="card g2 flip">
+        <h3>Push-to-talk</h3><p>Hold a key or a mouse button, even while a game is open. An open microphone works too.</p>
+        <div class="mock" aria-hidden="true"><div class="keys"><span>Tab</span><span class="key">CapsLock</span><span>Shift</span><b><u></u><u></u><u></u><u></u><u></u><u></u><u></u></b></div></div>
+      </article>
+      <article class="card g3">
+        <h3>Close the window, keep talking</h3><p>On Windows the window is unloaded from memory completely. The tray icon controls the microphone.</p>
+        <div class="mock" aria-hidden="true"><div class="tray"><div class="menu"><p>Open TeamSay</p><p>Mute microphone</p><p>Turn sound off</p><p>Quit</p></div><div class="task"><img src="assets/mark.svg" alt="" width="26" height="26">21:40</div></div></div>
+      </article>
+      <article class="card g4 flip">
+        <h3>Roles and moderation</h3><p>Owner, administrators and moderators. Mute, kick or ban for a set time, with everything in the log.</p>
+        <div class="mock" aria-hidden="true"><div class="win"><div class="r">Owner<em class="t1">everything</em></div><div class="r">Administrator<em class="t2">channels, roles</em></div><div class="r">Moderator<em class="t3">order</em></div><div class="r">Member<em>voice, chat</em></div></div></div>
+      </article>
+      <article class="card g2">
+        <h3>Comes back by itself</h3><p>If the connection drops, the client reconnects without you and returns to the same channel.</p>
+        <div class="mock" aria-hidden="true"><div class="log"><p class="bad">Connection lost</p><p>Reconnecting…</p><p class="good">Back online, in Lobby</p></div></div>
+      </article>
+      <article class="card g1 flip">
+        <h3>A key instead of a password</h3><p>Your personal key is in the system's credential store. The client remembers the server's certificate and warns you if it changes.</p>
+        <div class="mock" aria-hidden="true"><svg class="doodle lock" viewBox="0 0 120 120"><path d="M30 54q30-5 61 0 3 25-1 48-30 5-59 0-4-24-1-48zM41 52q-3-34 20-35 22 1 19 35M61 70q-7 1-6 8 1 4 4 5l-1 9h7l-2-9q4-2 4-6-1-7-6-7z"/></svg></div>
+      </article>
+    </div>
+  </section>
+
+  <section class="wrap" id="client" aria-labelledby="client-h">
+    <h2 class="mid" id="client-h">Install the client</h2>
+    <div class="two">
+      <div>
+        <h3>Windows</h3>
+        <ol>
+          <li>Download <a href="https://github.com/aloky/teamsay/releases/latest/download/TeamSay.exe">TeamSay.exe</a> and put it in any folder. There is no installer.</li>
+          <li>Start it. The app is not signed yet, so Windows may show a blue screen: click “More info”, then “Run anyway”.</li>
+          <li>Click “Connect…”, then enter the server address and a nickname.</li>
+          <li>Hold CapsLock to talk. You can pick another key and a microphone in the settings.</li>
+        </ol>
+      </div>
+      <div>
+        <h3>macOS</h3>
+        <ol>
+          <li>Download <a href="https://github.com/aloky/teamsay/releases/latest/download/TeamSay-macos.dmg">TeamSay-macos.dmg</a>, open it and drag TeamSay to Applications.</li>
+          <li>macOS will refuse the first start because the app is not signed with Apple. Open System Settings → Privacy &amp; Security and click “Open Anyway”.</li>
+          <li>Allow the microphone. For push-to-talk, turn on TeamSay under Accessibility.</li>
+          <li>Hold the right Option key to talk.</li>
+        </ol>
+      </div>
+    </div>
+  </section>
+
+  <section class="wrap" id="server" aria-labelledby="server-h">
+    <h2 class="mid" id="server-h">Run your own server</h2>
+    <p class="mid sub">A cheap VPS or a home computer is enough. It needs one open port: <strong>UDP&nbsp;7443</strong>.</p>
+    <p class="warn"><strong>There is no server password yet.</strong> Anyone who knows the address can join, so share it only with people you trust.</p>
+
+    <div class="tabs" role="tablist" aria-label="Server system">
+      <button role="tab" id="tab-linux" aria-controls="linux" aria-selected="true">Linux</button>
+      <button role="tab" id="tab-windows" aria-controls="windows" aria-selected="false" tabindex="-1">Windows</button>
+    </div>
+
+    <div id="linux" role="tabpanel" aria-labelledby="tab-linux">
+      <p>For 64-bit x86 with systemd: Ubuntu, Debian and others.</p>
+      <h3>1. Download and install</h3>
+      <pre><code>curl -LO https://github.com/aloky/teamsay/releases/latest/download/teamsay-server-linux-x64.tar.gz
+mkdir teamsay &amp;&amp; tar -xzf teamsay-server-linux-x64.tar.gz -C teamsay
+sudo install -m 755 teamsay/teamsay-server /usr/local/bin/
+sudo install -m 644 teamsay/teamsay.service /etc/systemd/system/
+sudo useradd --system --home-dir /var/lib/teamsay --shell /usr/sbin/nologin teamsay</code></pre>
+      <h3>2. Start it</h3>
+      <pre><code>sudo systemctl daemon-reload
+sudo systemctl enable --now teamsay
+systemctl status teamsay</code></pre>
+      <h3>3. Open the port</h3>
+      <p>If you use ufw. Some hosting providers also need the port opened in their control panel.</p>
+      <pre><code>sudo ufw allow 7443/udp</code></pre>
+      <h3>4. Become the owner</h3>
+      <p>The command prints a one-time token. Connect with the client and enter it under Me → Become owner.</p>
+      <pre><code>sudo -u teamsay teamsay-server owner-token --data-dir /var/lib/teamsay</code></pre>
+      <h3>Server name</h3>
+      <p>Stop the service, start the server once with a name, stop it with Ctrl+C and start the service again. The name is remembered.</p>
+      <pre><code>sudo systemctl stop teamsay
+sudo -u teamsay teamsay-server serve --data-dir /var/lib/teamsay --server-name "Our team"
+sudo systemctl start teamsay</code></pre>
+    </div>
+
+    <div id="windows" role="tabpanel" aria-labelledby="tab-windows">
+      <h3>1. Download and unpack</h3>
+      <p>Get <a href="https://github.com/aloky/teamsay/releases/latest/download/teamsay-server-windows-x64.zip">teamsay-server-windows-x64.zip</a> and unpack it, for example to <code>C:\TeamSay</code>.</p>
+      <h3>2. Open the port</h3>
+      <p>In PowerShell as administrator. At home you also need to forward UDP&nbsp;7443 on the router.</p>
+      <pre><code>New-NetFirewallRule -DisplayName "TeamSay" -Direction Inbound -Protocol UDP -LocalPort 7443 -Action Allow</code></pre>
+      <h3>3. Start it</h3>
+      <p>The server runs while this window is open.</p>
+      <pre><code>cd C:\TeamSay
+.\teamsay-server.exe serve --data-dir data --server-name "Our team"</code></pre>
+      <h3>4. Become the owner</h3>
+      <p>In a second PowerShell window. Enter the printed token in the client under Me → Become owner.</p>
+      <pre><code>cd C:\TeamSay
+.\teamsay-server.exe owner-token --data-dir data</code></pre>
+    </div>
+
+    <h3>After the setup</h3>
+    <ul>
+      <li><strong>Address for friends:</strong> the server's IP or domain. If the domain is on Cloudflare, turn the proxy off for that record (grey cloud): voice uses UDP and does not pass through the proxy.</li>
+      <li><strong>Channels and roles:</strong> the owner manages them in the client, with a right click on a channel or a person.</li>
+      <li><strong>Update:</strong> replace the server file and restart it. Update the client and the server together.</li>
+      <li><strong>Backup:</strong> stop the server and copy the whole data folder. It holds the channels, the roles and the server's key, so keep it private.</li>
+    </ul>
+  </section>
+
+  <section class="wrap" id="questions" aria-labelledby="q-h">
+    <h2 class="mid" id="q-h">FAQ</h2>
+    <details><summary>Is it free?</summary><p>Yes. The code is open on <a href="https://github.com/aloky/teamsay">GitHub</a> under the MIT and Apache&nbsp;2.0 licenses.</p></details>
+    <details><summary>Who can hear the conversations?</summary><p>People in your channel. The connection to the server is encrypted, but there is no end-to-end encryption, so whoever runs the server could technically access the voice. The server does not record it.</p></details>
+    <details><summary>The key does not work in a game</summary><p>On Windows this happens when the game runs as administrator: start TeamSay the same way. On a Mac, check Accessibility in the privacy settings.</p></details>
+    <details><summary>I cannot connect</summary><p>Check that the server is running and that port 7443 is open for UDP, not TCP. If the client says the version does not match, update the client and the server to the same version.</p></details>
+    <details><summary>The client says the server's certificate has changed</summary><p>The client remembers the server on the first connection. The warning appears if the server was reinstalled without its old data folder, or if someone is interfering with the connection. Ask the owner before you accept.</p></details>
+    <details><summary>Are there versions for Linux and phones?</summary><p>Not yet. For Linux there is only the server.</p></details>
+    <details><summary>What languages does the app speak?</summary><p>English and Russian. Choose one in Settings.</p></details>
+  </section>
+
+  <div class="wrap"><section class="final" aria-labelledby="end">
+    <img src="assets/mark.svg" alt="" width="96" height="96">
+    <h2 id="end">Bring your team</h2>
+    <div class="buttons"><a class="button" href="#client">Get the client</a><a class="button ghost" href="#server">Set up a server</a></div>
+  </section></div>
+</main>
+
+<footer class="wrap">
+  <span>TeamSay</span>
+  <a href="https://github.com/aloky/teamsay">Source code</a>
+  <a href="https://github.com/aloky/teamsay/releases">All versions and checksums</a>
+  <a href="https://github.com/aloky/teamsay/issues">Report a problem</a>
+</footer>
+</body>
+</html>

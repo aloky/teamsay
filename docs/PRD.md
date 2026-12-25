@@ -1,108 +1,110 @@
-# Team Say — Product Requirements Document
+# TeamSay — Product Requirements Document
 
-Версия: 1.0 | Дата: 19.12.2026 | Статус: проект требований
+Version: 1.0 | Date: 2026-12-19 | Status: draft requirements
 
-## 1. Концепция
-Team Say — независимый десктопный клиент-серверный сервис голосового общения для игровых команд и сообществ. Клиент и сервер написаны на Rust. Никаких WebView, Electron, обязательной облачной регистрации или мобильных приложений в рамках текущего проекта.
+## 1. Concept
+TeamSay is an independent desktop client-server voice service for gaming teams and communities. The client and the server are written in Rust. No WebView, no Electron, no mandatory cloud registration and no mobile apps within the current project.
 
-## 2. Цели
-- Быстрое подключение к собственному или чужому серверу.
-- Низкая задержка, стабильный голос, экономное использование ресурсов.
-- Самостоятельное размещение сервера без зависимости от инфраструктуры разработчика.
-- Управляемые голосовые каналы, права доступа и модерация.
+## 2. Goals
+- Quick connection to one's own or someone else's server.
+- Low latency, stable voice, economical use of resources.
+- Self-hosting without depending on the developer's infrastructure.
+- Managed voice channels, access rights and moderation.
 
-Целевая аудитория: игровые кланы, друзья, небольшие сообщества, администраторы игровых серверов.
+Target audience: gaming clans, friends, small communities, game server administrators.
 
-## 3. Границы MVP
-Включены: подключение по адресу, локальная идентичность, дерево каналов, голос, Push-to-Talk, активация голосом, mute/deafen, индивидуальная громкость, настройки устройств, избранные серверы, базовые роли, kick/ban, пароль сервера и канала, диагностика соединения.
-Не включены: мобильные и веб-клиенты, видео, демонстрация экрана, передача файлов, глобальный каталог, облачные аккаунты, платежи, совместимость с протоколом TeamSpeak.
+## 3. MVP scope
+Included: connection by address, local identity, channel tree, voice, push-to-talk, voice activation, mute/deafen, per-user volume, device settings, favourite servers, basic roles, kick/ban, server and channel passwords, connection diagnostics.
+Not included: mobile and web clients, video, screen sharing, file transfer, global directory, cloud accounts, payments, compatibility with the TeamSpeak protocol.
 
-## 4. Платформы
-Windows 11 x64 — приоритет MVP; macOS ARM64/x64 и Linux x64 — последующие десктопные сборки. Сервер: Linux x64/ARM64, бинарник и Docker. Остальные платформы после проверки спроса.
+## 4. Platforms
+Windows 11 x64 is the MVP priority; macOS ARM64/x64 and Linux x64 are later desktop builds. Server: Linux x64/ARM64, binary and Docker. Other platforms after checking demand.
 
-## 5. Пользовательские сценарии
-| ID | Сценарий | Критерий приемки |
+## 5. User scenarios
+| ID | Scenario | Acceptance criterion |
 |---|---|---|
-| US-01 | Подключиться к серверу | Ввод адреса, порта, имени и пароля при необходимости; понятная ошибка при отказе |
-| US-02 | Войти в канал | Список участников обновляется у всех клиентов; права проверяются сервером |
-| US-03 | Общаться голосом | PTT передает голос только при удержании клавиши; отпускание прекращает передачу |
-| US-04 | Управлять звуком | Выбор устройств, тест микрофона, mute/deafen и громкость каждого участника |
-| US-05 | Переподключиться | После краткого обрыва клиент автоматически восстанавливает сессию с ограниченным backoff |
-| US-06 | Администрировать | Создание, удаление и настройка каналов; kick/ban; журнал административных действий |
-| US-07 | Развернуть сервер | Запуск по инструкции, сохранение конфигурации и каналов после перезапуска |
-| US-08 | Сохранить сервер | Добавление, изменение и удаление закладки; секреты хранятся отдельно |
+| US-01 | Connect to a server | Enter address, port, name and, if needed, a password; a clear error on refusal |
+| US-02 | Join a channel | The user list updates for all clients; rights are checked by the server |
+| US-03 | Talk | PTT sends voice only while the key is held; releasing it stops the transmission |
+| US-04 | Control the sound | Device choice, microphone test, mute/deafen and the volume of each user |
+| US-05 | Reconnect | After a short interruption the client restores the session automatically with bounded backoff |
+| US-06 | Administer | Create, delete and configure channels; kick/ban; a log of administrative actions |
+| US-07 | Deploy a server | Start by following the instructions; configuration and channels survive a restart |
+| US-08 | Save a server | Add, change and delete a bookmark; secrets are stored separately |
 
-## 6. Интерфейс
-Главное окно: слева дерево каналов и участников, справа информация о выбранном канале и соединении, снизу панель микрофона, наушников и настроек. Верхняя панель: подключение, закладки, настройки.
-Состояния: offline, connecting, authenticating, connected, reconnecting, error.
-Индикаторы: говорящий пользователь, mute, deafen, роль, качество сети.
-Настройки: устройства ввода/вывода, громкость, режим передачи, чувствительность, горячие клавиши, тест микрофона, тема, язык.
-PTT должен работать в фоне при наличии системных разрешений. Ограничения Wayland, macOS и конфликтов клавиш отображаются явно.
-Поддержка клавиатурной навигации, масштабирования и контрастности; русский и английский интерфейсы.
+## 6. Interface
+Main window: the tree of channels and users on the left, information about the selected channel and the connection on the right, a panel with microphone, headphones and settings at the bottom. Top bar: connection, bookmarks, settings.
+States: offline, connecting, authenticating, connected, reconnecting, error.
+Indicators: speaking user, mute, deafen, role, network quality.
+Settings: input/output devices, volume, transmission mode, sensitivity, hotkeys, microphone test, theme, language.
+PTT must work in the background when the system permissions are granted. Limitations of Wayland and macOS and key conflicts are shown explicitly.
+Keyboard navigation, scaling and contrast are supported; Russian and English interfaces.
 
-## 7. Архитектура
-Предлагаемый стек (подлежит проверке прототипом):
-- GUI: egui/eframe; альтернативный кандидат — Iced.
+## 7. Architecture
+Proposed stack (to be verified by a prototype):
+- GUI: egui/eframe; the alternative candidate is Iced.
 - Async/network: Tokio, Quinn (QUIC), rustls.
-- Audio: CPAL, libopus через Rust bindings, rubato для ресемплинга.
-- Serialization: serde + postcard для управляющих сообщений с версионированием.
-- Storage: SQLite, sqlx; локальные секреты — системное хранилище через keyring.
+- Audio: CPAL, libopus through Rust bindings, rubato for resampling.
+- Serialization: serde + postcard for control messages, with versioning.
+- Storage: SQLite, sqlx; local secrets in the system store through keyring.
 - Logging: tracing, tracing-subscriber.
-- CLI: clap. Конфигурация: TOML.
-- Тестирование: cargo test, proptest, fuzzing сетевого декодера.
-Rust является основным языком всего продукта; нативные зависимости вроде libopus допустимы. Если требуется отсутствие C/C++ зависимостей, это отдельное ограничение, требующее оценки кодеков и GUI.
+- CLI: clap. Configuration: TOML.
+- Testing: cargo test, proptest, fuzzing of the network decoder.
 
-### 7.1 Топология
-Клиент A → зашифрованное QUIC-соединение → сервер → клиенты того же канала.
-Сервер пересылает Opus-кадры без декодирования и микширования. Каждый клиент декодирует и микширует входящие потоки локально. Сервер видит голосовые данные после транспортного расшифрования; E2EE не заявляется.
-Управляющие события передаются надежными QUIC streams, голос — QUIC DATAGRAM без повторной передачи. Это позволяет использовать один UDP-порт и встроенное транспортное шифрование. При блокировке UDP MVP показывает диагностическую ошибку; TCP fallback вне MVP.
+Rust is the main language of the whole product; native dependencies such as libopus are acceptable. If having no C/C++ dependencies is required, that is a separate constraint that needs an assessment of codecs and GUI.
+
+### 7.1 Topology
+Client A → encrypted QUIC connection → server → clients in the same channel.
+The server forwards Opus frames without decoding or mixing. Each client decodes and mixes incoming streams locally. The server sees voice data after transport decryption; E2EE is not claimed.
+Control events go over reliable QUIC streams, voice over QUIC DATAGRAM without retransmission. This allows a single UDP port and built-in transport encryption. When UDP is blocked, the MVP shows a diagnostic error; a TCP fallback is outside the MVP.
 
 ### 7.2 Cargo workspace
-- apps/desktop — GUI, жизненный цикл клиента.
-- apps/server — сервер, конфигурация, CLI.
-- crates/protocol — типы сообщений, версия, ограничения.
-- crates/transport — QUIC, TLS, управление соединениями.
-- crates/audio — захват, кодирование, jitter buffer, микшер.
-- crates/client-core — состояние сессии и команды UI.
-- crates/server-core — каналы, маршрутизация, права.
-- crates/storage — миграции и репозитории.
-- crates/test-support — сетевые симуляции и нагрузочные клиенты.
-- docs/ — PRD, ADR, спецификация протокола.
-UI, сеть и аудио разделены; аудиоколбэки не выполняют блокирующий I/O, выделения памяти или ожидание mutex.
+- apps/desktop — GUI, client lifecycle.
+- apps/server — server, configuration, CLI.
+- crates/protocol — message types, version, limits.
+- crates/transport — QUIC, TLS, connection management.
+- crates/audio — capture, encoding, jitter buffer, mixer.
+- crates/client-core — session state and UI commands.
+- crates/server-core — channels, routing, rights.
+- crates/storage — migrations and repositories.
+- crates/test-support — network simulations and load clients.
+- docs/ — PRD, ADRs, protocol specification.
 
-## 8. Голосовой тракт
-Микрофон → CPAL → bounded ring buffer → ресемплинг 48 кГц mono → VAD/PTT → Opus → QUIC DATAGRAM.
-Прием → проверка пакета → jitter buffer на отправителя → Opus decode/PLC/FEC → индивидуальная громкость → микшер → limiter → устройство вывода.
-Начальные параметры: 20 мс кадр (960 samples), 24–32 кбит/с, mono, адаптивный jitter buffer 40–120 мс. Настройки уточняются измерениями.
-Не отправлять звук при mute/PTT off; очищать очереди при отключении или смене канала. Ограничивать число одновременно декодируемых потоков и размер буферов.
-MVP: тест микрофона, регулировка усиления, VAD с hysteresis/hangover, PLC и поддержка FEC при наличии данных. Шумоподавление и AEC — следующий этап; до него рекомендовать гарнитуру.
+UI, network and audio are separated; audio callbacks do no blocking I/O, memory allocation or waiting on a mutex.
 
-## 9. Протокол
-ALPN: teamsay/1. Версия протокола согласуется до авторизации. Несовместимые версии отклоняются с понятной ошибкой.
-Надежные сообщения: Hello, Challenge, Authenticate, AuthResult, ServerSnapshot, JoinChannel, ChannelJoined, UserJoined, UserLeft, UserUpdated, ChannelCreated, ChannelUpdated, ChannelDeleted, SetMute, SetDeafen, AdminCommand, Error, Ping/Pong.
-Каждый запрос имеет request_id, ответ содержит результат или код ошибки. События имеют revision; при разрыве последовательности запрашивается snapshot.
-Голосовой datagram: тип, версия, stream_epoch, sequence (u32), timestamp (u32, единицы 48 кГц), Opus payload. Сервер формирует авторитетный sender_id для исходящих получателям пакетов; не доверяет идентификатору отправителя клиента. Epoch меняется при смене канала/перезапуске потока. Учитывать переполнение счетчиков.
-Ограничения: control frame до 64 KiB; голосовой пакет должен помещаться в согласованный QUIC datagram limit; начальная верхняя граница 1200 байт. Проверять длины до аллокации, неизвестные типы и частоту сообщений.
-Состояния сессии: transport → handshake → authenticated → joined → closing. Голос до авторизации и входа в канал отклоняется.
+## 8. Voice path
+Microphone → CPAL → bounded ring buffer → resampling to 48 kHz mono → VAD/PTT → Opus → QUIC DATAGRAM.
+Receive → packet check → jitter buffer per sender → Opus decode/PLC/FEC → per-user volume → mixer → limiter → output device.
+Initial parameters: 20 ms frame (960 samples), 24–32 kbit/s, mono, adaptive jitter buffer of 40–120 ms. The settings are refined by measurements.
+Send no sound while muted or with PTT off; clear the queues on disconnect or channel change. Limit the number of streams decoded at the same time and the buffer sizes.
+MVP: microphone test, gain control, VAD with hysteresis/hangover, PLC and FEC support when data is available. Noise suppression and AEC are the next stage; until then recommend a headset.
 
-## 10. Идентичность и безопасность
-Клиент создает локальную пару ключей Ed25519; сервер связывает публичный ключ с постоянным user_id. Аутентификация: подпись одноразового challenge, связанного с сессией и доменом протокола. Секретный ключ хранится в системном хранилище; экспорт идентичности — отдельная защищенная функция.
-TLS: сертификат доверенного CA либо явно подтвержденный fingerprint при первом подключении (TOFU); при смене сертификата блокировать автоматическое подключение и предупреждать пользователя. Никогда не отключать проверку сертификата.
-Пароли сервера/канала хешируются Argon2id с солью; rate limiting попыток. Не логировать секреты и голос. Запретить replay challenge; ограничить время handshake и размер очередей.
-Сервер проверяет все права, членство в канале, mute и ban. Ограничения на соединения, пакеты, имена и частоту команд; защита от malformed input, fuzzing.
-Первый администратор создается через одноразовый токен локального CLI. Токен имеет срок действия и не попадает в обычные логи.
+## 9. Protocol
+ALPN: teamsay/1. The protocol version is agreed before authorization. Incompatible versions are refused with a clear error.
+Reliable messages: Hello, Challenge, Authenticate, AuthResult, ServerSnapshot, JoinChannel, ChannelJoined, UserJoined, UserLeft, UserUpdated, ChannelCreated, ChannelUpdated, ChannelDeleted, SetMute, SetDeafen, AdminCommand, Error, Ping/Pong.
+Every request has a request_id, the reply contains a result or an error code. Events have a revision; when the sequence breaks, a snapshot is requested.
+Voice datagram: kind, version, stream_epoch, sequence (u32), timestamp (u32, in 48 kHz units), Opus payload. The server sets the authoritative sender_id in the packets it sends to recipients and does not trust a sender identifier from the client. The epoch changes on a channel change or stream restart. Counter overflow is taken into account.
+Limits: control frame up to 64 KiB; a voice packet must fit the negotiated QUIC datagram limit; the initial upper bound is 1200 bytes. Check lengths before allocation, unknown types and message rate.
+Session states: transport → handshake → authenticated → joined → closing. Voice before authorization and joining a channel is rejected.
 
-## 11. Роли и права
-Owner: все права, передача владения.
-Admin: управление каналами и пользователями, bans, без передачи владения.
-Moderator: mute/kick в пределах назначенных прав.
-Member: подключение, вход и голос при разрешении.
-Guest: ограниченный доступ по настройкам сервера.
-Права: server.manage, channel.create, channel.edit, channel.delete, channel.join, channel.speak, user.kick, user.ban, user.mute, role.assign.
-Deny по умолчанию для административных операций; нельзя повышать собственные права или управлять равной/старшей ролью без полномочий. Проверки покрываются тестами.
+## 10. Identity and security
+The client creates a local Ed25519 key pair; the server links the public key to a permanent user_id. Authentication: a signature of a one-time challenge bound to the session and the protocol domain. The secret key is kept in the system store; exporting the identity is a separate protected feature.
+TLS: a certificate from a trusted CA or a fingerprint explicitly confirmed on the first connection (TOFU); when the certificate changes, block automatic connection and warn the user. Never turn certificate verification off.
+Server and channel passwords are hashed with Argon2id and a salt; attempts are rate limited. Do not log secrets or voice. Prevent challenge replay; limit the handshake time and queue sizes.
+The server checks all rights, channel membership, mute and ban. Limits on connections, packets, names and command rate; protection against malformed input, fuzzing.
+The first administrator is created with a one-time token from the local CLI. The token expires and does not get into ordinary logs.
 
-## 12. Данные
-Серверные таблицы:
+## 11. Roles and rights
+Owner: all rights, transfer of ownership.
+Admin: management of channels and users, bans, without transfer of ownership.
+Moderator: mute/kick within the granted rights.
+Member: connection, joining and voice when allowed.
+Guest: limited access according to the server settings.
+Rights: server.manage, channel.create, channel.edit, channel.delete, channel.join, channel.speak, user.kick, user.ban, user.mute, role.assign.
+Administrative operations are denied by default; nobody can raise their own rights or manage an equal or higher role without authority. The checks are covered by tests.
+
+## 12. Data
+Server tables:
 - users(id, public_key UNIQUE, display_name, created_at, last_seen_at)
 - roles(id, name, priority)
 - permissions(role_id, permission)
@@ -112,63 +114,66 @@ Deny по умолчанию для административных опера�
 - bans(id, user_id, expires_at, reason, created_by)
 - audit_log(id, actor_id, action, target_id, created_at)
 - server_settings(key, value)
-Миграции транзакционные, внешние ключи включены, резервное копирование SQLite через безопасный backup API.
-Сессии, speaking state и членство в канале — оперативное состояние. Голос не сохраняется.
-Клиент: bookmarks, preferences, per-user volume, trusted fingerprints; приватные ключи и пароли отдельно от обычной БД.
 
-## 13. Нефункциональные требования
-Целевые показатели, не подтвержденные измерениями:
-| Метрика | Цель |
+Migrations are transactional, foreign keys are on, SQLite is backed up through the safe backup API.
+Sessions, speaking state and channel membership are runtime state. Voice is not stored.
+Client: bookmarks, preferences, per-user volume, trusted fingerprints; private keys and passwords are kept apart from the ordinary database.
+
+## 13. Non-functional requirements
+Targets, not confirmed by measurements:
+| Metric | Target |
 |---|---|
-| Mouth-to-ear p95 | ≤ 150 мс при RTT ≤ 40 мс, потере ≤ 1% |
-| Подключение p95 | ≤ 3 с в нормальной сети, без ручного подтверждения TLS |
-| RAM клиента | ≤ 150 MiB в простое |
-| CPU клиента | ≤ 5% общей мощности эталонного 4-ядерного ПК при одном говорящем |
-| Сервер MVP | 100 подключенных, 20 одновременно говорящих в распределенных каналах |
-| Восстановление | ≤ 10 с после восстановления сети в типовом тесте |
-| Стабильность | 24 часа нагрузочного теста без аварий и неограниченного роста памяти |
-Эталонное оборудование и ОС фиксируются в отчете тестирования. Задержку измерять сквозным аудиотестом, не только RTT.
-Трафик сервера растет с количеством слушателей: 32 кбит/с × 99 получателей ≈ 3,17 Мбит/с полезного аудио от одного говорящего, без сетевых накладных расходов. Ограничивать fan-out и нагрузку.
+| Mouth-to-ear p95 | ≤ 150 ms at RTT ≤ 40 ms, loss ≤ 1% |
+| Connection p95 | ≤ 3 s on a normal network, without manual TLS confirmation |
+| Client RAM | ≤ 150 MiB when idle |
+| Client CPU | ≤ 5% of the total power of a reference 4-core PC with one speaker |
+| MVP server | 100 connected, 20 speaking at the same time across channels |
+| Recovery | ≤ 10 s after the network is back in a typical test |
+| Stability | 24-hour load test without crashes or unbounded memory growth |
 
-## 14. Развертывание
-Docker image с непривилегированным пользователем; volume для SQLite, сертификатов и конфигурации. Один настраиваемый UDP-порт (предложение: 7443), документация firewall/NAT. Graceful shutdown, health check, ротация логов, backup/restore.
+The reference hardware and OS are recorded in the test report. Latency is measured with an end-to-end audio test, not only RTT.
+Server traffic grows with the number of listeners: 32 kbit/s × 99 recipients ≈ 3.17 Mbit/s of useful audio from one speaker, without network overhead. Limit fan-out and load.
+
+## 14. Deployment
+A Docker image with an unprivileged user; a volume for SQLite, certificates and configuration. One configurable UDP port (proposed: 7443), firewall/NAT documentation. Graceful shutdown, health check, log rotation, backup/restore.
 CLI: init, serve, admin-token, backup, restore, version.
-Клиентские релизы: подписанные установщики Windows, затем notarized macOS и Linux packages. Проверка подписи обновлений; автоматическое обновление после MVP.
-CI: fmt, clippy, tests, сборки по матрице ОС, проверка зависимостей и лицензий, публикация контрольных сумм. Не обещать поддержку платформ до прохождения тестов.
+Client releases: signed Windows installers, then notarized macOS and Linux packages. Update signatures are verified; automatic updates come after the MVP.
+CI: fmt, clippy, tests, builds across an OS matrix, dependency and license checks, published checksums. Do not promise support for a platform before its tests pass.
 
-## 15. Тестирование
-- Unit: права, парсинг, sequence wrap, jitter, микшер.
-- Integration: несколько клиентов, авторизация, изоляция каналов, kick/ban, reconnect, смена устройств.
-- Network: RTT 20/80/150 мс, jitter, потери 0/1/5/10%, reorder, disconnect, NAT.
-- Audio: отсутствие передачи при mute, отсутствие clipping при микшировании, корректное восстановление после потери кадров, смена sample rate.
-- Security: поддельный sender_id, replay, неверный сертификат, oversized frames, flood, попытки повышения роли.
-- Load: 100 клиентов, разные размеры каналов, измерение CPU/RAM/egress; 24-часовой soak.
-- UX: подключение с чистой установки, понятные ошибки, PTT в игре, hotplug гарнитуры.
+## 15. Testing
+- Unit: rights, parsing, sequence wrap, jitter, mixer.
+- Integration: several clients, authorization, channel isolation, kick/ban, reconnect, device change.
+- Network: RTT 20/80/150 ms, jitter, loss 0/1/5/10%, reorder, disconnect, NAT.
+- Audio: nothing sent while muted, no clipping when mixing, correct recovery after lost frames, sample rate change.
+- Security: forged sender_id, replay, wrong certificate, oversized frames, flood, attempts to raise a role.
+- Load: 100 clients, different channel sizes, CPU/RAM/egress measurement; 24-hour soak.
+- UX: connecting from a clean install, clear errors, PTT in a game, headset hotplug.
 
-## 16. План реализации
-1. P0 — технический spike: два клиента, CPAL/Opus, QUIC datagrams, измерение задержки, проверка PTT и GUI на Windows.
-2. P1 — протокол, TLS, идентичность, сервер и клиентское состояние.
-3. P2 — каналы, маршрутизация, jitter buffer, микшер, mute/deafen.
-4. P3 — GUI, закладки, устройства, PTT/VAD, диагностика.
-5. P4 — роли, администрирование, SQLite, Docker, безопасность.
-6. P5 — тесты, установщик, документация, закрытая альфа.
-7. После альфы — шумоподавление, AEC, macOS/Linux, подписанные обновления, текстовый чат по спросу.
-Оценка для одного разработчика: ориентировочно 10–16 недель полной занятости до закрытой альфы; зависит от аудио, PTT и платформенных проблем. Это не обязательство по срокам.
+## 16. Implementation plan
+1. P0 — technical spike: two clients, CPAL/Opus, QUIC datagrams, latency measurement, check of PTT and GUI on Windows.
+2. P1 — protocol, TLS, identity, server and client state.
+3. P2 — channels, routing, jitter buffer, mixer, mute/deafen.
+4. P3 — GUI, bookmarks, devices, PTT/VAD, diagnostics.
+5. P4 — roles, administration, SQLite, Docker, security.
+6. P5 — tests, installer, documentation, closed alpha.
+7. After the alpha — noise suppression, AEC, macOS/Linux, signed updates, text chat on demand.
+
+Estimate for one developer: roughly 10–16 weeks full time until the closed alpha; it depends on audio, PTT and platform problems. This is not a commitment to dates.
 
 ## 17. Definition of Done
-Два и более клиента общаются на самостоятельно развернутом сервере; голос не пересекает границы каналов; права проверяются сервером; нет незашифрованного сетевого голоса; mute/PTT соблюдаются; данные сохраняются после рестарта; критические сценарии автоматизированы; есть установщик, инструкция и отчет измерений. Нет известных критических уязвимостей и блокирующих дефектов.
+Two or more clients talk on a self-deployed server; voice does not cross channel boundaries; rights are checked by the server; there is no unencrypted voice on the network; mute/PTT are respected; data survives a restart; critical scenarios are automated; there is an installer, instructions and a measurement report. There are no known critical vulnerabilities or blocking defects.
 
-## 18. Метрики продукта
-Время до первого успешного голосового соединения; доля успешных подключений; частота обрывов; задержка и потери; число активных серверов (только при добровольной телеметрии). По умолчанию централизованная телеметрия выключена.
+## 18. Product metrics
+Time to the first successful voice connection; share of successful connections; frequency of interruptions; latency and loss; number of active servers (only with voluntary telemetry). Centralized telemetry is off by default.
 
-## 19. Риски и открытые решения
-- Проверить доступность названия Team Say, доменов и товарных знаков до публичного запуска.
-- Выбор egui/Quinn и конкретных зависимостей предварительный; проверить лицензии, поддержку ОС и результаты spike.
-- Глобальный PTT и обработка аудио различаются по ОС.
-- QUIC не работает в сетях, блокирующих UDP; определить необходимость fallback по итогам альфы.
-- Решить модель лицензирования клиента/сервера, монетизацию и политику обновлений.
-- Уточнить требования к E2EE, текстовому чату и масштабу серверов.
-- Статус поддержки TeamSpeak 3 не проверен и не является предпосылкой реализации.
+## 19. Risks and open decisions
+- Check the availability of the name TeamSay, domains and trademarks before a public launch.
+- The choice of egui/Quinn and specific dependencies is preliminary; check licenses, OS support and the results of the spike.
+- Global PTT and audio processing differ between operating systems.
+- QUIC does not work on networks that block UDP; decide whether a fallback is needed after the alpha.
+- Decide the licensing model of the client and server, monetization and the update policy.
+- Clarify the requirements for E2EE, text chat and server scale.
+- The support status of TeamSpeak 3 has not been checked and is not a premise of the implementation.
 
-## 20. Инструкция для coding agent
-Использовать этот PRD как исходные требования. Сначала реализовать P0 и записать ADR с измерениями. Не начинать мобильный клиент, WebView, облачную авторизацию или дополнительные сервисы. Не добавлять зависимости без обоснования. Для каждой задачи: критерии приемки, тесты, изменения документации. При конфликте требований фиксировать решение в ADR, не ослаблять безопасность молча. Не выдавать целевые метрики за достигнутые.
+## 20. Instructions for the coding agent
+Use this PRD as the initial requirements. First implement P0 and write an ADR with measurements. Do not start a mobile client, WebView, cloud authorization or additional services. Do not add dependencies without a justification. For every task: acceptance criteria, tests, documentation changes. When requirements conflict, record the decision in an ADR, do not weaken security silently. Do not present target metrics as achieved.

@@ -121,13 +121,13 @@ pub fn tab(ui: &mut Ui, text: &str, selected: bool) -> Response {
     resp.on_hover_cursor(CursorIcon::PointingHand)
 }
 
-/// Lavender button with dark text and a glyph, filling the available width.
+/// White button with dark text and a glyph, filling the available width.
 pub fn primary_button(ui: &mut Ui, glyph: &str, text: &str) -> Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 42.0), Sense::click());
     let fill = if resp.hovered() {
-        c::ACCENT_TEXT
-    } else {
         c::ACCENT
+    } else {
+        c::TEXT_STRONG
     };
     let p = ui.painter();
     p.rect_filled(rect, FULL, fill);

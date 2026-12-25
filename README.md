@@ -1,115 +1,95 @@
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/logo/logo-dark.svg">
-  <img src="assets/logo/logo-light.svg" alt="Team Say" width="420">
-</picture>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo/logo-dark.svg">
+    <img src="assets/logo/logo-light.svg" alt="TeamSay: voice for your team" width="420">
+  </picture>
+</p>
 
-# Team Say
+<p align="center">
+  Voice chat that runs on your own server. A client for Windows and macOS, a server for Linux and Windows.
+</p>
 
-Self-hosted desktop voice chat for gaming teams. Client and server in Rust.
+<p align="center">
+  <a href="https://github.com/aloky/teamsay/actions/workflows/build.yml"><img src="https://github.com/aloky/teamsay/actions/workflows/build.yml/badge.svg?branch=main" alt="Build"></a>
+  <a href="https://github.com/aloky/teamsay/releases/latest"><img src="https://img.shields.io/github/v/release/aloky/teamsay" alt="Latest release"></a>
+  <a href="#license"><img src="https://img.shields.io/badge/license-MIT%20%7C%20Apache--2.0-blue" alt="MIT or Apache-2.0"></a>
+</p>
 
-- Requirements: [docs/PRD.md](docs/PRD.md)
-- Decisions: [docs/adr/](docs/adr/)
-- One repository: client, server and the shared crates live here
-  ([ADR-0007](docs/adr/0007-single-repository.md)).
+<p align="center">
+  <a href="https://teamsay.novo.kg">Website</a> · <a href="#download">Download</a> · <a href="#run-a-server">Run a server</a> · <a href="docs/DEVELOPMENT.md">Development</a>
+</p>
 
-## Status
-P0 (technical spike) in progress. Done so far:
+![The TeamSay window: channels, people and chat](site/assets/app.png)
 
-- `crates/protocol` — voice datagrams, control messages: nickname, channels, users, chat
-  ([ADR-0005](docs/adr/0005-control-protocol.md),
-  [ADR-0011](docs/adr/0011-control-replies-and-revisions.md)).
-- `crates/transport` — QUIC (Quinn), TLS 1.3, pinned server certificate, client identity
-  keys and challenge signatures.
-- `crates/audio` — capture, resampling, Opus, jitter buffer, mixer, playback.
-- `crates/session` — client engine: encoder/playout threads, push-to-talk, network session.
-- `apps/desktop` — the client: TeamSpeak-like layout (server tree, info panel, chat, status
-  bar) in the style of [docs/design.md](docs/design.md); settings and bookmarks in
-  `%APPDATA%\TeamSay\client.cfg`. Memory: [ADR-0006](docs/adr/0006-client-memory.md).
-- `apps/server` — QUIC voice relay with channels, nicknames, chat and mute/deafen state
-  ([ADR-0003](docs/adr/0003-p0-relay.md)). Users sign in with an Ed25519 key kept in the
-  Windows credential store and keep their id in the server's SQLite database
-  ([ADR-0009](docs/adr/0009-client-identity.md)). Channels are stored there too
-  ([ADR-0013](docs/adr/0013-channels-and-administrators.md)). Roles, server mute, kick, ban and
-  an audit log: [ADR-0014](docs/adr/0014-roles-and-moderation.md). **No server password yet**,
-  and a ban does not stop someone who makes a new identity: do not expose it publicly.
-- `apps/spike` — console voice client, mouth-to-ear latency test
-  ([ADR-0004](docs/adr/0004-p0-audio-pipeline.md)) and voice path benchmark with virtual
-  devices and network impairment ([ADR-0008](docs/adr/0008-p0-measurements.md)).
+## Features
+
+- **Channels and chat.** Only people in the same channel hear you. Write to the channel or to the whole server.
+- **Push-to-talk in the background.** It works while a game is open. An open microphone works too.
+- **Little memory.** Closing the window on Windows unloads it: about 2.5 MB stay in the tray while you keep talking.
+- **Reconnects by itself** and returns to the same channel.
+- **Roles and moderation.** Owner, administrators, moderators; server mute, kick, timed bans, audit log.
+- **A key instead of a password**, kept in the system's credential store. QUIC with TLS 1.3; the client remembers the server's certificate.
+- **English and Russian** interface.
+
+## Download
+
+| System | File |
+|---|---|
+| Windows 10 and 11, x64 | [TeamSay.exe](https://github.com/aloky/teamsay/releases/latest/download/TeamSay.exe) |
+| macOS 11 or newer, Apple silicon and Intel | [TeamSay-macos.dmg](https://github.com/aloky/teamsay/releases/latest/download/TeamSay-macos.dmg) |
+| Server, Linux x64 | [teamsay-server-linux-x64.tar.gz](https://github.com/aloky/teamsay/releases/latest/download/teamsay-server-linux-x64.tar.gz) |
+| Server, Windows x64 | [teamsay-server-windows-x64.zip](https://github.com/aloky/teamsay/releases/latest/download/teamsay-server-windows-x64.zip) |
+
+The files are not signed with a paid certificate, so the system warns on the first start.
+
+- **Windows:** "More info", then "Run anyway".
+- **macOS:** System Settings → Privacy & Security → "Open Anyway". For push-to-talk, also turn
+  on TeamSay under Accessibility there.
+
+Checksums are [next to each release](https://github.com/aloky/teamsay/releases).
 
 ## Run a server
 
-```sh
-cargo run --release -p teamsay-server -- serve --bind 0.0.0.0:7443 --data-dir data \
-    --server-name "Our team" --channel "Лобби" --channel "Рейд" --channel "AFK"
-cargo run --release -p teamsay-server -- fingerprint --data-dir data   # to pin it up front, optional
-cargo run --release -p teamsay-server --example relay_probe -- 127.0.0.1:7443 <fingerprint> 30
-```
-
-UDP port 7443 must be reachable (firewall/NAT). New users join the first channel.
-`--channel` only fills a new server; later, administrators manage channels in the client.
-
-To become the owner, run this next to the server and enter the token in the client
-("Я → Стать владельцем…"). The owner makes administrators and moderators in the client:
-right-click a user.
+It needs one open port, **UDP 7443**. On Linux with systemd:
 
 ```sh
-cargo run --release -p teamsay-server -- owner-token --data-dir data
-cargo run --release -p teamsay-server -- staff --data-dir data               # who has a role
-cargo run --release -p teamsay-server -- set-role 1 member --data-dir data   # by user id
-cargo run --release -p teamsay-server -- bans --data-dir data                # also: unban 1
-cargo run --release -p teamsay-server -- audit --data-dir data               # latest actions
+curl -LO https://github.com/aloky/teamsay/releases/latest/download/teamsay-server-linux-x64.tar.gz
+mkdir teamsay && tar -xzf teamsay-server-linux-x64.tar.gz -C teamsay
+sudo install -m 755 teamsay/teamsay-server /usr/local/bin/
+sudo install -m 644 teamsay/teamsay.service /etc/systemd/system/
+sudo useradd --system --home-dir /var/lib/teamsay --shell /usr/sbin/nologin teamsay
+sudo systemctl daemon-reload
+sudo systemctl enable --now teamsay
+
+# One-time owner token: enter it in the client, Me → Become owner…
+sudo -u teamsay teamsay-server owner-token --data-dir /var/lib/teamsay
 ```
 
-## Try the client
+Windows, the server name, updates and backups are covered [on the website](https://teamsay.novo.kg/#server).
 
-```sh
-cargo run --release -p teamsay-spike -- devices
-# Hear yourself through codec + jitter buffer, no server (use headphones):
-cargo run --release -p teamsay-spike -- local --open
-# Through a server (fingerprint: see "Run a server"):
-cargo run --release -p teamsay-spike -- connect 127.0.0.1:7443 <fingerprint> --nick spike --ptt CapsLock
-# Voice path latency without a sound card; here RTT 40 ms, ~1 % loss:
-cargo run --release -p teamsay-spike -- bench 127.0.0.1:7443 <fingerprint> --delay-ms 20 --jitter-ms 5 --loss-pct 0.5
-```
+## Good to know
 
-Desktop client (menu "Подключения → Подключиться…", or straight from the command line):
+This is an early version.
 
-```sh
-cargo run --release -p teamsay-desktop
-cargo run --release -p teamsay-desktop -- --connect example.org:7443 --nick Name
-```
+- **There is no server password yet**: anyone who knows the address can join.
+- A ban holds a key, not a person: someone with a new key can come back.
+- There is no end-to-end encryption, so whoever runs the server could access the voice.
+- Update the client and the server together.
 
-The first connection to a server remembers its certificate; if it changes later, the
-client stops and warns ([ADR-0010](docs/adr/0010-server-trust-on-first-use.md)). A
-fingerprint can still be given up front to pin it from the start.
+Plans: [docs/NEXT.md](docs/NEXT.md).
 
-After a lost connection the client reconnects by itself and returns to its channel
-([ADR-0012](docs/adr/0012-auto-reconnect.md)).
+## Development
 
-Double-click a channel to join it. Push-to-talk key and devices: "Настройки → Звук".
-
-Closing or minimizing the window hides Team Say to the tray: voice keeps working and the
-window is destroyed to free memory (~2 MiB in the tray, [ADR-0006](docs/adr/0006-client-memory.md)).
-`--tray` starts straight into the tray. Starting Team Say again opens the running instance.
-
-Options: `--ptt KEY` (CapsLock, LAlt, Grave, F13, V, Mouse4, Mouse5, ...) or `--open`,
-`--input`/`--output` (part of a device name), `--jitter-frames N` (20 ms each),
-`--bitrate`.
-
-## Build
+Rust, QUIC (quinn), Opus, egui, SQLite. How to build and debug it, and how the repository is
+laid out: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Decisions: [docs/adr](docs/adr).
+Report bugs in [issues](https://github.com/aloky/teamsay/issues).
 
 ## License
 
-Licensed under either of
+Licensed under either of [Apache License 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT) at
+your option. Unless you explicitly state otherwise, any contribution intentionally submitted for
+inclusion in the work by you, as defined in the Apache-2.0 license, shall be dual licensed as
+above, without any additional terms or conditions.
 
-- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE))
-- MIT license ([LICENSE-MIT](LICENSE-MIT))
-
-at your option.
-
-Unless you explicitly state otherwise, any contribution intentionally submitted for
-inclusion in the work by you, as defined in the Apache-2.0 license, shall be dual
-licensed as above, without any additional terms or conditions.
-
-The bundled Inter font (`apps/desktop/assets/fonts`) is under the SIL Open Font License
-1.1, see [Inter-LICENSE.txt](apps/desktop/assets/fonts/Inter-LICENSE.txt).
+The Inter ([license](apps/desktop/assets/fonts/Inter-LICENSE.txt)) and Onest
+([license](site/assets/Onest-LICENSE.txt)) fonts are under the SIL Open Font License 1.1.

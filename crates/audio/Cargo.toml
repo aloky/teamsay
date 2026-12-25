@@ -1,6 +1,6 @@
 [package]
 name = "teamsay-audio"
-description = "Team Say audio: capture, Opus, jitter buffer, mixer, playback"
+description = "TeamSay audio: capture, Opus, jitter buffer, mixer, playback"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

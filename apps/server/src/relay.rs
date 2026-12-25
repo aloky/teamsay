@@ -68,8 +68,8 @@ impl Default for RelayConfig {
             max_peers: 100,
             max_packets_per_sec: 100,
             max_control_per_sec: 20,
-            server_name: "Team Say".into(),
-            channels: vec!["Лобби".into()],
+            server_name: "TeamSay".into(),
+            channels: vec!["Lobby".into()],
         }
     }
 }

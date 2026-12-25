@@ -1,4 +1,4 @@
-//! Team Say server CLI (PRD §14): `serve`, `fingerprint`, `owner-token`, `staff`,
+//! TeamSay server CLI (PRD §14): `serve`, `fingerprint`, `owner-token`, `staff`,
 //! `set-role`, `bans`, `unban`, `audit`, `version`.
 
 use std::net::SocketAddr;
@@ -17,7 +17,7 @@ use teamsay_transport::ServerIdentity;
 const MAX_PEERS: usize = 200;
 
 #[derive(Parser)]
-#[command(name = "teamsay-server", version, about = "Team Say voice server")]
+#[command(name = "teamsay-server", version, about = "TeamSay voice server")]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -44,7 +44,7 @@ enum Command {
         server_name: Option<String>,
         /// Channel of a new server, repeat for more; new users join the first. Later
         /// channels are managed by administrators in the client and this is ignored.
-        #[arg(long = "channel", default_values_t = ["Лобби".to_string(), "AFK".to_string()])]
+        #[arg(long = "channel", default_values_t = ["Lobby".to_string(), "AFK".to_string()])]
         channels: Vec<String>,
     },
     /// Print the certificate fingerprint clients must confirm, creating the certificate if needed.
@@ -55,7 +55,7 @@ enum Command {
         names: Vec<String>,
     },
     /// Print a one-time token that makes a user the server's owner: in the client, menu
-    /// "Я → Стать владельцем". A previous owner becomes an administrator. Works while the
+    /// "Me → Become owner". A previous owner becomes an administrator. Works while the
     /// server is running, like the commands below.
     #[command(alias = "admin-token")]
     OwnerToken {

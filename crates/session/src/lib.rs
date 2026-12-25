@@ -1,4 +1,4 @@
-//! Team Say client engine, shared by the desktop app and the console spike.
+//! TeamSay client engine, shared by the desktop app and the console spike.
 //!
 //! - [`pipeline`]: encoder and playout threads, transmit gate, speaking activity.
 //! - [`audio`]: a running pipeline on chosen devices, restartable while connected.

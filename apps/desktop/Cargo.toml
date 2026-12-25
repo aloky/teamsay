@@ -1,6 +1,6 @@
 [package]
 name = "teamsay-desktop"
-description = "Team Say desktop client (egui)"
+description = "TeamSay desktop client (egui)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -14,7 +14,7 @@ path = "src/main.rs"
 
 [dependencies]
 # Native GUI without WebView (PRD §7). Own winit loop with egui-winit + egui_glow
-# instead of eframe: the window and its GL context are destroyed while Team Say is
+# instead of eframe: the window and its GL context are destroyed while TeamSay is
 # in the tray (ADR-0006). The same crates eframe used, minus eframe itself.
 # glow, not wgpu: ~4× less memory (ADR-0006).
 egui = { version = "0.38", default-features = false }
@@ -35,7 +35,11 @@ teamsay-session = { path = "../../crates/session" }
 # Runtime for the network task (one worker) and the single-instance pipe.
 tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util"] }
 anyhow = "1"
-keyring = { version = "3.6.3", features = ["windows-native"] }
+keyring = { version = "3.6.3", features = ["windows-native", "apple-native"] }
+
+[build-dependencies]
+# Icon and version of teamsay.exe.
+winresource = "0.1"
 
 [dev-dependencies]
 # The interface tests talk to a real server.
