@@ -19,9 +19,11 @@ Requirements: [PRD.md](PRD.md). Decisions: [adr/](adr/). What is next: [NEXT.md]
   ([ADR-0003](adr/0003-p0-relay.md)). Users sign in with an Ed25519 key kept in the
   Windows credential store and keep their id in the server's SQLite database
   ([ADR-0009](adr/0009-client-identity.md)). Channels are stored there too
-  ([ADR-0013](adr/0013-channels-and-administrators.md)). Roles, server mute, kick, ban and
-  an audit log: [ADR-0014](adr/0014-roles-and-moderation.md). **No server password yet**,
-  and a ban does not stop someone who makes a new identity: do not expose it publicly.
+  ([ADR-0013](adr/0013-channels-and-administrators.md)). Channel
+  settings and passwords: [ADR-0017](adr/0017-channel-settings-and-passwords.md). Server mute,
+  kick, ban and an audit log: [ADR-0014](adr/0014-roles-and-moderation.md); roles:
+  [ADR-0018](adr/0018-custom-roles.md). A ban does not stop someone who makes a new identity:
+  a server password does.
 - `apps/spike` — console voice client, mouth-to-ear latency test
   ([ADR-0004](adr/0004-p0-audio-pipeline.md)) and voice path benchmark with virtual
   devices and network impairment ([ADR-0008](adr/0008-p0-measurements.md)).
@@ -35,17 +37,18 @@ cargo run --release -p teamsay-server -- fingerprint --data-dir data   # to pin 
 cargo run --release -p teamsay-server --example relay_probe -- 127.0.0.1:7443 <fingerprint> 30
 ```
 
-UDP port 7443 must be reachable (firewall/NAT). New users join the first channel.
+UDP port 7443 must be reachable (firewall/NAT). New users join the first open channel.
 `--channel` only fills a new server; later, administrators manage channels in the client.
 
 To become the owner, run this next to the server and enter the token in the client
-("⋯ → Become owner…"). The owner makes administrators and moderators in the client:
-click a person.
+("⋯ → Become owner…"). The owner makes roles in the client
+("⋯ → Roles…") and gives them with a click on a person.
 
 ```sh
 cargo run --release -p teamsay-server -- owner-token --data-dir data
 cargo run --release -p teamsay-server -- staff --data-dir data               # who has a role
-cargo run --release -p teamsay-server -- set-role 1 member --data-dir data   # by user id
+cargo run --release -p teamsay-server -- set-role 1 Member --data-dir data   # user id, name of a role
+cargo run --release -p teamsay-server -- set-password --data-dir data        # of the server
 cargo run --release -p teamsay-server -- bans --data-dir data                # also: unban 1
 cargo run --release -p teamsay-server -- audit --data-dir data               # latest actions
 ```

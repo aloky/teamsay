@@ -14,13 +14,15 @@ Work status as of 2026-12-26. P0 is done (see ADR-0008 for measurements); the pl
 7. **macOS client, releases and the site** (ADR-0015).
 8. **Phone-like interface** drawn without a graphics driver (ADR-0016, design.md), ten languages.
 
+9. **Channel settings and passwords**: icons, limits, order, AFK channel, passwords of the server and of
+   channels (ADR-0017).
+10. **Roles of the server's own**, a default role, channels for some roles only (ADR-0018).
+
 ## Next
 
-1. **Server password** with Argon2id (justify the new dependency in an ADR). Bans hold an identity, not a
-   person, so this is what keeps strangers out.
-2. Identity export/import (backup of the keyring key).
-3. Per-user volume, microphone test, VAD (US-04, PRD §8).
-4. Docker image, backup/restore (PRD §14).
+1. Identity export/import (backup of the keyring key).
+2. Per-user volume, microphone test, VAD (US-04, PRD §8).
+3. Docker image, backup/restore (PRD §14).
 
 ## Waiting on manual tests
 

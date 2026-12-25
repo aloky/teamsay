@@ -1,6 +1,7 @@
 //! What a channel looks like and how it behaves (ADR-0017).
 
 use crate::control::{MAX_CHANNEL_NAME_CHARS, validate_name};
+use crate::moderation::{MAX_ROLES, RoleId};
 
 /// Highest [`ChannelSettings::limit`].
 pub const MAX_CHANNEL_LIMIT: u8 = 99;
@@ -114,6 +115,8 @@ pub struct ChannelSettings {
     pub afk: bool,
     /// For an AFK channel: people away for so long are moved to it, 0: nobody is.
     pub idle_minutes: u16,
+    /// The roles that may enter, `None`: every one. Who may edit channels enters anyway.
+    pub access: Option<Vec<RoleId>>,
 }
 
 impl ChannelSettings {
@@ -137,6 +140,10 @@ impl ChannelSettings {
             } else {
                 0
             },
+            access: self.access.clone().map(|mut roles| {
+                roles.truncate(MAX_ROLES);
+                roles
+            }),
         })
     }
 

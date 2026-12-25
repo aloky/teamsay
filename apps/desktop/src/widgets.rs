@@ -380,7 +380,7 @@ pub fn person(
     me: bool,
     mood: Mood,
     corner: Option<(&str, Color32)>,
-    rank: Option<&str>,
+    rank: Option<(&str, Color32)>,
 ) -> Response {
     const D: f32 = 42.0;
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 74.0), Sense::click());
@@ -406,8 +406,8 @@ pub fn person(
     if let Some((glyph, color)) = corner {
         sign(vec2(16.0, 15.0), glyph, color);
     }
-    if let Some(glyph) = rank {
-        sign(vec2(16.0, -15.0), glyph, c::YELLOW);
+    if let Some((glyph, color)) = rank {
+        sign(vec2(16.0, -15.0), glyph, color);
     }
     let (font, color) = match (me, mood.muted) {
         (true, _) => (semibold(13.0), c::ACCENT),
@@ -991,6 +991,35 @@ pub fn glyphs(ui: &mut Ui, all: &[&str], chosen: usize) -> Option<usize> {
                     }
                 }
             });
+        }
+    });
+    clicked
+}
+
+/// One of `all` to choose, in a row. Returns the one clicked.
+pub fn swatches(ui: &mut Ui, all: &[Color32], chosen: usize) -> Option<usize> {
+    const GAP: f32 = 6.0;
+    let width = (ui.available_width() - GAP * (all.len() - 1) as f32) / all.len() as f32;
+    let mut clicked = None;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = GAP;
+        for (i, &color) in all.iter().enumerate() {
+            let (_, resp) = ui.allocate_exact_size(vec2(width, 36.0), Sense::click());
+            let paint = Paint {
+                face: color,
+                hover: color,
+                side: color.lerp_to_gamma(c::BLACK, 0.45),
+                text: c::TEXT,
+            };
+            let face = raised(ui, &resp, 11.0, 3.0, paint, false);
+            if i == chosen {
+                let p = ui.painter();
+                p.circle_filled(face.center(), 7.0, c::BLACK);
+                p.circle_filled(face.center(), 4.5, c::TEXT);
+            }
+            if clickable(resp).clicked() {
+                clicked = Some(i);
+            }
         }
     });
     clicked

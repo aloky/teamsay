@@ -9,72 +9,228 @@ pub const MAX_REASON_CHARS: usize = 100;
 /// [`Audit`](crate::control::ServerMsg::Audit) message; keeps it within a control frame.
 pub const PAGE_SIZE: usize = 50;
 
-/// Ordered: a later role outranks an earlier one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
-pub enum Role {
-    #[default]
-    Member,
-    Moderator,
-    Admin,
-    /// At most one user.
-    Owner,
+/// Most roles a server can have.
+pub const MAX_ROLES: usize = 20;
+pub const MAX_ROLE_NAME_CHARS: usize = 24;
+/// [`RoleSettings::color`] is below this; the client has the palette.
+pub const ROLE_COLORS: u8 = 8;
+
+/// Identifies a role. Each server has roles of its own (ADR-0018); a new one starts with
+/// the three below. The owner is not in the list of roles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct RoleId(pub u32);
+
+impl RoleId {
+    /// At most one user; may do everything.
+    pub const OWNER: Self = Self(0);
+    pub const ADMIN: Self = Self(1);
+    pub const MODERATOR: Self = Self(2);
+    pub const MEMBER: Self = Self(3);
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Permission {
-    ChannelCreate,
+    /// To be heard.
+    Speak,
+    /// To write in the chat.
+    Chat,
+    /// To create, change, order and delete channels, and to enter every one.
     ChannelEdit,
-    ChannelDelete,
     /// The server's password.
     ServerEdit,
     UserMute,
     UserKick,
     UserBan,
+    /// To give roles and to change them, always only lower ones.
     RoleAssign,
     AuditRead,
 }
 
-impl Role {
-    pub const ALL: [Self; 4] = [Self::Member, Self::Moderator, Self::Admin, Self::Owner];
+impl Permission {
+    /// In declaration order: the position is the bit in [`Permissions`].
+    pub const ALL: [Self; 9] = [
+        Self::Speak,
+        Self::Chat,
+        Self::ChannelEdit,
+        Self::ServerEdit,
+        Self::UserMute,
+        Self::UserKick,
+        Self::UserBan,
+        Self::RoleAssign,
+        Self::AuditRead,
+    ];
+}
 
-    pub fn can(self, p: Permission) -> bool {
-        let least = match p {
-            Permission::UserMute | Permission::UserKick => Self::Moderator,
-            Permission::ChannelCreate
-            | Permission::ChannelEdit
-            | Permission::ChannelDelete
-            | Permission::ServerEdit
-            | Permission::UserBan
-            | Permission::RoleAssign
-            | Permission::AuditRead => Self::Admin,
-        };
-        self >= least
+/// A set of [`Permission`]s.
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub struct Permissions(u16);
+
+impl Permissions {
+    pub const EVERY: Self = Self((1 << Permission::ALL.len()) - 1);
+
+    /// `None` if there are bits without a meaning.
+    pub fn from_bits(bits: u16) -> Option<Self> {
+        (bits & !Self::EVERY.0 == 0).then_some(Self(bits))
     }
 
-    /// Whether this role may use `p` on a user with role `target`: only on lower
-    /// roles, hence never on oneself.
-    pub fn can_over(self, p: Permission, target: Self) -> bool {
-        self.can(p) && self > target
+    pub fn bits(self) -> u16 {
+        self.0
     }
 
-    /// Whether this role may change a user's role `from` one `to` another. Only roles
-    /// below one's own can be given, except that the owner can hand over ownership.
-    pub fn can_assign(self, from: Self, to: Self) -> bool {
-        self.can_over(Permission::RoleAssign, from) && (self > to || self == Self::Owner)
+    pub fn has(self, p: Permission) -> bool {
+        self.0 & (1 << p as u16) != 0
     }
 
-    /// Stable name, used in the database and on the command line.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Member => "member",
-            Self::Moderator => "moderator",
-            Self::Admin => "admin",
-            Self::Owner => "owner",
+    pub fn set(&mut self, p: Permission, on: bool) {
+        if on {
+            self.0 |= 1 << p as u16;
+        } else {
+            self.0 &= !(1 << p as u16);
         }
     }
 
-    pub fn from_name(s: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|r| r.name() == s)
+    /// Those that only one of the two has.
+    fn difference(self, other: Self) -> Self {
+        Self(self.0 ^ other.0)
+    }
+
+    fn within(self, other: Self) -> bool {
+        self.0 & !other.0 == 0
+    }
+}
+
+impl FromIterator<Permission> for Permissions {
+    fn from_iter<I: IntoIterator<Item = Permission>>(all: I) -> Self {
+        let mut set = Self::default();
+        all.into_iter().for_each(|p| set.set(p, true));
+        set
+    }
+}
+
+impl std::fmt::Debug for Permissions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mine = Permission::ALL.into_iter().filter(|&p| self.has(p));
+        f.debug_set().entries(mine).finish()
+    }
+}
+
+/// What can be chosen for a role, except its place.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct RoleSettings {
+    pub name: String,
+    pub color: u8,
+    pub permissions: Permissions,
+}
+
+impl RoleSettings {
+    /// With the name trimmed. `None` if a value is not allowed.
+    pub fn validated(&self) -> Option<Self> {
+        (self.color < ROLE_COLORS).then_some(())?;
+        Some(Self {
+            name: crate::control::validate_name(&self.name, MAX_ROLE_NAME_CHARS)?,
+            ..*self
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Role {
+    pub id: RoleId,
+    pub settings: RoleSettings,
+}
+
+/// The roles of a server and what follows from them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Roles {
+    /// Highest first: each outranks those after it, the owner all of them.
+    pub list: Vec<Role>,
+    /// Of everyone who was not given another one.
+    pub default: RoleId,
+}
+
+impl Default for Roles {
+    /// Those of a new server.
+    fn default() -> Self {
+        use Permission::{Chat, Speak, UserKick, UserMute};
+        let role = |id, name: &str, color, permissions| Role {
+            id,
+            settings: RoleSettings {
+                name: name.into(),
+                color,
+                permissions,
+            },
+        };
+        let member = [Speak, Chat];
+        Self {
+            list: vec![
+                role(RoleId::ADMIN, "Administrator", 1, Permissions::EVERY),
+                role(
+                    RoleId::MODERATOR,
+                    "Moderator",
+                    2,
+                    member.into_iter().chain([UserMute, UserKick]).collect(),
+                ),
+                role(RoleId::MEMBER, "Member", 0, member.into_iter().collect()),
+            ],
+            default: RoleId::MEMBER,
+        }
+    }
+}
+
+impl Roles {
+    pub fn get(&self, id: RoleId) -> Option<&Role> {
+        self.list.iter().find(|r| r.id == id)
+    }
+
+    /// Empty for the owner and for a role that is gone.
+    pub fn name(&self, id: RoleId) -> &str {
+        self.get(id).map_or("", |r| r.settings.name.as_str())
+    }
+
+    /// 0 for the owner, then by place in the list. A role that is gone ranks lowest.
+    pub fn rank(&self, id: RoleId) -> usize {
+        if id == RoleId::OWNER {
+            return 0;
+        }
+        let at = self.list.iter().position(|r| r.id == id);
+        at.unwrap_or(self.list.len()) + 1
+    }
+
+    pub fn permissions(&self, id: RoleId) -> Permissions {
+        if id == RoleId::OWNER {
+            return Permissions::EVERY;
+        }
+        self.get(id)
+            .map_or(Permissions::default(), |r| r.settings.permissions)
+    }
+
+    pub fn can(&self, role: RoleId, p: Permission) -> bool {
+        self.permissions(role).has(p)
+    }
+
+    /// Whether `role` may use `p` on a user with the role `target`: only on lower ones,
+    /// hence never on oneself.
+    pub fn can_over(&self, role: RoleId, p: Permission, target: RoleId) -> bool {
+        self.can(role, p) && self.rank(role) < self.rank(target)
+    }
+
+    /// Whether `role` may change a user's role `from` one `to` another. Only roles below
+    /// one's own can be given, except that the owner can hand over ownership.
+    pub fn can_assign(&self, role: RoleId, from: RoleId, to: RoleId) -> bool {
+        let below = self.get(to).is_some() && self.rank(role) < self.rank(to);
+        self.can_over(role, Permission::RoleAssign, from)
+            && (below || (role == RoleId::OWNER && to == RoleId::OWNER))
+    }
+
+    /// Whether `role` may change, move or delete the role `other`, or make it the default.
+    pub fn can_change(&self, role: RoleId, other: RoleId) -> bool {
+        self.get(other).is_some() && self.can_over(role, Permission::RoleAssign, other)
+    }
+
+    /// Whether `role` may turn the permissions `from` into `to`: nobody gives or takes what
+    /// they do not have.
+    pub fn can_grant(&self, role: RoleId, from: Permissions, to: Permissions) -> bool {
+        from.difference(to).within(self.permissions(role))
     }
 }
 
@@ -98,7 +254,8 @@ pub enum AuditAction {
     /// `target_name` is the old name, `detail` the new one.
     ChannelRenamed,
     ChannelDeleted,
-    /// `detail` is the new [`Role::name`].
+    /// `detail` is the name of the new role, empty: the owner. Before ADR-0018: `admin`,
+    /// `moderator`, `member` or `owner`.
     RoleChanged,
     /// Became the owner with a token from the command line.
     OwnerClaimed,
@@ -114,11 +271,15 @@ pub enum AuditAction {
     /// The server got a password or another one.
     ServerLocked,
     ServerUnlocked,
+    RoleCreated,
+    /// Its name, color, permissions or place, or it became the default.
+    RoleEdited,
+    RoleDeleted,
 }
 
 impl AuditAction {
     /// In declaration order: the position is the code on the wire.
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 16] = [
         Self::ChannelCreated,
         Self::ChannelRenamed,
         Self::ChannelDeleted,
@@ -132,6 +293,9 @@ impl AuditAction {
         Self::ChannelEdited,
         Self::ServerLocked,
         Self::ServerUnlocked,
+        Self::RoleCreated,
+        Self::RoleEdited,
+        Self::RoleDeleted,
     ];
 
     /// Stable name, used in the database.
@@ -150,6 +314,9 @@ impl AuditAction {
             Self::ChannelEdited => "channel.edit",
             Self::ServerLocked => "server.lock",
             Self::ServerUnlocked => "server.unlock",
+            Self::RoleCreated => "role.create",
+            Self::RoleEdited => "role.edit",
+            Self::RoleDeleted => "role.delete",
         }
     }
 
@@ -187,43 +354,49 @@ pub fn validate_reason(s: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use Role::{Admin, Member, Moderator, Owner};
+
+    const OWNER: RoleId = RoleId::OWNER;
+    const ADMIN: RoleId = RoleId::ADMIN;
+    const MODERATOR: RoleId = RoleId::MODERATOR;
+    const MEMBER: RoleId = RoleId::MEMBER;
+    const EVERYONE: [RoleId; 4] = [MEMBER, MODERATOR, ADMIN, OWNER];
 
     #[test]
-    fn roles_allow_what_the_prd_says() {
-        for p in [Permission::UserMute, Permission::UserKick] {
-            assert!(!Member.can(p) && Moderator.can(p) && Admin.can(p) && Owner.can(p));
+    fn the_first_roles_allow_what_the_prd_says() {
+        let r = Roles::default();
+        let who = |p| EVERYONE.map(|id| r.can(id, p));
+        for p in Permission::ALL {
+            let want = match p {
+                Permission::Speak | Permission::Chat => [true; 4],
+                Permission::UserMute | Permission::UserKick => [false, true, true, true],
+                _ => [false, false, true, true],
+            };
+            assert_eq!(who(p), want, "{p:?}");
         }
-        for p in [
-            Permission::ChannelCreate,
-            Permission::ChannelEdit,
-            Permission::ChannelDelete,
-            Permission::ServerEdit,
-            Permission::UserBan,
-            Permission::RoleAssign,
-            Permission::AuditRead,
-        ] {
-            assert!(!Member.can(p) && !Moderator.can(p) && Admin.can(p) && Owner.can(p));
-        }
+        assert!(!r.can(RoleId(77), Permission::Speak));
     }
 
     #[test]
     fn nobody_acts_on_an_equal_or_higher_role() {
-        for actor in Role::ALL {
-            for target in Role::ALL {
-                let may = actor.can_over(Permission::UserKick, target);
-                assert_eq!(may, actor >= Moderator && actor > target);
+        let r = Roles::default();
+        for (a, &actor) in EVERYONE.iter().enumerate() {
+            for (t, &target) in EVERYONE.iter().enumerate() {
+                let may = r.can_over(actor, Permission::UserKick, target);
+                assert_eq!(may, a >= 1 && a > t);
             }
         }
+        // Whoever has a role that is gone can be dealt with.
+        assert!(r.can_over(MODERATOR, Permission::UserKick, RoleId(77)));
     }
 
     #[test]
     fn every_role_assignment() {
+        let r = Roles::default();
         let mut allowed = Vec::new();
-        for actor in Role::ALL {
-            for from in Role::ALL {
-                for to in Role::ALL {
-                    if from != to && actor.can_assign(from, to) {
+        for actor in EVERYONE {
+            for from in EVERYONE {
+                for to in EVERYONE {
+                    if from != to && r.can_assign(actor, from, to) {
                         allowed.push((actor, from, to));
                     }
                 }
@@ -232,27 +405,57 @@ mod tests {
         assert_eq!(
             allowed,
             [
-                (Admin, Member, Moderator),
-                (Admin, Moderator, Member),
-                (Owner, Member, Moderator),
-                (Owner, Member, Admin),
-                (Owner, Member, Owner),
-                (Owner, Moderator, Member),
-                (Owner, Moderator, Admin),
-                (Owner, Moderator, Owner),
-                (Owner, Admin, Member),
-                (Owner, Admin, Moderator),
-                (Owner, Admin, Owner),
+                (ADMIN, MEMBER, MODERATOR),
+                (ADMIN, MODERATOR, MEMBER),
+                (OWNER, MEMBER, MODERATOR),
+                (OWNER, MEMBER, ADMIN),
+                (OWNER, MEMBER, OWNER),
+                (OWNER, MODERATOR, MEMBER),
+                (OWNER, MODERATOR, ADMIN),
+                (OWNER, MODERATOR, OWNER),
+                (OWNER, ADMIN, MEMBER),
+                (OWNER, ADMIN, MODERATOR),
+                (OWNER, ADMIN, OWNER),
             ]
         );
+        assert!(!r.can_assign(OWNER, MEMBER, RoleId(77)));
+    }
+
+    #[test]
+    fn roles_are_changed_only_from_above_and_with_what_one_has() {
+        let mut r = Roles::default();
+        assert!(r.can_change(OWNER, ADMIN) && !r.can_change(OWNER, OWNER));
+        assert!(r.can_change(ADMIN, MODERATOR) && !r.can_change(ADMIN, ADMIN));
+        assert!(!r.can_change(MODERATOR, MEMBER));
+        r.list[0]
+            .settings
+            .permissions
+            .set(Permission::UserBan, false);
+        let (none, ban) = (
+            Permissions::default(),
+            Permissions::from_iter([Permission::UserBan]),
+        );
+        let kick = Permissions::from_iter([Permission::UserKick]);
+        assert!(r.can_grant(ADMIN, none, kick) && r.can_grant(OWNER, none, ban));
+        assert!(!r.can_grant(ADMIN, none, ban) && !r.can_grant(ADMIN, ban, none));
+        assert!(r.can_grant(ADMIN, ban, ban));
+    }
+
+    #[test]
+    fn permissions_are_a_set() {
+        for (i, p) in Permission::ALL.into_iter().enumerate() {
+            assert_eq!(p as usize, i);
+            let mut s = Permissions::EVERY;
+            s.set(p, false);
+            assert!(!s.has(p) && Permissions::EVERY.has(p));
+        }
+        assert_eq!(Permissions::from_bits(u16::MAX), None);
+        let every = Permissions::EVERY;
+        assert_eq!(Permissions::from_bits(every.bits()), Some(every));
     }
 
     #[test]
     fn names_and_codes_are_consistent() {
-        for r in Role::ALL {
-            assert_eq!(Role::from_name(r.name()), Some(r));
-            assert_eq!(Role::ALL[r as usize], r);
-        }
         for a in AuditAction::ALL {
             assert_eq!(AuditAction::from_name(a.name()), Some(a));
             assert_eq!(AuditAction::ALL[a as usize], a);

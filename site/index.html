@@ -79,7 +79,7 @@
     <h2 id="what">All you need <span class="ring">for voice<svg viewBox="0 0 200 70" preserveAspectRatio="none" aria-hidden="true"><path d="M120 5C60 0 6 12 5 36c-1 22 50 30 100 29 52-1 92-12 90-34C193 10 130 4 78 9"/></svg></span> and order</h2>
     <div class="cards">
       <article class="card g1">
-        <h3>Channels and chat</h3><p>Only people in the same channel hear you. Write to the channel or to the whole server.</p>
+        <h3>Channels and chat</h3><p>Only people in the same channel hear you. Write to the channel or to the whole server. Give channels icons, limits and passwords.</p>
         <div class="mock" aria-hidden="true"><div class="win">
           <div class="r hot">Lobby<i>3</i></div><div class="r u on">Alex</div><div class="r u on">Mia</div><div class="r u">Noah</div><div class="r">Raid<i>2</i></div><div class="r u">Tim</div><div class="r u">Liza</div>
         </div></div>
@@ -93,7 +93,7 @@
         <div class="mock" aria-hidden="true"><div class="tray"><div class="menu"><p>Open TeamSay</p><p>Mute microphone</p><p>Turn sound off</p><p>Quit</p></div><div class="task"><img src="assets/mark.svg" alt="" width="26" height="26">21:40</div></div></div>
       </article>
       <article class="card g4 flip">
-        <h3>Roles and moderation</h3><p>Owner, administrators and moderators. Mute, kick or ban for a set time, with everything in the log.</p>
+        <h3>Roles and moderation</h3><p>Make your own roles, choose what they allow and which channels they enter. Mute, kick or ban, with everything in the log.</p>
         <div class="mock" aria-hidden="true"><div class="win"><div class="r">Owner<em class="t1">everything</em></div><div class="r">Administrator<em class="t2">channels, roles</em></div><div class="r">Moderator<em class="t3">order</em></div><div class="r">Member<em>voice, chat</em></div></div></div>
       </article>
       <article class="card g2">
@@ -134,7 +134,7 @@
   <section class="wrap" id="server" aria-labelledby="server-h">
     <h2 class="mid" id="server-h">Run your own server</h2>
     <p class="mid sub">A cheap VPS or a home computer is enough. It needs one open port: <strong>UDP&nbsp;7443</strong>.</p>
-    <p class="warn"><strong>There is no server password yet.</strong> Anyone who knows the address can join, so share it only with people you trust.</p>
+    <p class="warn"><strong>Set a server password.</strong> Without one, anyone who knows the address can join. The owner sets it in the client: ⋯ → Server password…</p>
 
     <div class="tabs" role="tablist" aria-label="Server system">
       <button role="tab" id="tab-linux" aria-controls="linux" aria-selected="true">Linux</button>
@@ -195,7 +195,7 @@ sudo -u teamsay teamsay-server owner-token --data-dir /var/lib/teamsay</code></p
     <h3>After the setup</h3>
     <ul>
       <li><strong>Address for friends:</strong> the server's IP or domain. If the domain is on Cloudflare, turn the proxy off for that record (grey cloud): voice uses UDP and does not pass through the proxy.</li>
-      <li><strong>Channels and roles:</strong> the owner manages them in the client, with a right click on a channel or a person.</li>
+      <li><strong>Channels and roles:</strong> the owner manages them in the client: a right click on a channel or a person, and ⋯ → Roles…</li>
       <li><strong>Update:</strong> on Linux run the install command again, on Windows replace the server file and restart it. Update the client and the server together.</li>
       <li><strong>Backup:</strong> stop the server and copy the whole data folder. It holds the channels, the roles and the server's key, so keep it private.</li>
     </ul>

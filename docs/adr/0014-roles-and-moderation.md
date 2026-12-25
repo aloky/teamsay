@@ -1,6 +1,6 @@
 # ADR-0014: Roles, moderation and the audit log
 
-Status: accepted · Date: 2026-12-26 · Replaces the administrator flag of
+Status: accepted, fixed roles replaced by [ADR-0018](0018-custom-roles.md) · Date: 2026-12-26 · Replaces the administrator flag of
 [ADR-0013](0013-channels-and-administrators.md)
 
 ## Context

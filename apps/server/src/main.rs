@@ -9,7 +9,7 @@ use anyhow::Context;
 use clap::{Parser, Subcommand};
 use teamsay_protocol::channel::Password;
 use teamsay_protocol::control::{MAX_CHANNEL_NAME_CHARS, MAX_SERVER_NAME_CHARS, validate_name};
-use teamsay_protocol::moderation::{AuditAction, Role};
+use teamsay_protocol::moderation::{AuditAction, RoleId};
 use teamsay_server::relay::{Relay, RelayConfig};
 use teamsay_server::store::Store;
 use teamsay_transport::ServerIdentity;
@@ -82,7 +82,7 @@ enum Command {
     SetRole {
         /// User id, see `staff`.
         user: u32,
-        #[arg(value_parser = ["member", "moderator", "admin"])]
+        /// Name of one of the server's roles, such as "Moderator".
         role: String,
         #[arg(long, default_value = "data")]
         data_dir: PathBuf,
@@ -152,8 +152,14 @@ async fn main() -> anyhow::Result<()> {
             eprintln!("Valid for {minutes} min, for one user. Keep it secret.");
         }
         Command::Staff { data_dir } => {
-            for (id, role, name) in existing_store(&data_dir)?.staff()? {
-                println!("{id}\t{}\t{name}", role.name());
+            let store = existing_store(&data_dir)?;
+            let roles = store.roles()?;
+            for (id, role, name) in store.staff()? {
+                let role = match role {
+                    RoleId::OWNER => "(owner)",
+                    role => roles.name(role),
+                };
+                println!("{id}\t{role}\t{name}");
             }
         }
         Command::SetRole {
@@ -161,12 +167,19 @@ async fn main() -> anyhow::Result<()> {
             role,
             data_dir,
         } => {
-            let role = Role::from_name(&role).context("unknown role")?;
-            let changed = existing_store(&data_dir)?
-                .set_role_from_console(user, role)
-                .with_context(|| format!("cannot change the role of user {user}"))?;
+            let mut store = existing_store(&data_dir)?;
+            let names: Vec<String> = store
+                .roles()?
+                .list
+                .into_iter()
+                .map(|r| r.settings.name)
+                .collect();
+            let changed = store.set_role_from_console(user, &role).with_context(|| {
+                let names = names.join(", ");
+                format!("cannot change the role of user {user} (roles: {names})")
+            })?;
             let now = if changed { "is now" } else { "already is" };
-            println!("user {user} {now} {}", role.name());
+            println!("user {user} {now} {role}");
         }
         Command::SetPassword { data_dir } => {
             let mut store = existing_store(&data_dir)?;

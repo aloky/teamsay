@@ -35,12 +35,14 @@
 
 use crate::MAX_CONTROL_FRAME_SIZE;
 use crate::channel::{ChannelIcon, ChannelSettings, Password};
-use crate::moderation::{AuditAction, AuditEntry, Ban, Role};
+use crate::moderation::{
+    AuditAction, AuditEntry, Ban, Permissions, Role, RoleId, RoleSettings, Roles,
+};
 
 /// Control protocol version, sent in `Hello` and `Welcome`. 2: authentication.
 /// 3: request ids and replies, event revisions, snapshots, ping. 4: administrators,
 /// channel management. 5: roles, kick, ban, server mute, audit log. 6: channel icons,
-/// limits, passwords and order, AFK channels.
+/// limits, passwords, access and order, AFK channels, server password, custom roles.
 pub const CONTROL_VERSION: u16 = 6;
 /// Length prefix of a control frame.
 pub const FRAME_HEADER_LEN: usize = 4;
@@ -109,7 +111,7 @@ pub struct User {
     pub deafened: bool,
     /// Silenced by a moderator: voice is not relayed, whatever `muted` says.
     pub server_muted: bool,
-    pub role: Role,
+    pub role: RoleId,
 }
 
 /// One-time token that makes a user the server's owner. Secret: `Debug` does not show it.
@@ -225,14 +227,30 @@ pub enum Request {
         channel: u32,
     },
     /// Become the owner with a token from the server's command line. A previous owner
-    /// becomes an administrator.
+    /// gets the highest role.
     ClaimOwner {
         token: OwnerToken,
     },
-    /// Giving [`Role::Owner`] hands over ownership: the giver becomes an administrator.
+    /// Giving [`RoleId::OWNER`] hands over ownership: the giver gets the highest role.
     SetRole {
         user: u32,
-        role: Role,
+        role: RoleId,
+    },
+    /// At the end of the list, so below every other.
+    CreateRole(RoleSettings),
+    EditRole(Role),
+    /// To the place `to` of the list, counted from 0.
+    MoveRole {
+        role: RoleId,
+        to: u16,
+    },
+    /// Its users get the default role. The default role itself cannot be deleted.
+    DeleteRole {
+        role: RoleId,
+    },
+    /// The role of everyone who was not given another one.
+    SetDefaultRole {
+        role: RoleId,
     },
     /// Silences a user for everyone, or lifts that. Survives reconnects.
     SetServerMute {
@@ -298,8 +316,14 @@ pub enum ErrorCode {
     ChannelFull,
     /// The channel's password is missing or wrong.
     WrongPassword,
-    /// A server keeps at least one channel without a password, for newcomers.
+    /// A server keeps at least one channel without a password and for every role, for newcomers.
     LastOpenChannel,
+    /// No such role.
+    UnknownRole,
+    /// `MAX_ROLES` reached.
+    TooManyRoles,
+    /// The default role cannot be deleted.
+    DefaultRole,
 }
 
 /// Why a user is no longer online.
@@ -317,6 +341,7 @@ pub struct Snapshot {
     pub revision: u64,
     /// The server has a password.
     pub locked: bool,
+    pub roles: Roles,
     pub channels: Vec<Channel>,
     /// Everyone online, the receiving user included.
     pub users: Vec<User>,
@@ -341,9 +366,11 @@ pub enum StateEvent {
     ServerLocked {
         locked: bool,
     },
+    /// Replaces all of them.
+    RolesChanged(Roles),
     UserRole {
         user: u32,
-        role: Role,
+        role: RoleId,
     },
     UserServerMuted {
         user: u32,
@@ -446,6 +473,11 @@ mod tag {
     pub const ACTIVE: u8 = 0x14;
     pub const ENTER: u8 = 0x15;
     pub const SET_SERVER_PASSWORD: u8 = 0x16;
+    pub const CREATE_ROLE: u8 = 0x17;
+    pub const EDIT_ROLE: u8 = 0x18;
+    pub const MOVE_ROLE: u8 = 0x19;
+    pub const DELETE_ROLE: u8 = 0x1A;
+    pub const SET_DEFAULT_ROLE: u8 = 0x1B;
 
     pub const WELCOME: u8 = 0x81;
     pub const REFUSED: u8 = 0x82;
@@ -467,6 +499,7 @@ mod tag {
     pub const AUDIT: u8 = 0x92;
     pub const CHANNEL_MOVED: u8 = 0x93;
     pub const SERVER_LOCKED: u8 = 0x94;
+    pub const ROLES_CHANGED: u8 = 0x95;
 }
 
 impl ClientMsg {
@@ -559,7 +592,33 @@ impl ClientMsg {
                     w.u8(tag::SET_ROLE);
                     w.u32(*id);
                     w.u32(*user);
-                    w.u8(*role as u8);
+                    w.u32(role.0);
+                }
+                Request::CreateRole(settings) => {
+                    w.u8(tag::CREATE_ROLE);
+                    w.u32(*id);
+                    w.role_settings(settings);
+                }
+                Request::EditRole(role) => {
+                    w.u8(tag::EDIT_ROLE);
+                    w.u32(*id);
+                    w.role(role);
+                }
+                Request::MoveRole { role, to } => {
+                    w.u8(tag::MOVE_ROLE);
+                    w.u32(*id);
+                    w.u32(role.0);
+                    w.u16(*to);
+                }
+                Request::DeleteRole { role } => {
+                    w.u8(tag::DELETE_ROLE);
+                    w.u32(*id);
+                    w.u32(role.0);
+                }
+                Request::SetDefaultRole { role } => {
+                    w.u8(tag::SET_DEFAULT_ROLE);
+                    w.u32(*id);
+                    w.u32(role.0);
                 }
                 Request::SetServerMute { user, muted } => {
                     w.u8(tag::SET_SERVER_MUTE);
@@ -694,8 +753,31 @@ impl ClientMsg {
                 id: r.u32()?,
                 request: Request::SetRole {
                     user: r.u32()?,
-                    role: r.role()?,
+                    role: r.role_id()?,
                 },
+            },
+            tag::CREATE_ROLE => Self::Request {
+                id: r.u32()?,
+                request: Request::CreateRole(r.role_settings()?),
+            },
+            tag::EDIT_ROLE => Self::Request {
+                id: r.u32()?,
+                request: Request::EditRole(r.role()?),
+            },
+            tag::MOVE_ROLE => Self::Request {
+                id: r.u32()?,
+                request: Request::MoveRole {
+                    role: r.role_id()?,
+                    to: r.u16()?,
+                },
+            },
+            tag::DELETE_ROLE => Self::Request {
+                id: r.u32()?,
+                request: Request::DeleteRole { role: r.role_id()? },
+            },
+            tag::SET_DEFAULT_ROLE => Self::Request {
+                id: r.u32()?,
+                request: Request::SetDefaultRole { role: r.role_id()? },
             },
             tag::SET_SERVER_MUTE => Self::Request {
                 id: r.u32()?,
@@ -811,11 +893,16 @@ impl ServerMsg {
                     w.u64(*revision);
                     w.bool(*locked);
                 }
+                StateEvent::RolesChanged(roles) => {
+                    w.u8(tag::ROLES_CHANGED);
+                    w.u64(*revision);
+                    w.roles(roles);
+                }
                 StateEvent::UserRole { user, role } => {
                     w.u8(tag::USER_ROLE);
                     w.u64(*revision);
                     w.u32(*user);
-                    w.u8(*role as u8);
+                    w.u32(role.0);
                 }
                 StateEvent::UserServerMuted { user, muted } => {
                     w.u8(tag::USER_SERVER_MUTED);
@@ -881,6 +968,9 @@ impl ServerMsg {
                     Err(ErrorCode::ChannelFull) => 12,
                     Err(ErrorCode::WrongPassword) => 13,
                     Err(ErrorCode::LastOpenChannel) => 14,
+                    Err(ErrorCode::UnknownRole) => 15,
+                    Err(ErrorCode::TooManyRoles) => 16,
+                    Err(ErrorCode::DefaultRole) => 17,
                 });
             }
             Self::Snapshot(s) => {
@@ -972,11 +1062,15 @@ impl ServerMsg {
                 revision: r.u64()?,
                 event: StateEvent::ServerLocked { locked: r.bool()? },
             },
+            tag::ROLES_CHANGED => Self::Event {
+                revision: r.u64()?,
+                event: StateEvent::RolesChanged(r.roles()?),
+            },
             tag::USER_ROLE => Self::Event {
                 revision: r.u64()?,
                 event: StateEvent::UserRole {
                     user: r.u32()?,
-                    role: r.role()?,
+                    role: r.role_id()?,
                 },
             },
             tag::USER_SERVER_MUTED => Self::Event {
@@ -1040,6 +1134,9 @@ impl ServerMsg {
                     12 => Err(ErrorCode::ChannelFull),
                     13 => Err(ErrorCode::WrongPassword),
                     14 => Err(ErrorCode::LastOpenChannel),
+                    15 => Err(ErrorCode::UnknownRole),
+                    16 => Err(ErrorCode::TooManyRoles),
+                    17 => Err(ErrorCode::DefaultRole),
                     _ => return Err(ControlError::InvalidValue),
                 },
             },
@@ -1169,7 +1266,7 @@ impl Writer<'_> {
         self.bool(u.muted);
         self.bool(u.deafened);
         self.bool(u.server_muted);
-        self.u8(u.role as u8);
+        self.u32(u.role.0);
     }
     fn settings(&mut self, s: &ChannelSettings) {
         self.str(&s.name);
@@ -1177,6 +1274,25 @@ impl Writer<'_> {
         self.u8(s.limit);
         self.bool(s.afk);
         self.u16(s.idle_minutes);
+        self.bool(s.access.is_some());
+        if let Some(roles) = &s.access {
+            self.u16(len_u16(roles.len()));
+            roles.iter().for_each(|r| self.u32(r.0));
+        }
+    }
+    fn role_settings(&mut self, s: &RoleSettings) {
+        self.str(&s.name);
+        self.u8(s.color);
+        self.u16(s.permissions.bits());
+    }
+    fn role(&mut self, r: &Role) {
+        self.u32(r.id.0);
+        self.role_settings(&r.settings);
+    }
+    fn roles(&mut self, r: &Roles) {
+        self.u32(r.default.0);
+        self.u16(len_u16(r.list.len()));
+        r.list.iter().for_each(|r| self.role(r));
     }
     fn channel(&mut self, c: &Channel) {
         self.u32(c.id);
@@ -1186,6 +1302,7 @@ impl Writer<'_> {
     fn snapshot(&mut self, s: &Snapshot) {
         self.u64(s.revision);
         self.bool(s.locked);
+        self.roles(&s.roles);
         self.u16(len_u16(s.channels.len()));
         for c in &s.channels {
             self.channel(c);
@@ -1254,14 +1371,30 @@ impl Reader<'_> {
             muted: self.bool()?,
             deafened: self.bool()?,
             server_muted: self.bool()?,
-            role: self.role()?,
+            role: self.role_id()?,
+        })
+    }
+    fn role_id(&mut self) -> Result<RoleId, ControlError> {
+        self.u32().map(RoleId)
+    }
+    fn role_settings(&mut self) -> Result<RoleSettings, ControlError> {
+        Ok(RoleSettings {
+            name: self.str()?,
+            color: self.u8()?,
+            permissions: Permissions::from_bits(self.u16()?).ok_or(ControlError::InvalidValue)?,
         })
     }
     fn role(&mut self) -> Result<Role, ControlError> {
-        Role::ALL
-            .get(usize::from(self.u8()?))
-            .copied()
-            .ok_or(ControlError::InvalidValue)
+        Ok(Role {
+            id: self.role_id()?,
+            settings: self.role_settings()?,
+        })
+    }
+    fn roles(&mut self) -> Result<Roles, ControlError> {
+        Ok(Roles {
+            default: self.role_id()?,
+            list: self.list(Self::role)?,
+        })
     }
     fn settings(&mut self) -> Result<ChannelSettings, ControlError> {
         Ok(ChannelSettings {
@@ -1272,6 +1405,10 @@ impl Reader<'_> {
             limit: self.u8()?,
             afk: self.bool()?,
             idle_minutes: self.u16()?,
+            access: match self.bool()? {
+                true => Some(self.list(Self::role_id)?),
+                false => None,
+            },
         })
     }
     fn channel(&mut self) -> Result<Channel, ControlError> {
@@ -1297,6 +1434,7 @@ impl Reader<'_> {
         Ok(Snapshot {
             revision: self.u64()?,
             locked: self.bool()?,
+            roles: self.roles()?,
             channels: self.list(Self::channel)?,
             users: self.list(Self::user)?,
         })
@@ -1313,7 +1451,7 @@ impl Reader<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::moderation::{MAX_REASON_CHARS, PAGE_SIZE};
+    use crate::moderation::{MAX_REASON_CHARS, MAX_ROLE_NAME_CHARS, MAX_ROLES, PAGE_SIZE};
 
     fn body(frame: &[u8]) -> &[u8] {
         let len = frame_len(frame[..4].try_into().unwrap()).unwrap();
@@ -1329,7 +1467,11 @@ mod tests {
             muted: id % 2 == 0,
             deafened: false,
             server_muted: id == 4,
-            role: if id == 3 { Role::Admin } else { Role::Member },
+            role: if id == 3 {
+                RoleId::ADMIN
+            } else {
+                RoleId::MEMBER
+            },
         }
     }
 
@@ -1342,6 +1484,7 @@ mod tests {
                 limit: 5,
                 afk: id == 2,
                 idle_minutes: 300,
+                access: (id != 1).then(|| vec![RoleId(7); MAX_ROLES]),
             },
             locked: id == 5,
         }
@@ -1460,7 +1603,7 @@ mod tests {
                 id: 9,
                 request: Request::SetRole {
                     user: 4,
-                    role: Role::Moderator,
+                    role: RoleId::MODERATOR,
                 },
             },
             ClientMsg::Request {
@@ -1497,6 +1640,29 @@ mod tests {
                 id: 15,
                 request: Request::ListAudit { before: 77 },
             },
+            ClientMsg::Request {
+                id: 16,
+                request: Request::CreateRole(Roles::default().list[0].settings.clone()),
+            },
+            ClientMsg::Request {
+                id: 17,
+                request: Request::EditRole(Roles::default().list[1].clone()),
+            },
+            ClientMsg::Request {
+                id: 18,
+                request: Request::MoveRole {
+                    role: RoleId(5),
+                    to: 3,
+                },
+            },
+            ClientMsg::Request {
+                id: 19,
+                request: Request::DeleteRole { role: RoleId(5) },
+            },
+            ClientMsg::Request {
+                id: 20,
+                request: Request::SetDefaultRole { role: RoleId(5) },
+            },
             ClientMsg::Ping { token: 5 },
             ClientMsg::Active,
         ] {
@@ -1515,6 +1681,7 @@ mod tests {
         let snapshot = Snapshot {
             revision: 1 << 40,
             locked: true,
+            roles: Roles::default(),
             channels: vec![channel(1, "Лобби"), channel(2, "Рейд")],
             users: vec![user(3, "Вы"), user(4, "Ерлан")],
         };
@@ -1569,9 +1736,10 @@ mod tests {
             event(StateEvent::ChannelChanged(channel(5, "Другой"))),
             event(StateEvent::ChannelMoved { channel: 5, to: 0 }),
             event(StateEvent::ChannelDeleted { channel: 5 }),
+            event(StateEvent::RolesChanged(Roles::default())),
             event(StateEvent::UserRole {
                 user: 9,
-                role: Role::Owner,
+                role: RoleId::OWNER,
             }),
             event(StateEvent::UserMoved {
                 user: 9,
@@ -1628,6 +1796,9 @@ mod tests {
             ErrorCode::ChannelFull,
             ErrorCode::WrongPassword,
             ErrorCode::LastOpenChannel,
+            ErrorCode::UnknownRole,
+            ErrorCode::TooManyRoles,
+            ErrorCode::DefaultRole,
         ] {
             let msg = ServerMsg::Reply {
                 id: 1,
@@ -1642,6 +1813,13 @@ mod tests {
     #[test]
     fn the_largest_messages_fit_a_frame() {
         let channel = |id| channel(id, &"😀".repeat(MAX_CHANNEL_NAME_CHARS));
+        let role = Role {
+            id: RoleId(9),
+            settings: RoleSettings {
+                name: "😀".repeat(MAX_ROLE_NAME_CHARS),
+                ..RoleSettings::default()
+            },
+        };
         let msg = ServerMsg::Welcome {
             version: CONTROL_VERSION,
             user_id: 1,
@@ -1649,6 +1827,10 @@ mod tests {
             snapshot: Snapshot {
                 revision: 1,
                 locked: false,
+                roles: Roles {
+                    list: vec![role.clone(); MAX_ROLES],
+                    default: role.id,
+                },
                 channels: (0..MAX_CHANNELS as u32).map(channel).collect(),
                 users: (0..200)
                     .map(|id| user(id, &"😀".repeat(MAX_NICKNAME_CHARS)))
@@ -1719,7 +1901,7 @@ mod tests {
         );
         // A huge list count with no items is truncated, not a huge allocation.
         assert_eq!(
-            ServerMsg::decode(&[0x8B, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0xFF, 0xFF]),
+            ServerMsg::decode(&[0x8B, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 3, 0xFF, 0xFF]),
             Err(ControlError::Truncated)
         );
         // Unknown error code in a reply.
@@ -1727,9 +1909,9 @@ mod tests {
             ServerMsg::decode(&[0x8A, 0, 0, 0, 1, 0xEE]),
             Err(ControlError::InvalidValue)
         );
-        // Unknown role.
+        // A permission without a meaning.
         assert_eq!(
-            ClientMsg::decode(&[0x0C, 0, 0, 0, 1, 0, 0, 0, 2, 4]),
+            ClientMsg::decode(&[0x17, 0, 0, 0, 1, 0, 1, b'a', 0, 0xFF, 0xFF]),
             Err(ControlError::InvalidValue)
         );
     }

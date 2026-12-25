@@ -7,8 +7,8 @@
 use std::time::Duration;
 
 use egui::{
-    self, Align, Align2, CentralPanel, Frame, Id, Key, Layout, Margin, Order, Panel, RichText,
-    ScrollArea, TextEdit, Ui, vec2,
+    self, Align, Align2, CentralPanel, Color32, Frame, Id, Key, Layout, Margin, Order, Panel,
+    RichText, ScrollArea, TextEdit, Ui, vec2,
 };
 
 use super::*;
@@ -236,16 +236,23 @@ impl App {
                 widgets::tile(ui, channel_icon(ch.settings.icon), 32.0, false);
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 1.0;
+                    // As high as the name, so that the signs before it are centred.
+                    ui.spacing_mut().interact_size.y = 18.0;
                     ui.add_space(11.0);
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 5.0;
-                        ui.spacing_mut().interact_size.y = 0.0;
-                        if ch.locked {
-                            ui.label(widgets::glyph(icon::LOCK_SIMPLE, 12.0, c::TEXT_SECONDARY));
+                        for glyph in closed_by(ch) {
+                            ui.label(widgets::glyph(glyph, 12.0, c::TEXT_SECONDARY));
                         }
-                        ui.add(egui::Label::new(title(&ch.settings.name)).truncate());
+                        let mut name = title(&ch.settings.name);
+                        if o.no_access(ch) {
+                            name = name.color(c::TEXT_SECONDARY);
+                        }
+                        ui.add(egui::Label::new(name).truncate());
                     });
-                    let mut who = if users.is_empty() && ch.settings.afk {
+                    let mut who = if o.no_access(ch) {
+                        tr("Not for your role", "Не для вашей роли").to_owned()
+                    } else if users.is_empty() && ch.settings.afk {
                         no_voice().to_owned()
                     } else if users.is_empty() {
                         tr("Nobody here", "Никого нет").to_owned()
@@ -279,8 +286,8 @@ impl App {
                     act.push(Action::Open(Sheet::Channel(ch.id)));
                 }
                 ui.label(secondary(&head_count(ch, users.len())));
-                if ch.locked {
-                    ui.label(widgets::glyph(icon::LOCK_SIMPLE, 13.0, c::TEXT_SECONDARY));
+                for glyph in closed_by(ch) {
+                    ui.label(widgets::glyph(glyph, 13.0, c::TEXT_SECONDARY));
                 }
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                     let name = RichText::new(&ch.settings.name).font(semibold(16.0));
@@ -301,12 +308,12 @@ impl App {
                         Some((icon::PROHIBIT, c::RED))
                     } else if u.deafened {
                         Some((icon::SPEAKER_SLASH, c::TEXT))
-                    } else if u.muted {
+                    } else if u.muted || !o.roles.can(u.role, Permission::Speak) {
                         Some((icon::MICROPHONE_SLASH, c::TEXT))
                     } else {
                         None
                     };
-                    let (mood, rank) = (self.mood(o, u), role_icon(u.role));
+                    let (mood, rank) = (self.mood(o, u), role_icon(&o.roles, u.role));
                     let r =
                         widgets::person(ui, u.id, &u.nickname, u.id == o.me, mood, corner, rank);
                     if r.clicked() || r.secondary_clicked() {
@@ -320,7 +327,7 @@ impl App {
     fn mood(&self, o: &Online, u: &User) -> Mood {
         Mood {
             talking: self.speaking(o, u),
-            muted: u.muted || u.server_muted,
+            muted: u.muted || u.server_muted || !o.roles.can(u.role, Permission::Speak),
         }
     }
 
@@ -328,11 +335,11 @@ impl App {
     fn microphone(&self, o: &Online) -> (&'static str, Tone, &'static str) {
         let muted = self.cfg.muted;
         let glyph = match () {
-            () if o.server_muted() => icon::PROHIBIT,
+            () if o.server_muted() || o.mute_role() => icon::PROHIBIT,
             () if muted => icon::MICROPHONE_SLASH,
             () => icon::MICROPHONE,
         };
-        let tone = if muted || o.server_muted() {
+        let tone = if muted || o.server_muted() || o.mute_role() {
             Tone::Off
         } else if self.shared.stats.transmitting.load(Ordering::Relaxed) {
             Tone::Live
@@ -364,6 +371,11 @@ impl App {
             (
                 c::RED,
                 tr("Muted by a moderator", "Вас заглушил модератор").to_owned(),
+            )
+        } else if o.mute_role() {
+            (
+                grey,
+                tr("Your role only listens", "Ваша роль только слушает").to_owned(),
             )
         } else if muted {
             (grey, tr("Microphone off", "Микрофон выключен").to_owned())
@@ -479,7 +491,9 @@ impl App {
         let Some(o) = self.online() else {
             return;
         };
-        let online = o.reconnecting.is_none();
+        let writes = o.roles.can(o.role(), Permission::Chat);
+        let online = o.reconnecting.is_none() && writes;
+        let silent = o.reconnecting.is_none() && !writes;
         let channel = o.channel_name(o.my_channel()).to_owned();
         let (glyph, tone, tip) = self.microphone(o);
         let focused = self.no_sheet();
@@ -505,6 +519,7 @@ impl App {
                     let send = round_button(ui, icon::PAPER_PLANE_RIGHT, 40.0, ready)
                         .on_hover_text(tr("Send", "Отправить"));
                     let hint = match self.tab {
+                        _ if silent => tr("Your role only reads", "Ваша роль только читает"),
                         Tab::Server => tr("Message to everyone", "Сообщение всем"),
                         Tab::Channel => tr("Message to the channel", "Сообщение в канал"),
                     };
@@ -801,6 +816,19 @@ impl App {
                 })
                 .1
             }
+            (Sheet::GiveRole(id), Some(o)) => match o.users.get(id) {
+                Some(u) => sheet(ui, "give-role", &u.nickname, |ui| give_role(ui, o, u, act)).1,
+                None => true,
+            },
+            (Sheet::Roles, Some(o)) => {
+                sheet(ui, "roles", tr("Roles", "Роли"), |ui| roles(ui, o, act)).1
+            }
+            (Sheet::Role(id), Some(o)) => {
+                sheet(ui, "role", role_name(&o.roles, *id), |ui| {
+                    role_menu(ui, o, *id, act);
+                })
+                .1
+            }
             (Sheet::User(id), Some(o)) => match o.users.get(id) {
                 Some(u) => sheet(ui, "user", &u.nickname, |ui| self.user_menu(ui, o, u, act)).1,
                 None => true,
@@ -827,7 +855,7 @@ impl App {
                 "{} · потери {loss} %",
                 o.address; loss)));
             ui.add_space(6.0);
-            if o.can(Permission::ChannelCreate)
+            if o.can(Permission::ChannelEdit)
                 && menu_row(
                     ui,
                     icon::PLUS,
@@ -855,6 +883,11 @@ impl App {
                     o.locked,
                 ))));
             }
+            if o.can(Permission::RoleAssign)
+                && menu_row(ui, icon::SHIELD_STAR, tr("Roles…", "Роли…"), false).clicked()
+            {
+                act.push(Action::Open(Sheet::Roles));
+            }
             if o.can(Permission::UserBan)
                 && menu_row(ui, icon::PROHIBIT, tr("Bans…", "Баны…"), false).clicked()
             {
@@ -866,7 +899,7 @@ impl App {
                 act.push(Action::OpenAudit);
             }
             if o.reconnecting.is_none()
-                && o.role() != Role::Owner
+                && o.role() != RoleId::OWNER
                 && menu_row(
                     ui,
                     icon::CROWN_SIMPLE,
@@ -901,7 +934,11 @@ impl App {
                 if u.id == o.me {
                     ui.label(secondary(tr("This is you", "Это вы")));
                 }
-                let mut about = format!("{} · {}", role_name(u.role), o.channel_name(u.channel));
+                let mut about = format!(
+                    "{} · {}",
+                    role_name(&o.roles, u.role),
+                    o.channel_name(u.channel)
+                );
                 if u.server_muted {
                     about += tr(" · muted by a moderator", " · заглушён модератором");
                 } else if u.muted {
@@ -921,6 +958,10 @@ impl App {
     fn admin_dialog(&mut self, ui: &Ui) {
         let Some(d) = &mut self.admin_dialog else {
             return;
+        };
+        let (mine, roles) = match &self.conn {
+            Conn::Online(o) => (o.roles.permissions(o.role()), &o.roles.list[..]),
+            _ => Default::default(),
         };
         let (heading, button) = match &*d {
             AdminDialog::Channel { id: None, .. } => {
@@ -955,19 +996,45 @@ impl App {
                 tr("Kick", "Отключить"),
             ),
             AdminDialog::Ban { .. } => (tr("Ban", "Забанить"), tr("Ban", "Забанить")),
+            AdminDialog::Role { id: None, .. } => {
+                (tr("New role", "Новая роль"), tr("Create", "Создать"))
+            }
+            AdminDialog::Role { .. } => (
+                tr("Role settings", "Настройки роли"),
+                tr("Save", "Сохранить"),
+            ),
+            AdminDialog::DeleteRole { .. } => {
+                (tr("Delete role", "Удалить роль"), tr("Delete", "Удалить"))
+            }
             AdminDialog::Transfer { .. } => (
                 tr("Transfer the server", "Передать сервер"),
                 tr("Transfer", "Передать"),
             ),
         };
         // What cannot be undone needs a click.
-        let final_step = matches!(d, AdminDialog::Delete { .. } | AdminDialog::Transfer { .. });
+        let final_step = matches!(
+            d,
+            AdminDialog::Delete { .. }
+                | AdminDialog::DeleteRole { .. }
+                | AdminDialog::Transfer { .. }
+        );
         let danger = matches!(
             d,
-            AdminDialog::Delete { .. } | AdminDialog::Kick { .. } | AdminDialog::Ban { .. }
+            AdminDialog::Delete { .. }
+                | AdminDialog::DeleteRole { .. }
+                | AdminDialog::Kick { .. }
+                | AdminDialog::Ban { .. }
         );
         let ((), mut chosen) = question(ui, "admin", heading, (button, danger), |ui| match d {
-            AdminDialog::Channel { settings, lock, .. } => channel_form(ui, settings, lock),
+            AdminDialog::Channel { settings, lock, .. } => {
+                channel_form(ui, settings, lock, roles);
+            }
+            AdminDialog::Role { settings, .. } => role_form(ui, settings, mine),
+            AdminDialog::DeleteRole { name, .. } => {
+                ui.label(tf!(
+                    "Delete role “{name}”? Its people get the role of newcomers.",
+                    "Удалить роль «{name}»? Её участники получат роль новичков."; name));
+            }
             AdminDialog::Enter { name, password, .. } => {
                 ui.label(secondary(name));
                 password_field(ui, password);
@@ -1005,8 +1072,8 @@ impl App {
                     tr("32 characters", "32 символа"),
                 );
                 ui.label(secondary(
-                        tr("This command on the server prints the token: teamsay-server owner-token. The previous owner becomes an administrator.", "Токен печатает команда на сервере: teamsay-server owner-token. \
-                         Прежний владелец станет администратором."),
+                        tr("This command on the server prints the token: teamsay-server owner-token. The previous owner gets the highest role.", "Токен печатает команда на сервере: teamsay-server owner-token. \
+                         Прежний владелец получит высшую роль."),
                     ));
             }
             AdminDialog::Kick { name, reason, .. } => {
@@ -1049,7 +1116,7 @@ impl App {
             }
             AdminDialog::Transfer { name, .. } => {
                 ui.label(tf!(
-                        "“{name}” becomes the owner and you become an administrator. Only the new owner or a command on the server can give it back.", "Владельцем станет «{name}», а вы — администратором. Вернуть сервер \
+                        "“{name}” becomes the owner and you get the highest role. Only the new owner or a command on the server can give it back.", "Владельцем станет «{name}», а вы получите высшую роль. Вернуть сервер \
                          сможет только новый владелец или команда на сервере."; name));
             }
         });
@@ -1126,9 +1193,23 @@ impl App {
                 minutes,
                 reason,
             }),
+            AdminDialog::Role { id, mut settings } => {
+                // A name that was only shown in the user's language stays as it is.
+                let old = id.and_then(|id| roles.iter().find(|r| r.id == id));
+                if let Some(old) = old.map(|r| &r.settings.name)
+                    && role_text(old) == settings.name.trim()
+                {
+                    settings.name.clone_from(old);
+                }
+                settings.validated().map(|settings| match id {
+                    None => Request::CreateRole(settings),
+                    Some(id) => Request::EditRole(Role { id, settings }),
+                })
+            }
+            AdminDialog::DeleteRole { role, .. } => Some(Request::DeleteRole { role }),
             AdminDialog::Transfer { user, .. } => Some(Request::SetRole {
                 user,
-                role: Role::Owner,
+                role: RoleId::OWNER,
             }),
         };
         // Not valid yet: the window stays open.
@@ -1137,7 +1218,13 @@ impl App {
         };
         self.admin_dialog = None;
         if let Some(o) = self.online() {
-            o.link.send(request);
+            o.link.send(request.clone());
+        }
+        if matches!(
+            request,
+            Request::CreateRole(_) | Request::EditRole(_) | Request::DeleteRole { .. }
+        ) {
+            self.actions.push(Action::Open(Sheet::Roles));
         }
     }
 
@@ -1453,7 +1540,7 @@ fn channel_menu(ui: &mut Ui, o: &Online, channel: u32, act: &mut Vec<Action>) {
         }
     }
     // The last channel stays.
-    if o.can(Permission::ChannelDelete)
+    if o.can(Permission::ChannelEdit)
         && o.channels.len() > 1
         && menu_row(ui, icon::TRASH, tr("Delete…", "Удалить…"), true).clicked()
     {
@@ -1462,6 +1549,15 @@ fn channel_menu(ui: &mut Ui, o: &Online, channel: u32, act: &mut Vec<Action>) {
             name: settings.name.clone(),
         }));
     }
+}
+
+/// What keeps some people out.
+fn closed_by(ch: &Channel) -> impl Iterator<Item = &'static str> {
+    let roles = ch.settings.access.as_ref().map(|_| icon::SHIELD);
+    ch.locked
+        .then_some(icon::LOCK_SIMPLE)
+        .into_iter()
+        .chain(roles)
 }
 
 /// Shown where nobody is heard.
@@ -1532,7 +1628,7 @@ fn password_field(ui: &mut Ui, password: &mut String) {
 }
 
 /// Everything about a channel that can be chosen.
-fn channel_form(ui: &mut Ui, s: &mut ChannelSettings, lock: &mut Lock) {
+fn channel_form(ui: &mut Ui, s: &mut ChannelSettings, lock: &mut Lock, roles: &[Role]) {
     const LIMITS: [u8; 11] = [0, 2, 3, 4, 5, 6, 8, 10, 15, 20, 50];
     const IDLE: [u16; 5] = [0, 5, 15, 30, 60];
     field(
@@ -1556,6 +1652,7 @@ fn channel_form(ui: &mut Ui, s: &mut ChannelSettings, lock: &mut Lock) {
     ui.add_space(4.0);
     if !s.afk {
         lock_form(ui, lock, tr("Password to join", "Вход по паролю"));
+        access_form(ui, &mut s.access, roles);
         ui.label(secondary(tr("Most people at a time", "Лимит участников")));
         let people = |n: u8| match n {
             0 => tr("No limit", "Без лимита").to_owned(),
@@ -1601,15 +1698,230 @@ fn channel_form(ui: &mut Ui, s: &mut ChannelSettings, lock: &mut Lock) {
         "Away: silent and not using the keyboard or the mouse.",
         "Отошёл — значит молчит и не трогает клавиатуру и мышь.",
     )));
+    access_form(ui, &mut s.access, roles);
+}
+
+/// Which roles may enter a channel.
+fn access_form(ui: &mut Ui, access: &mut Option<Vec<RoleId>>, roles: &[Role]) {
+    let mut some = access.is_some();
+    widgets::switch(
+        ui,
+        &mut some,
+        tr("Only for some roles", "Только для некоторых ролей"),
+    );
+    let changed = some != access.is_some();
+    if changed {
+        *access = some.then(Vec::new);
+    }
+    ui.add_space(4.0);
+    let Some(access) = access else {
+        return;
+    };
+    let spacing = std::mem::replace(&mut ui.spacing_mut().item_spacing.y, 0.0);
+    let everywhere = |r: &&Role| r.settings.permissions.has(Permission::ChannelEdit);
+    for r in roles.iter().filter(|r| !everywhere(r)) {
+        let mut on = access.contains(&r.id);
+        let before = on;
+        ui.push_id(r.id.0, |ui| {
+            widgets::switch(ui, &mut on, role_text(&r.settings.name));
+        });
+        if on && !before {
+            access.push(r.id);
+        } else if !on {
+            access.retain(|a| *a != r.id);
+        }
+    }
+    ui.spacing_mut().item_spacing.y = spacing;
+    ui.label(secondary(tr(
+        "Those who manage channels can always join.",
+        "Кто управляет каналами, может войти всегда.",
+    )));
+    if changed {
+        // The list has just appeared, maybe below what is visible.
+        ui.scroll_to_cursor(Some(Align::BOTTOM));
+    }
+    ui.add_space(4.0);
+}
+
+fn permission_text(p: Permission) -> &'static str {
+    match p {
+        Permission::Speak => tr("Talk", "Говорить"),
+        Permission::Chat => tr("Write in the chat", "Писать в чат"),
+        Permission::ChannelEdit => tr(
+            "Manage and enter all channels",
+            "Все каналы: менять и входить",
+        ),
+        Permission::ServerEdit => tr("Set the server password", "Менять пароль сервера"),
+        Permission::UserMute => tr("Mute people", "Заглушать участников"),
+        Permission::UserKick => tr("Kick people", "Отключать участников"),
+        Permission::UserBan => tr("Ban people", "Банить участников"),
+        Permission::RoleAssign => tr("Give and change lower roles", "Выдавать и менять роли ниже"),
+        Permission::AuditRead => tr("Read the audit log", "Смотреть журнал"),
+    }
+}
+
+/// Everything about a role that can be chosen; only the permissions one has.
+fn role_form(ui: &mut Ui, s: &mut RoleSettings, mine: Permissions) {
+    field(
+        ui,
+        tr("Name", "Название"),
+        &mut s.name,
+        tr("up to 24 characters", "до 24 символов"),
+    );
+    ui.label(secondary(tr("Color", "Цвет")));
+    if let Some(i) = widgets::swatches(ui, &c::ROLES, usize::from(s.color)) {
+        s.color = i as u8;
+    }
+    ui.add_space(6.0);
+    ui.label(secondary(tr("What it allows", "Что разрешено")));
+    ui.spacing_mut().item_spacing.y = 0.0;
+    for p in Permission::ALL {
+        if mine.has(p) {
+            let mut on = s.permissions.has(p);
+            widgets::switch(ui, &mut on, permission_text(p));
+            s.permissions.set(p, on);
+        }
+    }
+}
+
+/// A line of a list of roles.
+fn role_row(ui: &mut Ui, o: &Online, r: &Role, note: &str) -> egui::Response {
+    row(ui, size::ROW_HEIGHT, |ui| {
+        let color = role_color(r);
+        let glyph = role_icon(&o.roles, r.id).map_or(icon::USER, |(g, _)| g);
+        ui.label(widgets::glyph(glyph, 18.0, color));
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.label(secondary(note));
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                let name = RichText::new(role_text(&r.settings.name)).font(regular(15.0));
+                ui.add(egui::Label::new(name).truncate());
+            });
+        });
+    })
+}
+
+/// All roles, highest first.
+fn roles(ui: &mut Ui, o: &Online, act: &mut Vec<Action>) {
+    ui.spacing_mut().item_spacing.y = 0.0;
+    ui.label(secondary(tr(
+        "Each role is above those below it in the list.",
+        "Каждая роль старше тех, что ниже в списке.",
+    )));
+    ui.add_space(6.0);
+    for r in &o.roles.list {
+        let note = if r.id == o.roles.default {
+            tr("for newcomers", "для новичков")
+        } else {
+            ""
+        };
+        if role_row(ui, o, r, note).clicked() {
+            act.push(Action::Open(Sheet::Role(r.id)));
+        }
+    }
+    if menu_row(ui, icon::PLUS, tr("Create role…", "Создать роль…"), false).clicked()
+    {
+        let mine = o.roles.permissions(o.role());
+        let usual = [Permission::Speak, Permission::Chat];
+        act.push(Action::OpenAdmin(AdminDialog::Role {
+            id: None,
+            settings: RoleSettings {
+                permissions: usual.into_iter().filter(|&p| mine.has(p)).collect(),
+                ..RoleSettings::default()
+            },
+        }));
+    }
+}
+
+fn role_menu(ui: &mut Ui, o: &Online, id: RoleId, act: &mut Vec<Action>) {
+    ui.spacing_mut().item_spacing.y = 0.0;
+    let Some(r) = o.roles.get(id) else {
+        return;
+    };
+    let change = o.roles.can_change(o.role(), id);
+    if !change {
+        ui.label(secondary(tr(
+            "Only a higher role can change this one.",
+            "Изменить её может только роль выше.",
+        )));
+    }
+    if id == o.roles.default {
+        ui.label(secondary(tr(
+            "Newcomers get this role.",
+            "Эту роль получают новички.",
+        )));
+    }
+    if change {
+        if menu_row(
+            ui,
+            icon::PENCIL_SIMPLE,
+            tr("Role settings…", "Настройки роли…"),
+            false,
+        )
+        .clicked()
+        {
+            act.push(Action::OpenAdmin(AdminDialog::Role {
+                id: Some(id),
+                settings: RoleSettings {
+                    name: role_text(&r.settings.name).to_owned(),
+                    ..r.settings.clone()
+                },
+            }));
+        }
+        let at = o.roles.rank(id) - 1;
+        let up = (icon::ARROW_UP, tr("Move up", "Поднять выше"));
+        let down = (icon::ARROW_DOWN, tr("Move down", "Опустить ниже"));
+        // Not above one's own.
+        let above = at.checked_sub(1).filter(|&to| to >= o.roles.rank(o.role()));
+        let below = Some(at + 1).filter(|&to| to < o.roles.list.len());
+        for ((glyph, text), to) in [(up, above), (down, below)] {
+            let Some(to) = to else {
+                continue;
+            };
+            if menu_row(ui, glyph, text, false).clicked() {
+                let to = u16::try_from(to).unwrap_or(u16::MAX);
+                act.push(Action::Ask(Request::MoveRole { role: id, to }));
+                act.push(Action::Open(Sheet::Roles));
+            }
+        }
+        if id != o.roles.default {
+            let give = tr("Give to newcomers", "Выдавать новичкам");
+            if menu_row(ui, icon::USER, give, false).clicked() {
+                act.push(Action::Ask(Request::SetDefaultRole { role: id }));
+                act.push(Action::Open(Sheet::Roles));
+            }
+            if menu_row(ui, icon::TRASH, tr("Delete…", "Удалить…"), true).clicked() {
+                act.push(Action::OpenAdmin(AdminDialog::DeleteRole {
+                    role: id,
+                    name: role_text(&r.settings.name).to_owned(),
+                }));
+            }
+        }
+    }
+}
+
+/// The roles that `u` can be given.
+fn give_role(ui: &mut Ui, o: &Online, u: &User, act: &mut Vec<Action>) {
+    ui.spacing_mut().item_spacing.y = 0.0;
+    for r in &o.roles.list {
+        let has = r.id == u.role;
+        if !has && !o.roles.can_assign(o.role(), u.role, r.id) {
+            continue;
+        }
+        let note = if has {
+            tr("current", "сейчас")
+        } else {
+            ""
+        };
+        if role_row(ui, o, r, note).clicked() && !has {
+            let (user, role) = (u.id, r.id);
+            act.push(Action::Ask(Request::SetRole { user, role }));
+        }
+    }
 }
 
 /// What one's role allows to do to `u`; nothing for most people.
 fn user_menu(ui: &mut Ui, o: &Online, u: &User, act: &mut Vec<Action>) {
-    // The least a role can do to others is muting.
-    if !o.role().can_over(Permission::UserMute, u.role) {
-        return;
-    }
-    let (me, user) = (o.role(), u.id);
+    let user = u.id;
     let name = || u.nickname.clone();
     let mut add =
         |ui: &mut Ui, glyph: &str, label: &str, danger: bool, action: &dyn Fn() -> Action| {
@@ -1617,36 +1929,29 @@ fn user_menu(ui: &mut Ui, o: &Online, u: &User, act: &mut Vec<Action>) {
                 act.push(action());
             }
         };
-    let (g, mute) = if u.server_muted {
-        (icon::MICROPHONE, tr("Unmute", "Вернуть голос"))
-    } else {
-        (
-            icon::MICROPHONE_SLASH,
-            tr("Mute for everyone", "Заглушить для всех"),
-        )
-    };
-    add(ui, g, mute, false, &|| {
-        Action::Ask(Request::SetServerMute {
-            user,
-            muted: !u.server_muted,
-        })
-    });
-    for (role, label) in [
-        (
-            Role::Admin,
-            tr("Make administrator", "Сделать администратором"),
-        ),
-        (Role::Moderator, tr("Make moderator", "Сделать модератором")),
-        (Role::Member, tr("Make member", "Сделать участником")),
-    ] {
-        if role != u.role && me.can_assign(u.role, role) {
-            let g = role_icon(role).unwrap_or(icon::USER);
-            add(ui, g, label, false, &|| {
-                Action::Ask(Request::SetRole { user, role })
-            });
-        }
+    if o.can_over(Permission::UserMute, u) {
+        let (g, mute) = if u.server_muted {
+            (icon::MICROPHONE, tr("Unmute", "Вернуть голос"))
+        } else {
+            (
+                icon::MICROPHONE_SLASH,
+                tr("Mute for everyone", "Заглушить для всех"),
+            )
+        };
+        add(ui, g, mute, false, &|| {
+            Action::Ask(Request::SetServerMute {
+                user,
+                muted: !u.server_muted,
+            })
+        });
     }
-    if me.can_assign(u.role, Role::Owner) {
+    if o.can_over(Permission::RoleAssign, u) {
+        let label = tr("Change role…", "Сменить роль…");
+        add(ui, icon::SHIELD, label, false, &|| {
+            Action::Open(Sheet::GiveRole(user))
+        });
+    }
+    if o.role() == RoleId::OWNER && user != o.me {
         add(
             ui,
             icon::CROWN_SIMPLE,
@@ -1655,7 +1960,7 @@ fn user_menu(ui: &mut Ui, o: &Online, u: &User, act: &mut Vec<Action>) {
             &|| Action::OpenAdmin(AdminDialog::Transfer { user, name: name() }),
         );
     }
-    if me.can_over(Permission::UserKick, u.role) {
+    if o.can_over(Permission::UserKick, u) {
         add(
             ui,
             icon::USER_MINUS,
@@ -1670,7 +1975,7 @@ fn user_menu(ui: &mut Ui, o: &Online, u: &User, act: &mut Vec<Action>) {
             },
         );
     }
-    if me.can_over(Permission::UserBan, u.role) {
+    if o.can_over(Permission::UserBan, u) {
         add(
             ui,
             icon::PROHIBIT,
@@ -1688,13 +1993,25 @@ fn user_menu(ui: &mut Ui, o: &Online, u: &User, act: &mut Vec<Action>) {
     }
 }
 
-fn role_icon(r: Role) -> Option<&'static str> {
-    match r {
-        Role::Member => None,
-        Role::Moderator => Some(icon::SHIELD),
-        Role::Admin => Some(icon::SHIELD_STAR),
-        Role::Owner => Some(icon::CROWN_SIMPLE),
+/// The sign of a role; none for the one that everyone has.
+fn role_icon(roles: &Roles, id: RoleId) -> Option<(&'static str, Color32)> {
+    if id == RoleId::OWNER {
+        return Some((icon::CROWN_SIMPLE, c::YELLOW));
     }
+    let r = roles.get(id).filter(|r| r.id != roles.default)?;
+    let has = |p| r.settings.permissions.has(p);
+    let glyph = if has(Permission::RoleAssign) {
+        icon::SHIELD_STAR
+    } else if has(Permission::UserMute) || has(Permission::UserKick) || has(Permission::UserBan) {
+        icon::SHIELD
+    } else {
+        icon::STAR
+    };
+    Some((glyph, role_color(r)))
+}
+
+fn role_color(r: &Role) -> Color32 {
+    c::ROLES[usize::from(r.settings.color) % c::ROLES.len()]
 }
 
 /// Draws the loaded rows; returns the last one if the user asks for more.
@@ -1791,8 +2108,27 @@ fn audit_text(e: &AuditEntry) -> String {
             tr("removed the server password", "снятие пароля сервера").into()
         }
         AuditAction::RoleChanged => {
-            let role = Role::from_name(detail).map_or(detail.as_str(), |r| role_name(r));
+            // Before there were roles of the server's own, their names were these.
+            let role = match detail.as_str() {
+                "" | "owner" => role_name(&Roles::default(), RoleId::OWNER).to_owned(),
+                "admin" => role_text("Administrator").to_owned(),
+                "moderator" => role_text("Moderator").to_owned(),
+                "member" => role_text("Member").to_owned(),
+                name => role_text(name).to_owned(),
+            };
             tf!("role for {target}: {role}", "роль для {target}: {role}"; target, role)
+        }
+        AuditAction::RoleCreated => {
+            tf!("created role “{target}”", "создание роли «{target}»"; target)
+        }
+        AuditAction::RoleEdited if detail.is_empty() => {
+            tf!("changed role “{target}”", "изменение роли «{target}»"; target)
+        }
+        AuditAction::RoleEdited => tf!(
+            "renamed role “{target}” to “{detail}”",
+            "переименование роли «{target}» в «{detail}»"; target, detail),
+        AuditAction::RoleDeleted => {
+            tf!("deleted role “{target}”", "удаление роли «{target}»"; target)
         }
         AuditAction::OwnerClaimed => tr(
             "became the owner with a token",

@@ -39,6 +39,7 @@ pub struct Welcome {
     pub revision: u64,
     /// The server has a password.
     pub locked: bool,
+    pub roles: teamsay_protocol::moderation::Roles,
     pub channels: Vec<teamsay_protocol::control::Channel>,
     pub users: Vec<teamsay_protocol::control::User>,
 }
@@ -112,6 +113,7 @@ pub async fn hello_with(
                 server_name,
                 revision: snapshot.revision,
                 locked: snapshot.locked,
+                roles: snapshot.roles,
                 channels: snapshot.channels,
                 users: snapshot.users,
             },

@@ -18,7 +18,8 @@ control messages on a reliable stream and no voice before the user has joined a 
   finish within 5 s, and `user_id` is persistent per key.
   *Version 3* ([ADR-0011](0011-control-replies-and-revisions.md)) adds request ids with
   replies, event revisions, snapshots and ping.
-- Framing: `len: u32 BE` + body (`tag: u8` + fields), at most 64 KiB
+- Framing: `len: u32 BE` + body (`tag: u8` + fields), at most 64 KiB, 128 KiB since
+  [ADR-0018](0018-custom-roles.md)
   (`MAX_CONTROL_FRAME_SIZE`). Integers big-endian, `bool` 0/1, strings `u16` length +
   UTF-8, lists `u16` count + items. Trailing bytes, unknown tags and invalid values are
   errors; a malformed frame from a client ends its session. Hand-written encoding

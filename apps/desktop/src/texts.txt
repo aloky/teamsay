@@ -633,15 +633,15 @@ uk неприпустима назва
 kk атау жарамсыз
 ky аталыш жараксыз
 
-= a channel with this name already exists
-de ein Kanal mit diesem Namen existiert bereits
-es ya existe un canal con ese nombre
-fr un salon porte déjà ce nom
-pt já existe um canal com esse nome
-tr bu adda bir kanal zaten var
-uk канал із такою назвою вже є
-kk мұндай атаулы арна бар
-ky мындай аталыштагы канал бар
+= this name is already in use
+de dieser Name wird schon verwendet
+es este nombre ya está en uso
+fr ce nom est déjà utilisé
+pt esse nome já está em uso
+tr bu ad zaten kullanılıyor
+uk ця назва вже зайнята
+kk бұл атау бос емес
+ky бул аталыш бош эмес
 
 = it is the last channel
 de das ist der letzte Kanal
@@ -843,45 +843,45 @@ uk немає з'єднання: перевірте адресу і порт (UD
 kk байланыс жоқ: мекенжай мен портты (UDP) тексеріңіз
 ky байланыш жок: дарек менен портту (UDP) текшериңиз
 
-= member
+= Member
 de Mitglied
-es miembro
-fr membre
-pt membro
-tr üye
-uk учасник
-kk қатысушы
-ky катышуучу
+es Miembro
+fr Membre
+pt Membro
+tr Üye
+uk Учасник
+kk Қатысушы
+ky Катышуучу
 
-= moderator
+= Moderator
 de Moderator
-es moderador
-fr modérateur
-pt moderador
-tr moderatör
-uk модератор
-kk модератор
-ky модератор
+es Moderador
+fr Modérateur
+pt Moderador
+tr Moderatör
+uk Модератор
+kk Модератор
+ky Модератор
 
-= administrator
+= Administrator
 de Administrator
-es administrador
-fr administrateur
-pt administrador
-tr yönetici
-uk адміністратор
-kk әкімші
-ky администратор
+es Administrador
+fr Administrateur
+pt Administrador
+tr Yönetici
+uk Адміністратор
+kk Әкімші
+ky Администратор
 
-= owner
+= Owner
 de Eigentümer
-es propietario
-fr propriétaire
-pt dono
-tr sahip
-uk власник
-kk иесі
-ky ээси
+es Propietario
+fr Propriétaire
+pt Dono
+tr Sahip
+uk Власник
+kk Иесі
+ky Ээси
 
 = Open TeamSay
 de TeamSay öffnen
@@ -1583,15 +1583,15 @@ uk 32 символи
 kk 32 таңба
 ky 32 белги
 
-= This command on the server prints the token: teamsay-server owner-token. The previous owner becomes an administrator.
-de Dieser Befehl auf dem Server gibt das Token aus: teamsay-server owner-token. Der bisherige Eigentümer wird Administrator.
-es Este comando en el servidor muestra el token: teamsay-server owner-token. El propietario anterior pasa a ser administrador.
-fr Cette commande sur le serveur affiche le jeton : teamsay-server owner-token. L'ancien propriétaire devient administrateur.
-pt Este comando no servidor mostra o token: teamsay-server owner-token. O dono anterior passa a ser administrador.
-tr Sunucudaki bu komut belirteci yazdırır: teamsay-server owner-token. Önceki sahip yönetici olur.
-uk Токен виводить команда на сервері: teamsay-server owner-token. Попередній власник стане адміністратором.
-kk Токенді сервердегі мына команда шығарады: teamsay-server owner-token. Бұрынғы иесі әкімші болады.
-ky Токенди сервердеги бул буйрук чыгарат: teamsay-server owner-token. Мурунку ээси администратор болуп калат.
+= This command on the server prints the token: teamsay-server owner-token. The previous owner gets the highest role.
+de Dieser Befehl auf dem Server gibt das Token aus: teamsay-server owner-token. Der bisherige Eigentümer bekommt die höchste Rolle.
+es Este comando en el servidor muestra el token: teamsay-server owner-token. El propietario anterior recibe el rol más alto.
+fr Cette commande sur le serveur affiche le jeton : teamsay-server owner-token. L'ancien propriétaire reçoit le rôle le plus élevé.
+pt Este comando no servidor mostra o token: teamsay-server owner-token. O dono anterior recebe a função mais alta.
+tr Sunucudaki bu komut belirteci yazdırır: teamsay-server owner-token. Önceki sahip en yüksek rolü alır.
+uk Токен виводить команда на сервері: teamsay-server owner-token. Попередній власник отримає найвищу роль.
+kk Токенді сервердегі мына команда шығарады: teamsay-server owner-token. Бұрынғы иесі ең жоғары рөлді алады.
+ky Токенди сервердеги бул буйрук чыгарат: teamsay-server owner-token. Мурунку ээси эң жогорку ролду алат.
 
 = “{name}” will be able to connect again.
 de „{name}“ kann sich wieder verbinden.
@@ -1643,15 +1643,15 @@ uk Термін
 kk Мерзімі
 ky Мөөнөтү
 
-= “{name}” becomes the owner and you become an administrator. Only the new owner or a command on the server can give it back.
-de „{name}“ wird Eigentümer und du wirst Administrator. Nur der neue Eigentümer oder ein Befehl auf dem Server kann das rückgängig machen.
-es «{name}» será el propietario y tú, administrador. Solo el nuevo propietario o un comando en el servidor puede deshacerlo.
-fr « {name} » devient propriétaire et vous devenez administrateur. Seul le nouveau propriétaire ou une commande sur le serveur peut revenir en arrière.
-pt “{name}” passa a ser o dono e você, administrador. Só o novo dono ou um comando no servidor pode desfazer isso.
-tr “{name}” sahip, siz de yönetici olursunuz. Bunu yalnızca yeni sahip veya sunucudaki bir komut geri alabilir.
-uk Власником стане «{name}», а ви — адміністратором. Повернути сервер зможе лише новий власник або команда на сервері.
-kk «{name}» иесі болады, ал сіз әкімші боласыз. Мұны тек жаңа иесі немесе сервердегі команда қайтара алады.
-ky «{name}» ээси болот, ал эми сиз администратор болосуз. Муну жаңы ээси же сервердеги буйрук гана кайтара алат.
+= “{name}” becomes the owner and you get the highest role. Only the new owner or a command on the server can give it back.
+de „{name}“ wird Eigentümer und du bekommst die höchste Rolle. Nur der neue Eigentümer oder ein Befehl auf dem Server kann das rückgängig machen.
+es «{name}» será el propietario y tú recibirás el rol más alto. Solo el nuevo propietario o un comando en el servidor puede deshacerlo.
+fr « {name} » devient propriétaire et vous recevez le rôle le plus élevé. Seul le nouveau propriétaire ou une commande sur le serveur peut revenir en arrière.
+pt “{name}” passa a ser o dono e você recebe a função mais alta. Só o novo dono ou um comando no servidor pode desfazer isso.
+tr “{name}” sahip olur, siz de en yüksek rolü alırsınız. Bunu yalnızca yeni sahip veya sunucudaki bir komut geri alabilir.
+uk Власником стане «{name}», а ви отримаєте найвищу роль. Повернути сервер зможе лише новий власник або команда на сервері.
+kk «{name}» иесі болады, ал сіз ең жоғары рөлді аласыз. Мұны тек жаңа иесі немесе сервердегі команда қайтара алады.
+ky «{name}» ээси болот, ал эми сиз эң жогорку ролду аласыз. Муну жаңы ээси же сервердеги буйрук гана кайтара алат.
 
 = Bans
 de Sperren
@@ -1932,36 +1932,6 @@ tr Herkes için sustur
 uk Вимкнути голос для всіх
 kk Барлығы үшін дыбысын өшіру
 ky Баары үчүн үнүн өчүрүү
-
-= Make administrator
-de Zum Administrator machen
-es Hacer administrador
-fr Nommer administrateur
-pt Tornar administrador
-tr Yönetici yap
-uk Зробити адміністратором
-kk Әкімші ету
-ky Администратор кылуу
-
-= Make moderator
-de Zum Moderator machen
-es Hacer moderador
-fr Nommer modérateur
-pt Tornar moderador
-tr Moderatör yap
-uk Зробити модератором
-kk Модератор ету
-ky Модератор кылуу
-
-= Make member
-de Zum Mitglied machen
-es Hacer miembro
-fr Rendre simple membre
-pt Tornar membro
-tr Üye yap
-uk Зробити учасником
-kk Қатысушы ету
-ky Катышуучу кылуу
 
 = Transfer the server…
 de Server übertragen…
@@ -2503,15 +2473,15 @@ uk неправильний пароль
 kk құпиясөз қате
 ky сырсөз туура эмес
 
-= one channel has to stay without a password
-de ein Kanal muss ohne Passwort bleiben
-es un canal debe quedar sin contraseña
-fr un salon doit rester sans mot de passe
-pt um canal precisa ficar sem senha
-tr bir kanal parolasız kalmalı
-uk один канал має лишитися без пароля
-kk бір арна құпиясөзсіз қалуы керек
-ky бир канал сырсөзсүз калышы керек
+= one channel has to stay open to everyone
+de ein Kanal muss für alle offen bleiben
+es un canal debe quedar abierto para todos
+fr un salon doit rester ouvert à tous
+pt um canal precisa ficar aberto a todos
+tr bir kanal herkese açık kalmalı
+uk один канал має лишитися відкритим для всіх
+kk бір арна бәріне ашық қалуы керек
+ky бир канал баарына ачык калышы керек
 
 = Server password
 de Serverpasswort
@@ -2602,3 +2572,413 @@ tr sunucu parolasını kaldırdı
 uk зняття пароля сервера
 kk сервер құпиясөзін алып тастау
 ky сервердин сырсөзүн алып салуу
+
+= Role not created
+de Rolle nicht erstellt
+es Rol no creado
+fr Rôle non créé
+pt Função não criada
+tr Rol oluşturulmadı
+uk Роль не створено
+kk Рөл құрылмады
+ky Роль түзүлгөн жок
+
+= Role not deleted
+de Rolle nicht gelöscht
+es Rol no eliminado
+fr Rôle non supprimé
+pt Função não excluída
+tr Rol silinmedi
+uk Роль не видалено
+kk Рөл жойылмады
+ky Роль өчүрүлгөн жок
+
+= there is no such role
+de diese Rolle gibt es nicht
+es ese rol no existe
+fr ce rôle n'existe pas
+pt essa função não existe
+tr böyle bir rol yok
+uk такої ролі немає
+kk мұндай рөл жоқ
+ky мындай роль жок
+
+= the server has too many roles
+de der Server hat zu viele Rollen
+es el servidor tiene demasiados roles
+fr le serveur a trop de rôles
+pt o servidor tem funções demais
+tr sunucuda çok fazla rol var
+uk на сервері забагато ролей
+kk серверде рөлдер тым көп
+ky серверде ролдор өтө көп
+
+= newcomers get this role
+de Neue bekommen diese Rolle
+es los nuevos reciben este rol
+fr les nouveaux reçoivent ce rôle
+pt os novatos recebem essa função
+tr yeni gelenler bu rolü alır
+uk цю роль отримують новачки
+kk бұл рөлді жаңадан келгендер алады
+ky бул ролду жаңы келгендер алат
+
+= Not for your role
+de Nicht für deine Rolle
+es No es para tu rol
+fr Pas pour votre rôle
+pt Não é para sua função
+tr Rolünüze kapalı
+uk Не для вашої ролі
+kk Рөліңізге жабық
+ky Ролуңузга жабык
+
+= Your role only listens
+de Deine Rolle hört nur zu
+es Tu rol solo escucha
+fr Votre rôle ne fait qu'écouter
+pt Sua função só escuta
+tr Rolünüz yalnızca dinler
+uk Ваша роль лише слухає
+kk Рөліңіз тек тыңдайды
+ky Ролуңуз угат гана
+
+= Your role only reads
+de Deine Rolle liest nur mit
+es Tu rol solo lee
+fr Votre rôle ne fait que lire
+pt Sua função só lê
+tr Rolünüz yalnızca okur
+uk Ваша роль лише читає
+kk Рөліңіз тек оқиды
+ky Ролуңуз окуйт гана
+
+= Roles
+de Rollen
+es Roles
+fr Rôles
+pt Funções
+tr Roller
+uk Ролі
+kk Рөлдер
+ky Ролдор
+
+= Roles…
+de Rollen…
+es Roles…
+fr Rôles…
+pt Funções…
+tr Roller…
+uk Ролі…
+kk Рөлдер…
+ky Ролдор…
+
+= New role
+de Neue Rolle
+es Nuevo rol
+fr Nouveau rôle
+pt Nova função
+tr Yeni rol
+uk Нова роль
+kk Жаңа рөл
+ky Жаңы роль
+
+= Role settings
+de Rolle bearbeiten
+es Ajustes del rol
+fr Réglages du rôle
+pt Ajustes da função
+tr Rol ayarları
+uk Налаштування ролі
+kk Рөл баптаулары
+ky Ролдун жөндөөлөрү
+
+= Role settings…
+de Rolle bearbeiten…
+es Ajustes del rol…
+fr Réglages du rôle…
+pt Ajustes da função…
+tr Rol ayarları…
+uk Налаштування ролі…
+kk Рөл баптаулары…
+ky Ролдун жөндөөлөрү…
+
+= Delete role
+de Rolle löschen
+es Eliminar rol
+fr Supprimer le rôle
+pt Excluir função
+tr Rolü sil
+uk Видалити роль
+kk Рөлді жою
+ky Ролду өчүрүү
+
+= Delete role “{name}”? Its people get the role of newcomers.
+de Rolle „{name}“ löschen? Ihre Mitglieder bekommen die Rolle für Neue.
+es ¿Eliminar el rol «{name}»? Sus miembros reciben el rol de los nuevos.
+fr Supprimer le rôle « {name} » ? Ses membres reçoivent le rôle des nouveaux.
+pt Excluir a função “{name}”? Seus membros recebem a função dos novatos.
+tr “{name}” rolü silinsin mi? Üyeleri yeni gelenlerin rolünü alır.
+uk Видалити роль «{name}»? Її учасники отримають роль новачків.
+kk «{name}» рөлі жойылсын ба? Оның мүшелері жаңадан келгендердің рөлін алады.
+ky «{name}» ролу өчүрүлсүнбү? Анын мүчөлөрү жаңы келгендердин ролун алат.
+
+= Only for some roles
+de Nur für bestimmte Rollen
+es Solo para algunos roles
+fr Seulement pour certains rôles
+pt Só para algumas funções
+tr Yalnızca bazı roller
+uk Лише для деяких ролей
+kk Тек кейбір рөлдерге
+ky Айрым ролдорго гана
+
+= Those who manage channels can always join.
+de Wer Kanäle verwaltet, kommt immer hinein.
+es Quienes gestionan canales siempre pueden entrar.
+fr Ceux qui gèrent les salons peuvent toujours entrer.
+pt Quem gerencia canais sempre pode entrar.
+tr Kanalları yönetenler her zaman girebilir.
+uk Хто керує каналами, може увійти завжди.
+kk Арналарды басқаратындар әрқашан кіре алады.
+ky Каналдарды башкаргандар ар дайым кире алат.
+
+= Talk
+de Sprechen
+es Hablar
+fr Parler
+pt Falar
+tr Konuşma
+uk Говорити
+kk Сөйлеу
+ky Сүйлөө
+
+= Write in the chat
+de Im Chat schreiben
+es Escribir en el chat
+fr Écrire dans le chat
+pt Escrever no chat
+tr Sohbete yazma
+uk Писати в чат
+kk Чатқа жазу
+ky Чатка жазуу
+
+= Manage and enter all channels
+de Alle Kanäle verwalten, betreten
+es Gestionar y entrar en todo canal
+fr Gérer tous les salons et y entrer
+pt Gerenciar e entrar em todo canal
+tr Tüm kanalları yönetme, girme
+uk Усі канали: керувати й входити
+kk Барлық арна: басқару, кіру
+ky Бардык канал: башкаруу, кирүү
+
+= Set the server password
+de Serverpasswort festlegen
+es Cambiar la contraseña del servidor
+fr Changer le mot de passe du serveur
+pt Definir a senha do servidor
+tr Sunucu parolasını belirleme
+uk Змінювати пароль сервера
+kk Сервер құпиясөзін өзгерту
+ky Сервердин сырсөзүн өзгөртүү
+
+= Mute people
+de Personen stummschalten
+es Silenciar a otros
+fr Rendre muets les autres
+pt Silenciar pessoas
+tr Kişileri susturma
+uk Заглушувати учасників
+kk Қатысушылардың дыбысын өшіру
+ky Катышуучулардын үнүн өчүрүү
+
+= Kick people
+de Personen hinauswerfen
+es Expulsar a otros
+fr Expulser les autres
+pt Expulsar pessoas
+tr Kişileri atma
+uk Відключати учасників
+kk Қатысушыларды шығару
+ky Катышуучуларды чыгаруу
+
+= Ban people
+de Personen sperren
+es Bloquear a otros
+fr Bannir les autres
+pt Banir pessoas
+tr Kişileri yasaklama
+uk Банити учасників
+kk Қатысушыларды бұғаттау
+ky Катышуучуларды бөгөттөө
+
+= Give and change lower roles
+de Niedrigere Rollen vergeben, ändern
+es Dar y cambiar roles inferiores
+fr Donner et modifier les rôles inférieurs
+pt Dar e mudar funções inferiores
+tr Alt rolleri verme ve değiştirme
+uk Видавати й змінювати нижчі ролі
+kk Төменгі рөлдерді беру, өзгерту
+ky Төмөнкү ролдорду берүү, өзгөртүү
+
+= Read the audit log
+de Protokoll lesen
+es Leer el registro
+fr Lire le journal
+pt Ler o registro
+tr Günlüğü okuma
+uk Переглядати журнал
+kk Журналды көру
+ky Журналды көрүү
+
+= up to 24 characters
+de bis zu 24 Zeichen
+es hasta 24 caracteres
+fr jusqu'à 24 caractères
+pt até 24 caracteres
+tr en çok 24 karakter
+uk до 24 символів
+kk 24 таңбаға дейін
+ky 24 белгиге чейин
+
+= Color
+de Farbe
+es Color
+fr Couleur
+pt Cor
+tr Renk
+uk Колір
+kk Түс
+ky Түс
+
+= What it allows
+de Was sie erlaubt
+es Qué permite
+fr Ce qu'il permet
+pt O que ela permite
+tr İzin verdikleri
+uk Що дозволено
+kk Не рұқсат етілген
+ky Эмнеге уруксат
+
+= Each role is above those below it in the list.
+de Jede Rolle steht über denen, die in der Liste unter ihr sind.
+es Cada rol está por encima de los que le siguen en la lista.
+fr Chaque rôle est au-dessus de ceux qui le suivent dans la liste.
+pt Cada função está acima das que vêm abaixo na lista.
+tr Her rol, listede altındakilerin üstündedir.
+uk Кожна роль старша за ті, що нижче в списку.
+kk Әр рөл тізімде өзінен төмен тұрғандардан жоғары.
+ky Ар бир роль тизмеде өзүнөн төмөн тургандардан жогору.
+
+= for newcomers
+de für Neue
+es para nuevos
+fr pour les nouveaux
+pt para novatos
+tr yeni gelenler için
+uk для новачків
+kk жаңадан келгендерге
+ky жаңы келгендерге
+
+= Create role…
+de Rolle erstellen…
+es Crear rol…
+fr Créer un rôle…
+pt Criar função…
+tr Rol oluştur…
+uk Створити роль…
+kk Рөл құру…
+ky Роль түзүү…
+
+= Only a higher role can change this one.
+de Nur eine höhere Rolle kann diese ändern.
+es Solo un rol superior puede cambiar este.
+fr Seul un rôle supérieur peut modifier celui-ci.
+pt Só uma função superior pode mudar esta.
+tr Bunu yalnızca daha yüksek bir rol değiştirebilir.
+uk Змінити її може лише вища роль.
+kk Мұны тек жоғарырақ рөл өзгерте алады.
+ky Муну жогорураак роль гана өзгөртө алат.
+
+= Newcomers get this role.
+de Neue bekommen diese Rolle.
+es Los nuevos reciben este rol.
+fr Les nouveaux reçoivent ce rôle.
+pt Os novatos recebem esta função.
+tr Yeni gelenler bu rolü alır.
+uk Цю роль отримують новачки.
+kk Бұл рөлді жаңадан келгендер алады.
+ky Бул ролду жаңы келгендер алат.
+
+= Give to newcomers
+de An Neue vergeben
+es Dar a los nuevos
+fr Donner aux nouveaux
+pt Dar aos novatos
+tr Yeni gelenlere ver
+uk Видавати новачкам
+kk Жаңадан келгендерге беру
+ky Жаңы келгендерге берүү
+
+= current
+de aktuell
+es actual
+fr actuel
+pt atual
+tr şu anki
+uk зараз
+kk қазіргі
+ky азыркы
+
+= Change role…
+de Rolle ändern…
+es Cambiar rol…
+fr Changer de rôle…
+pt Mudar função…
+tr Rolü değiştir…
+uk Змінити роль…
+kk Рөлді өзгерту…
+ky Ролду өзгөртүү…
+
+= created role “{target}”
+de hat die Rolle „{target}“ erstellt
+es creó el rol «{target}»
+fr a créé le rôle « {target} »
+pt criou a função “{target}”
+tr “{target}” rolünü oluşturdu
+uk створення ролі «{target}»
+kk «{target}» рөлін құру
+ky «{target}» ролун түзүү
+
+= changed role “{target}”
+de hat die Rolle „{target}“ geändert
+es cambió el rol «{target}»
+fr a modifié le rôle « {target} »
+pt mudou a função “{target}”
+tr “{target}” rolünü değiştirdi
+uk зміна ролі «{target}»
+kk «{target}» рөлін өзгерту
+ky «{target}» ролун өзгөртүү
+
+= renamed role “{target}” to “{detail}”
+de hat die Rolle „{target}“ in „{detail}“ umbenannt
+es renombró el rol «{target}» a «{detail}»
+fr a renommé le rôle « {target} » en « {detail} »
+pt renomeou a função “{target}” para “{detail}”
+tr “{target}” rolünün adını “{detail}” yaptı
+uk перейменування ролі «{target}» на «{detail}»
+kk «{target}» рөлінің атауын «{detail}» деп өзгерту
+ky «{target}» ролун «{detail}» деп атоо
+
+= deleted role “{target}”
+de hat die Rolle „{target}“ gelöscht
+es eliminó el rol «{target}»
+fr a supprimé le rôle « {target} »
+pt excluiu a função “{target}”
+tr “{target}” rolünü sildi
+uk видалення ролі «{target}»
+kk «{target}» рөлін жою
+ky «{target}» ролун өчүрүү

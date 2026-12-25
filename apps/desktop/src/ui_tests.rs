@@ -89,6 +89,7 @@ impl Screen {
             me: w.user_id,
             server_name: w.server_name,
             locked: w.locked,
+            roles: w.roles,
             channels: w.channels,
             users: w.users.into_iter().map(|u| (u.id, u)).collect(),
         }));
@@ -241,7 +242,7 @@ fn an_owner_moderates_from_the_window() {
     let guest = server.link("Guest", &guest_key).unwrap();
     s.wait("Guest");
     s.click("Guest");
-    s.wait("member · Lobby");
+    s.wait("Member · Lobby");
     assert!(!s.shows("Mute for everyone"));
     s.key(Key::Escape);
     s.settle();
@@ -251,7 +252,7 @@ fn an_owner_moderates_from_the_window() {
     s.click("Become owner…");
     s.fill("32 characters", &token);
     s.click("Confirm");
-    s.wait("Your role is now: owner");
+    s.wait("Your role is now: Owner");
 
     // Both mouse buttons open the menu.
     s.press("Guest", PointerButton::Secondary);
@@ -261,11 +262,13 @@ fn an_owner_moderates_from_the_window() {
     s.click("Unmute");
     s.wait("Guest can talk again");
     s.click("Guest");
-    s.click("Make moderator");
-    s.wait("Guest: new role, moderator");
+    s.click("Change role…");
+    s.click("Moderator");
+    s.wait("Guest: new role, Moderator");
     s.click("Guest");
-    s.click("Make administrator");
-    s.wait("Guest: new role, administrator");
+    s.click("Change role…");
+    s.click("Administrator");
+    s.wait("Guest: new role, Administrator");
 
     s.click("Guest");
     s.click("Kick…");
@@ -301,17 +304,17 @@ fn an_owner_moderates_from_the_window() {
     s.wait("unbanned Guest");
     s.wait("banned Guest forever");
     s.wait("kicked Guest, reason: noise");
-    s.wait("role for Guest: administrator");
+    s.wait("role for Guest: Administrator");
     s.close_sheet();
 
     s.click("Guest");
     s.click("Transfer the server…");
     s.click("Transfer");
-    s.wait("Your role is now: administrator");
-    s.wait("Guest: new role, owner");
+    s.wait("Your role is now: Administrator");
+    s.wait("Guest: new role, Owner");
     // The new owner is out of reach.
     s.click("Guest");
-    s.wait("owner · Lobby");
+    s.wait("Owner · Lobby");
     assert!(!s.shows("Kick…") && !s.shows("Mute for everyone"));
     drop(guest);
 }
@@ -352,7 +355,7 @@ fn a_server_password_is_set_and_asked_for() {
     s.app.online().unwrap().link.send(Request::ClaimOwner {
         token: OwnerToken(token),
     });
-    s.wait("Your role is now: owner");
+    s.wait("Your role is now: Owner");
     s.menu();
     s.click("Server password…");
     s.click("Password to connect");
@@ -401,7 +404,7 @@ fn channels_are_managed_from_the_window() {
         token: OwnerToken(token),
     });
 
-    s.wait("Your role is now: owner");
+    s.wait("Your role is now: Owner");
     s.menu();
     s.click("Create channel…");
     s.fill("up to 40 characters", "Raid");
@@ -490,6 +493,71 @@ fn channels_are_managed_from_the_window() {
     s.wait("Channel “Raid2” deleted");
     s.frame(vec![]);
     assert!(!s.shows("Raid2"));
+}
+
+#[test]
+fn roles_are_made_and_decide_who_enters() {
+    let mut store = Store::open_in_memory().unwrap();
+    let token = store.new_owner_token(Duration::from_secs(60)).unwrap();
+    let server = Server::start(store);
+    let mut s = Screen::online(&server, "Tester");
+    s.app.online().unwrap().link.send(Request::ClaimOwner {
+        token: OwnerToken(token),
+    });
+    s.wait("Your role is now: Owner");
+    s.app.online().unwrap().link.send(Request::CreateChannel {
+        settings: ChannelSettings::named("Raid"),
+        password: Password::default(),
+    });
+    s.wait("Channel “Raid” created");
+
+    // A new role is the lowest one, then it goes up.
+    s.menu();
+    s.click("Roles…");
+    s.wait("for newcomers");
+    s.click("Create role…");
+    s.fill("up to 24 characters", "Raider");
+    s.click("Write in the chat");
+    s.click("Create");
+    s.click("Raider");
+    s.click("Move up");
+    let start = Instant::now();
+    while s.app.online().unwrap().roles.list[2].settings.name != "Raider" {
+        assert!(start.elapsed() < Duration::from_secs(3));
+        s.frame(vec![]);
+    }
+    s.close_sheet();
+
+    s.press("Raid", PointerButton::Secondary);
+    s.click("Channel settings…");
+    s.click("Only for some roles");
+    s.click("Raider");
+    s.click("Save");
+
+    // A guest is kept out until they get the role.
+    let mut guest = Screen::online(&server, "Guest");
+    guest.wait("Not for your role");
+    guest.click("Raid");
+    guest.wait("Could not join the channel: you do not have the right to do this");
+    s.click("Guest");
+    s.click("Change role…");
+    s.click("Raider");
+    guest.wait("Your role is now: Raider");
+    guest.click("Raid");
+    guest.wait("You joined “Raid”");
+    guest.click(icon::CHAT_CIRCLE_TEXT);
+    guest.wait("Your role only reads");
+
+    // Without the role the default one is left, and the room is closed again.
+    s.settle();
+    s.menu();
+    s.click("Roles…");
+    s.click("Raider");
+    s.click("Delete…");
+    s.click("Delete");
+    guest.wait("Message to everyone");
+    guest.click(icon::CARET_LEFT);
+    guest.wait("Not for your role");
 }
 
 #[test]

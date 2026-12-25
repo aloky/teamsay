@@ -12,7 +12,8 @@ use teamsay_protocol::control::{
     validate_chat, validate_nickname,
 };
 use teamsay_protocol::moderation::{
-    AuditAction, AuditEntry, Ban, PAGE_SIZE, Permission, Role, validate_reason,
+    AuditAction, AuditEntry, Ban, PAGE_SIZE, Permission, Permissions, Role, RoleId, RoleSettings,
+    Roles, validate_reason,
 };
 use teamsay_session::audio::{Audio, AudioSettings, Shared};
 use teamsay_session::link::{Event, Link, Removed, Replaced, RequestError, Wake, Who, server_key};
@@ -37,6 +38,10 @@ enum Sheet {
     Main,
     Channel(u32),
     User(u32),
+    /// Another role for a user.
+    GiveRole(u32),
+    Roles,
+    Role(RoleId),
     /// A saved server, by its address.
     Saved(String),
 }
@@ -89,21 +94,44 @@ struct Online {
     server_name: String,
     /// The server has a password.
     locked: bool,
+    roles: Roles,
     channels: Vec<Channel>,
     users: BTreeMap<u32, User>,
 }
 
 impl Online {
-    /// The role whose rights to offer in the interface; the server checks again.
-    fn role(&self) -> Role {
+    /// The role whose rights to offer in the interface; the server checks again. None, if
+    /// nothing can be done now.
+    fn role(&self) -> RoleId {
+        /// Never given to a role.
+        const NONE: RoleId = RoleId(u32::MAX);
         match self.users.get(&self.me) {
             Some(u) if self.reconnecting.is_none() => u.role,
-            _ => Role::Member,
+            _ => NONE,
         }
     }
 
     fn can(&self, p: Permission) -> bool {
-        self.role().can(p)
+        self.roles.can(self.role(), p)
+    }
+
+    /// Whether `p` can be used on `u`.
+    fn can_over(&self, p: Permission, u: &User) -> bool {
+        self.roles.can_over(self.role(), p, u.role)
+    }
+
+    /// The user's role does not let them talk.
+    fn mute_role(&self) -> bool {
+        let me = self.users.get(&self.me);
+        me.is_some_and(|u| !self.roles.can(u.role, Permission::Speak))
+    }
+
+    /// The channel is for other roles.
+    fn no_access(&self, c: &Channel) -> bool {
+        let access = c.settings.access.as_ref();
+        self.reconnecting.is_none()
+            && access.is_some_and(|roles| !roles.contains(&self.role()))
+            && !self.can(Permission::ChannelEdit)
     }
 
     fn server_muted(&self) -> bool {
@@ -262,6 +290,15 @@ enum AdminDialog {
     },
     Transfer {
         user: u32,
+        name: String,
+    },
+    /// A new role, or the settings of the one with this id.
+    Role {
+        id: Option<RoleId>,
+        settings: RoleSettings,
+    },
+    DeleteRole {
+        role: RoleId,
         name: String,
     },
 }
@@ -662,6 +699,7 @@ impl App {
             me: w.user_id,
             server_name: w.server_name,
             locked: w.locked,
+            roles: w.roles,
             channels: w.channels,
             users,
         }));
@@ -723,10 +761,10 @@ impl App {
         }
     }
 
-    /// Opens or closes the microphone: the user's own choice, a moderator's or an AFK
-    /// channel. The server drops such voice anyway.
+    /// Opens or closes the microphone: the user's own choice, a moderator's, their
+    /// role or an AFK channel. The server drops such voice anyway.
     fn sync_gate(&self) {
-        let silent = |o: &Online| o.server_muted() || o.afk();
+        let silent = |o: &Online| o.server_muted() || o.mute_role() || o.afk();
         let muted = self.cfg.muted || self.online().is_some_and(silent);
         self.shared.gate.muted.store(muted, Ordering::Relaxed);
     }
@@ -808,7 +846,7 @@ impl App {
             match e {
                 Event::State(e) => self.apply(e),
                 Event::Snapshot(s) => {
-                    self.replace_state(s.locked, s.channels, s.users);
+                    self.replace_state(s.locked, s.roles, s.channels, s.users);
                 }
                 Event::Chat { from, target, text } => {
                     let Some(sender) = self.online().map(|o| Sender {
@@ -874,7 +912,7 @@ impl App {
                         o.me = w.user_id;
                         o.server_name = w.server_name;
                     }
-                    self.replace_state(w.locked, w.channels, w.users);
+                    self.replace_state(w.locked, w.roles, w.channels, w.users);
                     self.info(tr("Connection restored", "Соединение восстановлено").into());
                 }
                 Event::Closed(e) => {
@@ -924,11 +962,18 @@ impl App {
     }
 
     /// Channels and users as the server lists them now.
-    fn replace_state(&mut self, locked: bool, channels: Vec<Channel>, users: Vec<User>) {
+    fn replace_state(
+        &mut self,
+        locked: bool,
+        roles: Roles,
+        channels: Vec<Channel>,
+        users: Vec<User>,
+    ) {
         let Conn::Online(o) = &mut self.conn else {
             return;
         };
         o.locked = locked;
+        o.roles = roles;
         o.channels = channels;
         o.users = users.into_iter().map(|u| (u.id, u)).collect();
         self.sync_gate();
@@ -993,6 +1038,11 @@ impl App {
                     .into()
                 }
             }
+            StateEvent::RolesChanged(roles) => {
+                o.roles = roles;
+                self.sync_gate();
+                return;
+            }
             StateEvent::UserRole { user, role } => {
                 if let Some(u) = o.users.get_mut(&user) {
                     u.role = role;
@@ -1001,14 +1051,14 @@ impl App {
                     tf!(
                         "Your role is now: {}",
                         "Ваша роль теперь: {}",
-                        role_name(role)
+                        role_name(&o.roles, role)
                     )
                 } else {
                     tf!(
                         "{}: new role, {}",
                         "{}: новая роль — {}",
                         o.nick(user),
-                        role_name(role)
+                        role_name(&o.roles, role)
                     )
                 }
             }
@@ -1048,7 +1098,7 @@ impl App {
                 };
                 let t = format!("{} {what}", o.nick(user));
                 o.users.remove(&user);
-                if self.sheet == Some(Sheet::User(user)) {
+                if matches!(self.sheet, Some(Sheet::User(u) | Sheet::GiveRole(u)) if u == user) {
                     self.sheet = None;
                 }
                 t
@@ -1307,7 +1357,12 @@ fn request_error(request: &Request, error: RequestError) -> String {
             "You did not become the owner",
             "Права владельца не получены",
         ),
-        Request::SetRole { .. } => tr("Role not changed", "Роль не изменена"),
+        Request::SetRole { .. }
+        | Request::EditRole(_)
+        | Request::MoveRole { .. }
+        | Request::SetDefaultRole { .. } => tr("Role not changed", "Роль не изменена"),
+        Request::CreateRole(_) => tr("Role not created", "Роль не создана"),
+        Request::DeleteRole { .. } => tr("Role not deleted", "Роль не удалена"),
         Request::SetServerMute { .. } => tr("Mute not changed", "Голос участника не изменён"),
         Request::Kick { .. } => tr("User not kicked", "Участник не отключён"),
         Request::Ban { .. } => tr("User not banned", "Участник не забанен"),
@@ -1335,10 +1390,7 @@ fn request_error(request: &Request, error: RequestError) -> String {
         ErrorCode::InvalidText => tr("invalid text", "недопустимый текст"),
         ErrorCode::Forbidden => tr("you do not have the right to do this", "недостаточно прав"),
         ErrorCode::InvalidName => tr("invalid name", "недопустимое название"),
-        ErrorCode::NameTaken => tr(
-            "a channel with this name already exists",
-            "канал с таким названием уже есть",
-        ),
+        ErrorCode::NameTaken => tr("this name is already in use", "такое название уже занято"),
         ErrorCode::LastChannel => tr("it is the last channel", "это последний канал"),
         ErrorCode::TooManyChannels => tr(
             "the server has too many channels",
@@ -1352,9 +1404,15 @@ fn request_error(request: &Request, error: RequestError) -> String {
         ErrorCode::ChannelFull => tr("the channel is full", "в канале нет мест"),
         ErrorCode::WrongPassword => tr("wrong password", "неверный пароль"),
         ErrorCode::LastOpenChannel => tr(
-            "one channel has to stay without a password",
-            "хотя бы один канал должен остаться без пароля",
+            "one channel has to stay open to everyone",
+            "хотя бы один канал должен остаться открытым для всех",
         ),
+        ErrorCode::UnknownRole => tr("there is no such role", "такой роли нет"),
+        ErrorCode::TooManyRoles => tr(
+            "the server has too many roles",
+            "на сервере слишком много ролей",
+        ),
+        ErrorCode::DefaultRole => tr("newcomers get this role", "эту роль получают новички"),
         ErrorCode::UnknownUser => tr("this user is not online", "такого участника нет в сети"),
     };
     format!("{what}: {why}")
@@ -1439,12 +1497,20 @@ fn connect_error(e: &anyhow::Error) -> String {
     }
 }
 
-fn role_name(r: Role) -> &'static str {
+fn role_name(roles: &Roles, r: RoleId) -> &str {
     match r {
-        Role::Member => tr("member", "участник"),
-        Role::Moderator => tr("moderator", "модератор"),
-        Role::Admin => tr("administrator", "администратор"),
-        Role::Owner => tr("owner", "владелец"),
+        RoleId::OWNER => tr("Owner", "Владелец"),
+        r => role_text(roles.name(r)),
+    }
+}
+
+/// The roles a server starts with are called in the user's language until renamed.
+fn role_text(name: &str) -> &str {
+    match name {
+        "Administrator" => tr("Administrator", "Администратор"),
+        "Moderator" => tr("Moderator", "Модератор"),
+        "Member" => tr("Member", "Участник"),
+        name => name,
     }
 }
 

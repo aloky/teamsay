@@ -185,6 +185,7 @@ mod tests {
         ServerMsg::Snapshot(Snapshot {
             revision,
             locked: false,
+            roles: teamsay_protocol::moderation::Roles::default(),
             channels: vec![],
             users: vec![],
         })

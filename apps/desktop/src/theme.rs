@@ -61,6 +61,18 @@ pub mod c {
     pub const GREY: Color32 = hex(0x99A0AD);
     pub const GREY_CIRCLE: Color32 = hex(0x302F2F);
 
+    /// Of roles, in the order of `RoleSettings::color`.
+    pub const ROLES: [Color32; teamsay_protocol::moderation::ROLE_COLORS as usize] = [
+        GREY,
+        ACCENT,
+        BLUE,
+        GREEN,
+        YELLOW,
+        RED,
+        hex(0xFF6FB5),
+        hex(0xA06BFF),
+    ];
+
     pub const TEXT: Color32 = hex(0xFFFFFF);
     pub const TEXT_STRONG: Color32 = hex(0xFFFFFF);
     pub const TEXT_SECONDARY: Color32 = hex(0xB5B5B5);

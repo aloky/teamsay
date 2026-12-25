@@ -10,7 +10,7 @@ use teamsay_protocol::control::{
     ChatTarget, ClientMsg, ErrorCode, LeaveCause, OwnerToken, RefuseReason, Request, ServerMsg,
     StateEvent,
 };
-use teamsay_protocol::moderation::{AuditAction, Role};
+use teamsay_protocol::moderation::{AuditAction, RoleId, RoleSettings};
 use teamsay_protocol::voice::{ClientVoice, ServerVoice};
 use teamsay_server::relay::{Relay, RelayConfig};
 use teamsay_server::store::Store;
@@ -643,7 +643,7 @@ async fn only_roles_that_allow_it_manage_channels() {
         b.state().await,
         Some(StateEvent::UserRole {
             user,
-            role: Role::Owner
+            role: RoleId::OWNER
         })
     );
     let used = b.ask(4, claim(&token)).await.1;
@@ -687,7 +687,7 @@ async fn only_roles_that_allow_it_manage_channels() {
     let c = join(&s, "c").await;
     assert_eq!(c.welcome.channels.len(), 2);
     let roles: Vec<_> = c.welcome.users.iter().map(|u| u.role).collect();
-    assert_eq!(roles, [Role::Owner, Role::Member, Role::Member]);
+    assert_eq!(roles, [RoleId::OWNER, RoleId::MEMBER, RoleId::MEMBER]);
 }
 
 #[tokio::test]
@@ -727,7 +727,7 @@ async fn channels_and_roles_survive_a_restart() {
     assert_eq!(names, ["Босс"]);
     assert_eq!(
         (a.welcome.users[0].role, a.welcome.users[0].channel),
-        (Role::Owner, RAID)
+        (RoleId::OWNER, RAID)
     );
 }
 
@@ -869,6 +869,78 @@ async fn a_channel_password_is_asked_once_until_it_changes() {
     assert_eq!(b.ask(11, go(RAID)).await.1, Ok(()));
 }
 
+#[tokio::test]
+async fn a_role_decides_where_one_may_go_speak_and_write() {
+    let (s, mut a) = owned().await;
+    let mut b = join(&s, "b").await;
+    let user = b.welcome.user_id;
+    let go = |channel| Request::Join { channel };
+    let forbidden = Err(ErrorCode::Forbidden);
+    // Only for moderators: whoever is inside and is none has to leave.
+    assert_eq!(b.ask(1, go(RAID)).await.1, Ok(()));
+    let only = |access: Option<Vec<RoleId>>| Request::EditChannel {
+        channel: RAID,
+        settings: ChannelSettings {
+            access,
+            ..ChannelSettings::named("Рейд")
+        },
+        password: None,
+    };
+    let staff = only(Some(vec![RoleId::MODERATOR]));
+    let set = a.ask(1, staff).await.1;
+    assert_eq!(set, Ok(()));
+    let out = StateEvent::UserMoved {
+        user,
+        channel: LOBBY,
+    };
+    assert!(matches!(
+        b.state().await,
+        Some(StateEvent::ChannelChanged(_))
+    ));
+    assert_eq!(b.state().await, Some(out.clone()));
+    assert_eq!(b.ask(2, go(RAID)).await.1, forbidden);
+    // Those who manage channels go anywhere.
+    assert_eq!(a.ask(2, go(RAID)).await.1, Ok(()));
+
+    let role = |role| Request::SetRole { user, role };
+    assert_eq!(a.ask(3, role(RoleId::MODERATOR)).await.1, Ok(()));
+    assert_eq!(b.ask(3, go(RAID)).await.1, Ok(()));
+    assert_eq!(a.ask(4, role(RoleId::MEMBER)).await.1, Ok(()));
+    while b.state().await.expect("not moved out") != out {}
+
+    // A role that only listens and reads, for everyone new.
+    let quiet = RoleSettings {
+        name: "Listener".into(),
+        ..RoleSettings::default()
+    };
+    let (events, made) = a.ask(5, Request::CreateRole(quiet)).await;
+    assert_eq!(made, Ok(()));
+    let Some(ServerMsg::Event {
+        event: StateEvent::RolesChanged(roles),
+        ..
+    }) = events.last()
+    else {
+        panic!("expected RolesChanged, got {events:?}");
+    };
+    let quiet = roles.list.last().unwrap().id;
+    let default = Request::SetDefaultRole { role: quiet };
+    assert_eq!(a.ask(6, default).await.1, Ok(()));
+    assert_eq!(a.ask(7, go(LOBBY)).await.1, Ok(()));
+    while !matches!(b.state().await.unwrap(), StateEvent::RolesChanged(r) if r.default == quiet) {}
+    let say = Request::Chat {
+        target: ChatTarget::Server,
+        text: "hi".into(),
+    };
+    assert_eq!(b.ask(4, say.clone()).await.1, forbidden);
+    b.conn.send_datagram(voice(1)).unwrap();
+    assert_eq!(recv(&a.conn).await, None);
+    assert_eq!(a.ask(8, role(RoleId::MEMBER)).await.1, Ok(()));
+    assert_eq!(b.ask(5, say).await.1, Ok(()));
+    b.conn.send_datagram(voice(2)).unwrap();
+    assert!(recv(&a.conn).await.is_some());
+    assert_eq!(join(&s, "c").await.welcome.users[2].role, quiet);
+}
+
 /// A server with an owner who has just connected.
 async fn owned() -> (Server, Client) {
     let mut store = Store::open_in_memory().unwrap();
@@ -899,29 +971,34 @@ async fn roles_are_given_from_above_only() {
     let mut a = join(&s, "a").await;
     let mut b = join(&s, "b").await;
     let set = |user, role| Request::SetRole { user, role };
-    for role in [Role::Moderator, Role::Admin, Role::Owner] {
+    for role in [RoleId::MODERATOR, RoleId::ADMIN, RoleId::OWNER] {
         let r = a.ask(1, set(a.id(), role)).await.1;
         assert_eq!(r, Err(ErrorCode::Forbidden), "{role:?} for oneself");
     }
 
-    let give = owner.ask(2, set(a.id(), Role::Admin)).await.1;
+    let give = owner.ask(2, set(a.id(), RoleId::ADMIN)).await.1;
     assert_eq!(give, Ok(()));
     let user = a.id();
-    let role = Role::Admin;
+    let role = RoleId::ADMIN;
     b.expect(|e| *e == StateEvent::UserRole { user, role })
         .await;
-    for (user, role) in [(b.id(), Role::Admin), (owner.id(), Role::Member)] {
+    for (user, role) in [(b.id(), RoleId::ADMIN), (owner.id(), RoleId::MEMBER)] {
         assert_eq!(a.ask(2, set(user, role)).await.1, Err(ErrorCode::Forbidden));
     }
-    assert_eq!(a.ask(3, set(b.id(), Role::Moderator)).await.1, Ok(()));
+    assert_eq!(a.ask(3, set(b.id(), RoleId::MODERATOR)).await.1, Ok(()));
 
     // Ownership is handed over; the previous owner keeps an administrator's rights.
-    assert_eq!(owner.ask(3, set(a.id(), Role::Owner)).await.1, Ok(()));
-    let back = owner.ask(4, set(a.id(), Role::Member)).await.1;
+    assert_eq!(owner.ask(3, set(a.id(), RoleId::OWNER)).await.1, Ok(()));
+    let back = owner.ask(4, set(a.id(), RoleId::MEMBER)).await.1;
     assert_eq!(back, Err(ErrorCode::Forbidden));
     let c = join(&s, "c").await;
     let roles: Vec<_> = c.welcome.users.iter().map(|u| u.role).collect();
-    let want = [Role::Admin, Role::Owner, Role::Moderator, Role::Member];
+    let want = [
+        RoleId::ADMIN,
+        RoleId::OWNER,
+        RoleId::MODERATOR,
+        RoleId::MEMBER,
+    ];
     assert_eq!(roles, want);
 }
 

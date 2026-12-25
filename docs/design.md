@@ -9,7 +9,8 @@ with the logo and the site. English, one word: **TeamSay**.
 - **Start**: saved servers as raised cards, or the form for a new one (address and nickname;
   the certificate fingerprint only on request).
 - **Channels**: the channel we are in is an open card with its people, four in a row. The
-  others are raised "doors": name, who is inside, their characters. Below, always in the same
+  others are raised "doors": icon, name, who is inside, their characters; a small lock or shield
+  before the name if there is a password or only some roles may enter. Below, always in the same
   place: chat, microphone, sound, and one line that says whether we are heard.
 - **Chat**: takes the place of the channels. "Everyone" and the channel are two joined
   buttons. Messages are bubbles: ours orange on the right, the others' grey on the left with
@@ -44,7 +45,8 @@ people) shrink a little and get lighter instead. Every control reacts to the pre
 A character made of the logo: a coloured body, a black front, two eyes. Colour and shape (ten
 of them) come from the server's permanent number of the user, so they survive a change of
 nickname. Eyes closed: muted. Orange ring: talking. Signs on the corners: role, microphone or
-sound off.
+sound off. The sign of a role has its colour: a crown for the owner, a shield for those who keep
+order, a star for the rest, none for the role of newcomers.
 
 People are characters, things are rounded squares, actions are circles or wide buttons.
 

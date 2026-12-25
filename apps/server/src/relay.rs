@@ -36,7 +36,7 @@ use teamsay_protocol::control::{
     RefuseReason, Request, ServerMsg, Snapshot, StateEvent, User, hello_version, validate_chat,
     validate_nickname,
 };
-use teamsay_protocol::moderation::Permission;
+use teamsay_protocol::moderation::{Permission, RoleId, Roles};
 use teamsay_protocol::voice::ClientVoice;
 use teamsay_transport::auth;
 use teamsay_transport::control::{read_frame, write_frames};
@@ -110,6 +110,7 @@ impl Member {
 /// client sees the same events in the same order.
 #[derive(Default)]
 struct Members {
+    roles: Roles,
     /// In display order, never empty.
     channels: Vec<Channel>,
     by_id: HashMap<u32, Member>,
@@ -140,6 +141,7 @@ impl Members {
         Snapshot {
             revision: self.revision,
             locked: self.locked,
+            roles: self.roles.clone(),
             channels: self.channels.clone(),
             users,
         }
@@ -163,22 +165,10 @@ impl Members {
             StateEvent::ChannelDeleted { channel } => {
                 self.admitted.retain(|(c, _)| c != channel);
                 self.channels.retain(|c| c.id != *channel);
-                let refuge = self.entrance();
-                let mut moved = Vec::new();
-                for (&user, m) in &mut self.by_id {
-                    if m.user.channel == *channel {
-                        m.user.channel = refuge;
-                        moved.push(user);
-                    }
-                }
-                for user in moved {
-                    self.announce(StateEvent::UserMoved {
-                        user,
-                        channel: refuge,
-                    });
-                }
+                self.move_out(|_, m| m.user.channel == *channel);
             }
             StateEvent::ServerLocked { locked } => self.locked = *locked,
+            StateEvent::RolesChanged(roles) => self.roles.clone_from(roles),
             // Clients know only who is online.
             StateEvent::UserRole { user, role } => match self.by_id.get_mut(user) {
                 Some(m) => m.user.role = *role,
@@ -212,10 +202,20 @@ impl Members {
         self.admitted.extend(inside.map(|m| (channel, m.user.id)));
     }
 
-    /// Where people without a channel go: the first with room that is not for being away,
-    /// or else at least one without a password; there always is one.
-    fn entrance(&self) -> u32 {
-        let open = || self.channels.iter().filter(|c| !c.locked);
+    /// Whether the role may enter, whatever the password and the limit say.
+    fn has_access(&self, role: RoleId, c: &Channel) -> bool {
+        let listed = |roles: &Vec<RoleId>| roles.contains(&role);
+        c.settings.access.as_ref().is_none_or(listed)
+            || self.roles.can(role, Permission::ChannelEdit)
+    }
+
+    /// Where a user of this role without a channel goes: the first with room that is not for
+    /// being away, or else at least one that everyone may enter; there always is one.
+    fn entrance(&self, role: RoleId) -> u32 {
+        let open = || {
+            let free = |c: &&Channel| !c.locked && self.has_access(role, c);
+            self.channels.iter().filter(free)
+        };
         let usual = || open().filter(|c| !c.settings.afk);
         usual()
             .find(|c| !self.is_full(c))
@@ -225,19 +225,50 @@ impl Members {
             .id
     }
 
+    /// Moves those for whom `gone` holds to where newcomers go.
+    fn move_out(&mut self, gone: impl Fn(&Self, &Member) -> bool) {
+        let mut users: Vec<u32> = self
+            .by_id
+            .iter()
+            .filter(|(_, m)| gone(self, m))
+            .map(|(&id, _)| id)
+            .collect();
+        users.sort_unstable();
+        for user in users {
+            let role = self.by_id[&user].user.role;
+            let channel = self.entrance(role);
+            if let Some(m) = self.by_id.get_mut(&user) {
+                m.user.channel = channel;
+                self.announce(StateEvent::UserMoved { user, channel });
+            }
+        }
+    }
+
+    /// Nobody stays in a channel that is no longer for their role.
+    fn enforce_access(&mut self) {
+        self.move_out(|all, m| {
+            let mine = all.channel(m.user.channel);
+            mine.is_some_and(|c| !all.has_access(m.user.role, c))
+        });
+    }
+
     /// Moves everyone who is away at `now` to the first AFK channel that wants them.
     fn move_away(&mut self, now: Instant) {
-        let Some((afk, after)) = self.channels.iter().find_map(|c| {
-            let minutes = u64::from(c.settings.idle_minutes);
-            (c.settings.afk && minutes != 0).then(|| (c.id, Duration::from_secs(minutes * 60)))
-        }) else {
+        let Some(place) = self
+            .channels
+            .iter()
+            .find(|c| c.settings.afk && c.settings.idle_minutes != 0)
+        else {
             return;
         };
+        let afk = place.id;
+        let after = Duration::from_secs(u64::from(place.settings.idle_minutes) * 60);
         let mut away: Vec<u32> = self
             .by_id
             .iter()
             .filter(|(_, m)| now.saturating_duration_since(m.active) >= after)
             .filter(|(_, m)| self.channel(m.user.channel).is_none_or(|c| !c.settings.afk))
+            .filter(|(_, m)| self.has_access(m.user.role, place))
             .map(|(&id, _)| id)
             .collect();
         away.sort_unstable();
@@ -289,6 +320,7 @@ impl Relay {
         let members = Members {
             channels: store.channels_or_init(&cfg.channels)?,
             locked: store.has_password()?,
+            roles: store.roles()?,
             ..Members::default()
         };
         Ok(Arc::new(Self {
@@ -543,7 +575,7 @@ impl Relay {
         let user = User {
             id,
             nickname: nickname.to_owned(),
-            channel: members.entrance(),
+            channel: members.entrance(role),
             muted: false,
             deafened: false,
             server_muted,
@@ -662,10 +694,12 @@ impl Relay {
         let target = match &request {
             Request::Join { channel } => members.channel(*channel).map(|c| {
                 let shut = c.locked && !members.admitted.contains(&(c.id, id));
-                (shut, members.is_full(c))
+                (c.settings.access.clone(), shut, members.is_full(c))
             }),
             _ => None,
         };
+        let role = members.by_id.get(&id).map(|m| m.user.role);
+        let mine = role.map_or_else(Default::default, |r| members.roles.permissions(r));
         let Some(me) = members.by_id.get_mut(&id).filter(|m| m.session == session) else {
             // Replaced by a newer session: this one is closed, nobody reads the reply.
             return Ok(());
@@ -675,10 +709,13 @@ impl Relay {
         }
         match request {
             Request::Join { channel } => {
-                let (shut, full) = target.ok_or(ErrorCode::UnknownChannel)?;
+                let (access, shut, full) = target.ok_or(ErrorCode::UnknownChannel)?;
                 if channel != me.user.channel {
                     // Who makes the rules is above them.
-                    if !me.user.role.can(Permission::ChannelEdit) {
+                    if !mine.has(Permission::ChannelEdit) {
+                        if access.is_some_and(|roles| !roles.contains(&me.user.role)) {
+                            return Err(ErrorCode::Forbidden);
+                        }
                         if shut {
                             return Err(ErrorCode::WrongPassword);
                         }
@@ -702,6 +739,9 @@ impl Relay {
                 }
             }
             Request::Chat { target, text } => {
+                if !mine.has(Permission::Chat) {
+                    return Err(ErrorCode::Forbidden);
+                }
                 let text = validate_chat(&text).ok_or(ErrorCode::InvalidText)?;
                 let channel = me.user.channel;
                 let f = frame(&ServerMsg::Chat {
@@ -729,6 +769,11 @@ impl Relay {
             | Request::DeleteChannel { .. }
             | Request::ClaimOwner { .. }
             | Request::SetRole { .. }
+            | Request::CreateRole(_)
+            | Request::EditRole(_)
+            | Request::MoveRole { .. }
+            | Request::DeleteRole { .. }
+            | Request::SetDefaultRole { .. }
             | Request::SetServerMute { .. }
             | Request::Kick { .. }
             | Request::Ban { .. }
@@ -838,6 +883,7 @@ impl Relay {
                     tracing::info!(user = id, ?event, "administrative change");
                     members.change(event);
                 }
+                members.enforce_access();
             }
             Done::Removed {
                 user,
@@ -896,7 +942,8 @@ impl Relay {
         let Some(sender) = members.by_id.get(&from) else {
             return;
         };
-        if sender.user.muted || sender.user.server_muted {
+        let u = &sender.user;
+        if u.muted || u.server_muted || !members.roles.can(u.role, Permission::Speak) {
             return;
         }
         let channel = sender.user.channel;
@@ -949,6 +996,22 @@ fn change(
         }
         Request::ClaimOwner { token } => Done::Changed(store.claim_owner(id, &token.0)?),
         Request::SetRole { user, role } => Done::Changed(store.set_role(id, user, role)?),
+        Request::CreateRole(settings) => {
+            let all = store.create_role(id, &settings)?;
+            Done::Changed(vec![StateEvent::RolesChanged(all)])
+        }
+        Request::EditRole(role) => {
+            let all = store.edit_role(id, &role)?;
+            Done::Changed(all.map(StateEvent::RolesChanged).into_iter().collect())
+        }
+        Request::MoveRole { role, to } => {
+            let all = store.move_role(id, role, to)?;
+            Done::Changed(all.map(StateEvent::RolesChanged).into_iter().collect())
+        }
+        Request::DeleteRole { role } => Done::Changed(store.delete_role(id, role, online)?),
+        Request::SetDefaultRole { role } => {
+            Done::Changed(store.set_default_role(id, role, online)?)
+        }
         Request::SetServerMute { user, muted } => {
             let changed = store.set_server_mute(id, user, muted)?;
             let event = StateEvent::UserServerMuted { user, muted };
@@ -1001,6 +1064,11 @@ fn is_administrative(r: &Request) -> bool {
         | Request::DeleteChannel { .. }
         | Request::ClaimOwner { .. }
         | Request::SetRole { .. }
+        | Request::CreateRole(_)
+        | Request::EditRole(_)
+        | Request::MoveRole { .. }
+        | Request::DeleteRole { .. }
+        | Request::SetDefaultRole { .. }
         | Request::SetServerMute { .. }
         | Request::Kick { .. }
         | Request::Ban { .. }
@@ -1136,11 +1204,11 @@ mod tests {
         assert_eq!(places(&members), (9, 1));
 
         // Newcomers never start in the AFK channel, nor in a full one if they can help it.
-        assert_eq!(members.entrance(), 1);
+        assert_eq!(members.entrance(RoleId::MEMBER), 1);
         members.channels[1].settings.limit = 1;
-        assert_eq!(members.entrance(), 1);
+        assert_eq!(members.entrance(RoleId::MEMBER), 1);
         members.channels.push(channel(2, false, 5));
-        assert_eq!(members.entrance(), 2);
+        assert_eq!(members.entrance(RoleId::MEMBER), 2);
     }
 
     /// Otherwise a login that has just read "not banned" could enter after the ban.

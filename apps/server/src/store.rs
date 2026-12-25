@@ -2,7 +2,7 @@
 //!
 //! Migrations run in one transaction each and are numbered by `PRAGMA user_version`;
 //! foreign keys are on. Users (ADR-0009), channels and settings (ADR-0013, ADR-0017),
-//! roles, bans and the audit log (ADR-0014).
+//! roles (ADR-0018), bans and the audit log (ADR-0014).
 //!
 //! Every administrative change checks the actor's role and writes its audit entry in the
 //! same transaction. The database decides, not the running server: a role taken away on
@@ -16,7 +16,8 @@ use rusqlite::{Connection, OptionalExtension, params};
 use teamsay_protocol::channel::{ChannelIcon, ChannelSettings, Password};
 use teamsay_protocol::control::{Channel, ErrorCode, MAX_CHANNELS, PublicKey, StateEvent};
 use teamsay_protocol::moderation::{
-    AuditAction, AuditEntry, Ban, PAGE_SIZE, Permission, Role, validate_reason,
+    AuditAction, AuditEntry, Ban, MAX_ROLES, PAGE_SIZE, Permission, Permissions, Role, RoleId,
+    RoleSettings, Roles, validate_reason,
 };
 use teamsay_transport::auth;
 
@@ -92,6 +93,37 @@ const MIGRATIONS: &[&str] = &[
     ) STRICT;
     ALTER TABLE users ADD COLUMN admitted INTEGER NOT NULL DEFAULT 0
         CHECK (admitted IN (0, 1));",
+    // 5: roles of the server's own, each user has one or, as NULL, the default one. The ids
+    // of the first three are those of `RoleId`. Who may enter a channel.
+    "CREATE TABLE roles (
+        id            INTEGER PRIMARY KEY AUTOINCREMENT,
+        name          TEXT    NOT NULL,
+        color         INTEGER NOT NULL CHECK (color BETWEEN 0 AND 255),
+        permissions   INTEGER NOT NULL CHECK (permissions BETWEEN 0 AND 65535),
+        position      INTEGER NOT NULL,
+        is_default    INTEGER NOT NULL DEFAULT 0 CHECK (is_default IN (0, 1)),
+        created_at    INTEGER NOT NULL
+    ) STRICT;
+    CREATE UNIQUE INDEX one_default_role ON roles (is_default) WHERE is_default = 1;
+    INSERT INTO roles VALUES (1, 'Administrator', 1, 511, 1, 0, unixepoch()),
+                             (2, 'Moderator',     2,  51, 2, 0, unixepoch()),
+                             (3, 'Member',        0,   3, 3, 1, unixepoch());
+    ALTER TABLE users ADD COLUMN is_owner INTEGER NOT NULL DEFAULT 0
+        CHECK (is_owner IN (0, 1));
+    ALTER TABLE users ADD COLUMN role_id INTEGER REFERENCES roles (id) ON DELETE SET NULL;
+    UPDATE users SET is_owner = 1 WHERE role = 'owner';
+    UPDATE users SET role_id = 1 WHERE role = 'admin';
+    UPDATE users SET role_id = 2 WHERE role = 'moderator';
+    DROP INDEX one_owner;
+    ALTER TABLE users DROP COLUMN role;
+    CREATE UNIQUE INDEX one_owner ON users (is_owner) WHERE is_owner = 1;
+    ALTER TABLE channels ADD COLUMN restricted INTEGER NOT NULL DEFAULT 0
+        CHECK (restricted IN (0, 1));
+    CREATE TABLE channel_access (
+        channel_id    INTEGER NOT NULL REFERENCES channels (id) ON DELETE CASCADE,
+        role_id       INTEGER NOT NULL REFERENCES roles (id) ON DELETE CASCADE,
+        PRIMARY KEY (channel_id, role_id)
+    ) STRICT;",
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -119,7 +151,7 @@ pub enum StoreError {
 pub struct Login {
     /// Persistent; also the user's voice `sender_id`.
     pub id: u32,
-    pub role: Role,
+    pub role: RoleId,
     pub server_muted: bool,
 }
 
@@ -176,7 +208,7 @@ impl Store {
         }
         let admitted: bool = tx.query_row(
             "SELECT EXISTS (SELECT 1 FROM users WHERE public_key = ?1
-                            AND (admitted = 1 OR role = 'owner'))",
+                            AND (admitted = 1 OR is_owner = 1))",
             [public_key.as_slice()],
             |r| r.get(0),
         )?;
@@ -186,10 +218,12 @@ impl Store {
             return Err(StoreError::PasswordNeeded);
         }
         let read = |r: &rusqlite::Row| Ok((r.get(0)?, get_role(r, 1)?, r.get(2)?));
-        let found: Option<(i64, Role, bool)> = tx
+        let found: Option<(i64, RoleId, bool)> = tx
             .query_row(
-                "UPDATE users SET display_name = ?2, last_seen_at = ?3
-                 WHERE public_key = ?1 RETURNING id, role, server_muted",
+                &format!(
+                    "UPDATE users SET display_name = ?2, last_seen_at = ?3
+                 WHERE public_key = ?1 RETURNING id, {ROLE}, server_muted"
+                ),
                 params![public_key.as_slice(), nickname, now],
                 read,
             )
@@ -197,8 +231,10 @@ impl Store {
         let (id, role, server_muted) = match found {
             Some(v) => v,
             None => tx.query_row(
-                "INSERT INTO users (public_key, display_name, created_at, last_seen_at)
-                 VALUES (?1, ?2, ?3, ?3) RETURNING id, role, server_muted",
+                &format!(
+                    "INSERT INTO users (public_key, display_name, created_at, last_seen_at)
+                 VALUES (?1, ?2, ?3, ?3) RETURNING id, {ROLE}, server_muted"
+                ),
                 params![public_key.as_slice(), nickname, now],
                 read,
             )?,
@@ -294,7 +330,7 @@ impl Store {
         password: &Password,
     ) -> Result<Channel, StoreError> {
         let tx = self.db.transaction()?;
-        require(&tx, actor, Permission::ChannelCreate)?;
+        require(&tx, actor, Permission::ChannelEdit)?;
         let hash = password_hash(password)?;
         let channel = insert_channel(&tx, &channels(&tx)?, settings, hash)?;
         Record::new(
@@ -323,7 +359,7 @@ impl Store {
             return Err(StoreError::Refused(ErrorCode::UnknownChannel));
         };
         let old = others.remove(at);
-        let settings = checked_settings(&others, settings)?;
+        let settings = checked_settings(&tx, &others, settings)?;
         // Only a password that is given can differ; the old one is not known.
         let password = password.filter(|p| old.locked || !p.0.is_empty());
         if settings == old.settings && password.is_none() {
@@ -333,14 +369,22 @@ impl Store {
         if let Some(p) = password {
             let hash = password_hash(p)?;
             locked = hash.is_some();
-            if locked && others.iter().all(|c| c.locked) {
-                return Err(StoreError::Refused(ErrorCode::LastOpenChannel));
-            }
             tx.execute(
                 "UPDATE channels SET password = ?2 WHERE id = ?1",
                 params![id, hash],
             )?;
         }
+        let changed = Channel {
+            id,
+            settings,
+            locked,
+        };
+        others.push(changed);
+        if !others.iter().any(is_open) {
+            return Err(StoreError::Refused(ErrorCode::LastOpenChannel));
+        }
+        let settings = others.pop().expect("just pushed").settings;
+        store_access(&tx, id, settings.access.as_ref())?;
         let old = old.settings;
         tx.execute(
             "UPDATE channels SET name = ?2, icon = ?3, people_limit = ?4, afk = ?5,
@@ -420,7 +464,7 @@ impl Store {
 
     pub fn delete_channel(&mut self, actor: u32, id: u32) -> Result<(), StoreError> {
         let tx = self.db.transaction()?;
-        require(&tx, actor, Permission::ChannelDelete)?;
+        require(&tx, actor, Permission::ChannelEdit)?;
         let all = channels(&tx)?;
         let Some(channel) = all.iter().find(|c| c.id == id) else {
             return Err(StoreError::Refused(ErrorCode::UnknownChannel));
@@ -428,7 +472,7 @@ impl Store {
         if all.len() == 1 {
             return Err(StoreError::Refused(ErrorCode::LastChannel));
         }
-        if all.iter().all(|c| c.locked || c.id == id) {
+        if !all.iter().any(|c| c.id != id && is_open(c)) {
             return Err(StoreError::Refused(ErrorCode::LastOpenChannel));
         }
         tx.execute("DELETE FROM channels WHERE id = ?1", [id])?;
@@ -474,25 +518,28 @@ impl Store {
         &mut self,
         actor: u32,
         user: u32,
-        role: Role,
+        role: RoleId,
     ) -> Result<Vec<StateEvent>, StoreError> {
         let tx = self.db.transaction()?;
         let mine = require(&tx, actor, Permission::RoleAssign)?;
         let t = target(&tx, user)?;
-        if !mine.can_assign(t.role, role) {
+        if role != RoleId::OWNER && mine.roles.get(role).is_none() {
+            return Err(StoreError::Refused(ErrorCode::UnknownRole));
+        }
+        if !mine.roles.can_assign(mine.role, t.role, role) {
             return Err(StoreError::Refused(ErrorCode::Forbidden));
         }
         if t.role == role {
             return Ok(Vec::new());
         }
-        let events = if role == Role::Owner {
+        let events = if role == RoleId::OWNER {
             make_owner(&tx, user)?
         } else {
             store_role(&tx, user, role)?;
             vec![StateEvent::UserRole { user, role }]
         };
         Record {
-            detail: role.name(),
+            detail: mine.roles.name(role),
             ..Record::new(AuditAction::RoleChanged, user, &t.name)
         }
         .write(&tx, actor)?;
@@ -502,23 +549,172 @@ impl Store {
 
     /// From the command line, whose user may do anything; an owner is made with a token
     /// so that a mistyped id cannot give the server away. Returns whether it changed.
-    pub fn set_role_from_console(&mut self, user: u32, role: Role) -> Result<bool, StoreError> {
+    pub fn set_role_from_console(&mut self, user: u32, name: &str) -> Result<bool, StoreError> {
         let tx = self.db.transaction()?;
-        if role == Role::Owner {
-            return Err(StoreError::Refused(ErrorCode::Forbidden));
-        }
+        let roles = roles(&tx)?;
+        let lower = name.trim().to_lowercase();
+        let named = |r: &&Role| r.settings.name.to_lowercase() == lower;
+        let Some(role) = roles.list.iter().find(named) else {
+            return Err(StoreError::Refused(ErrorCode::UnknownRole));
+        };
         let t = target(&tx, user)?;
-        if t.role == role {
+        if t.role == role.id {
             return Ok(false);
         }
-        store_role(&tx, user, role)?;
+        store_role(&tx, user, role.id)?;
         Record {
-            detail: role.name(),
+            detail: &role.settings.name,
             ..Record::new(AuditAction::RoleChanged, user, &t.name)
         }
         .write(&tx, CONSOLE)?;
         tx.commit()?;
         Ok(true)
+    }
+
+    pub fn roles(&self) -> Result<Roles, StoreError> {
+        roles(&self.db)
+    }
+
+    /// Creates a role below all others. Returns all roles.
+    pub fn create_role(
+        &mut self,
+        actor: u32,
+        settings: &RoleSettings,
+    ) -> Result<Roles, StoreError> {
+        let tx = self.db.transaction()?;
+        let mine = require(&tx, actor, Permission::RoleAssign)?;
+        if mine.roles.list.len() >= MAX_ROLES {
+            return Err(StoreError::Refused(ErrorCode::TooManyRoles));
+        }
+        let new = checked_role(&mine.roles.list, settings)?;
+        let nothing = Permissions::default();
+        if !mine.roles.can_grant(mine.role, nothing, new.permissions) {
+            return Err(StoreError::Refused(ErrorCode::Forbidden));
+        }
+        let id: u32 = tx.query_row(
+            "INSERT INTO roles (name, color, permissions, created_at, position)
+             VALUES (?1, ?2, ?3, ?4, (SELECT max(position) + 1 FROM roles)) RETURNING id",
+            params![new.name, new.color, new.permissions.bits(), unix_now()],
+            |r| r.get(0),
+        )?;
+        Record::new(AuditAction::RoleCreated, id, &new.name).write(&tx, actor)?;
+        let all = roles(&tx)?;
+        tx.commit()?;
+        Ok(all)
+    }
+
+    /// Returns all roles, or `None` if nothing changed.
+    pub fn edit_role(&mut self, actor: u32, role: &Role) -> Result<Option<Roles>, StoreError> {
+        let tx = self.db.transaction()?;
+        let mine = require_over(&tx, actor, role.id)?;
+        let mut others = mine.roles.list.clone();
+        let at = mine.roles.rank(role.id) - 1;
+        let old = others.remove(at).settings;
+        let new = checked_role(&others, &role.settings)?;
+        if !mine
+            .roles
+            .can_grant(mine.role, old.permissions, new.permissions)
+        {
+            return Err(StoreError::Refused(ErrorCode::Forbidden));
+        }
+        if new == old {
+            return Ok(None);
+        }
+        tx.execute(
+            "UPDATE roles SET name = ?2, color = ?3, permissions = ?4 WHERE id = ?1",
+            params![role.id.0, new.name, new.color, new.permissions.bits()],
+        )?;
+        let detail = if new.name == old.name { "" } else { &new.name };
+        Record {
+            detail,
+            ..Record::new(AuditAction::RoleEdited, role.id.0, &old.name)
+        }
+        .write(&tx, actor)?;
+        let all = roles(&tx)?;
+        tx.commit()?;
+        Ok(Some(all))
+    }
+
+    /// Puts a role at the place `to`, or at the end if there are fewer. Nobody can put one
+    /// above their own.
+    pub fn move_role(
+        &mut self,
+        actor: u32,
+        role: RoleId,
+        to: u16,
+    ) -> Result<Option<Roles>, StoreError> {
+        let tx = self.db.transaction()?;
+        let mine = require_over(&tx, actor, role)?;
+        let mut all = mine.roles.clone();
+        let to = usize::from(to).min(all.list.len() - 1);
+        let from = all.rank(role) - 1;
+        // The place 0 has the rank 1.
+        if to < all.rank(mine.role) {
+            return Err(StoreError::Refused(ErrorCode::Forbidden));
+        }
+        if to == from {
+            return Ok(None);
+        }
+        let moved = all.list.remove(from);
+        Record::new(AuditAction::RoleEdited, role.0, &moved.settings.name).write(&tx, actor)?;
+        all.list.insert(to, moved);
+        for (position, r) in (1u32..).zip(&all.list) {
+            tx.execute(
+                "UPDATE roles SET position = ?2 WHERE id = ?1",
+                params![r.id.0, position],
+            )?;
+        }
+        tx.commit()?;
+        Ok(Some(all))
+    }
+
+    /// Its users get the default role. The events are what changed; `online` is everyone
+    /// whose role is to be announced.
+    pub fn delete_role(
+        &mut self,
+        actor: u32,
+        role: RoleId,
+        online: &[u32],
+    ) -> Result<Vec<StateEvent>, StoreError> {
+        let tx = self.db.transaction()?;
+        let mine = require_over(&tx, actor, role)?;
+        if role == mine.roles.default {
+            return Err(StoreError::Refused(ErrorCode::DefaultRole));
+        }
+        let before = (channels(&tx)?, online_roles(&tx, online)?);
+        tx.execute("DELETE FROM roles WHERE id = ?1", [role.0])?;
+        Record::new(AuditAction::RoleDeleted, role.0, mine.roles.name(role)).write(&tx, actor)?;
+        let mut events = role_events(&tx, online, &before.1)?;
+        for (old, new) in before.0.iter().zip(channels(&tx)?) {
+            if *old != new {
+                events.push(StateEvent::ChannelChanged(new));
+            }
+        }
+        events.push(StateEvent::RolesChanged(roles(&tx)?));
+        tx.commit()?;
+        Ok(events)
+    }
+
+    /// Like [`Store::delete_role`].
+    pub fn set_default_role(
+        &mut self,
+        actor: u32,
+        role: RoleId,
+        online: &[u32],
+    ) -> Result<Vec<StateEvent>, StoreError> {
+        let tx = self.db.transaction()?;
+        let mine = require_over(&tx, actor, role)?;
+        if role == mine.roles.default {
+            return Ok(Vec::new());
+        }
+        let before = online_roles(&tx, online)?;
+        tx.execute("UPDATE roles SET is_default = 0", [])?;
+        tx.execute("UPDATE roles SET is_default = 1 WHERE id = ?1", [role.0])?;
+        Record::new(AuditAction::RoleEdited, role.0, mine.roles.name(role)).write(&tx, actor)?;
+        let mut events = role_events(&tx, online, &before)?;
+        events.push(StateEvent::RolesChanged(roles(&tx)?));
+        tx.commit()?;
+        Ok(events)
     }
 
     /// Returns whether it changed.
@@ -675,14 +871,15 @@ impl Store {
         self.audit(before)
     }
 
-    /// Everyone with a role above member, highest first: id, role, last nickname.
-    pub fn staff(&self) -> Result<Vec<(u32, Role, String)>, StoreError> {
-        let mut q = self
-            .db
-            .prepare("SELECT id, role, display_name FROM users WHERE role <> 'member'")?;
+    /// Everyone who was given a role, and the owner, highest first: id, role, last nickname.
+    pub fn staff(&self) -> Result<Vec<(u32, RoleId, String)>, StoreError> {
+        let roles = roles(&self.db)?;
+        let mut q = self.db.prepare(&format!(
+            "SELECT id, {ROLE}, display_name FROM users WHERE is_owner = 1 OR role_id IS NOT NULL"
+        ))?;
         let rows = q.query_map([], |r| Ok((r.get(0)?, get_role(r, 1)?, r.get(2)?)))?;
-        let mut staff: Vec<(u32, Role, String)> = rows.collect::<Result<_, _>>()?;
-        staff.sort_by_key(|&(id, role, _)| (std::cmp::Reverse(role), id));
+        let mut staff: Vec<(u32, RoleId, String)> = rows.collect::<Result<_, _>>()?;
+        staff.sort_by_key(|&(id, role, _)| (roles.rank(role), id));
         Ok(staff)
     }
 
@@ -705,7 +902,8 @@ impl Store {
 
 fn channels(db: &Connection) -> Result<Vec<Channel>, StoreError> {
     let mut q = db.prepare(
-        "SELECT id, name, icon, people_limit, afk, idle_minutes, password IS NOT NULL
+        "SELECT id, name, icon, people_limit, afk, idle_minutes, password IS NOT NULL,
+                restricted
          FROM channels
          ORDER BY position, id",
     )?;
@@ -718,11 +916,43 @@ fn channels(db: &Connection) -> Result<Vec<Channel>, StoreError> {
                 limit: r.get(3)?,
                 afk: r.get(4)?,
                 idle_minutes: r.get(5)?,
+                access: r.get::<_, bool>(7)?.then(Vec::new),
             },
             locked: r.get(6)?,
         })
     })?;
-    Ok(rows.collect::<Result<_, _>>()?)
+    let mut all: Vec<Channel> = rows.collect::<Result<_, _>>()?;
+    let mut q =
+        db.prepare("SELECT role_id FROM channel_access WHERE channel_id = ?1 ORDER BY 1")?;
+    for c in &mut all {
+        if let Some(access) = &mut c.settings.access {
+            let ids = q.query_map([c.id], |r| r.get(0).map(RoleId))?;
+            *access = ids.collect::<Result<_, _>>()?;
+        }
+    }
+    Ok(all)
+}
+
+fn store_access(
+    db: &Connection,
+    channel: u32,
+    access: Option<&Vec<RoleId>>,
+) -> Result<(), StoreError> {
+    db.execute(
+        "UPDATE channels SET restricted = ?2 WHERE id = ?1",
+        params![channel, access.is_some()],
+    )?;
+    db.execute(
+        "DELETE FROM channel_access WHERE channel_id = ?1",
+        [channel],
+    )?;
+    for role in access.into_iter().flatten() {
+        db.execute(
+            "INSERT INTO channel_access VALUES (?1, ?2)",
+            params![channel, role.0],
+        )?;
+    }
+    Ok(())
 }
 
 fn server_password(db: &Connection) -> Result<Option<Vec<u8>>, StoreError> {
@@ -764,15 +994,28 @@ fn password_hash(p: &Password) -> Result<Option<Vec<u8>>, StoreError> {
     Ok(Some(hash))
 }
 
+/// Everyone can enter: where newcomers go.
+fn is_open(c: &Channel) -> bool {
+    !c.locked && c.settings.access.is_none()
+}
+
 /// The settings within their limits, if the name is valid and not used by `others`.
 /// SQLite compares only ASCII ignoring case, hence here.
 fn checked_settings(
+    db: &Connection,
     others: &[Channel],
     settings: &ChannelSettings,
 ) -> Result<ChannelSettings, StoreError> {
-    let settings = settings
+    let mut settings = settings
         .validated()
         .ok_or(StoreError::Refused(ErrorCode::InvalidName))?;
+    if let Some(access) = &mut settings.access {
+        // As they are stored; a role may just have been deleted.
+        let roles = roles(db)?;
+        access.retain(|&r| roles.get(r).is_some());
+        access.sort_by_key(|r| r.0);
+        access.dedup();
+    }
     let lower = settings.name.to_lowercase();
     if others
         .iter()
@@ -792,7 +1035,7 @@ fn insert_channel(
     if existing.len() >= MAX_CHANNELS {
         return Err(StoreError::Refused(ErrorCode::TooManyChannels));
     }
-    let settings = checked_settings(existing, settings)?;
+    let settings = checked_settings(db, existing, settings)?;
     let id = db.query_row(
         "INSERT INTO channels (name, icon, people_limit, afk, idle_minutes, created_at, password,
                                position)
@@ -809,6 +1052,7 @@ fn insert_channel(
         ],
         |r| r.get(0),
     )?;
+    store_access(db, id, settings.access.as_ref())?;
     Ok(Channel {
         id,
         settings,
@@ -860,15 +1104,19 @@ impl<'a> Record<'a> {
     }
 }
 
+/// The role of a row of `users` as an id, the owner's being 0.
+const ROLE: &str = "CASE WHEN is_owner = 1 THEN 0
+         ELSE coalesce(role_id, (SELECT id FROM roles WHERE is_default = 1)) END";
+
 /// A user about to be acted on.
 struct Target {
-    role: Role,
+    role: RoleId,
     name: String,
 }
 
 fn target(db: &Connection, user: u32) -> Result<Target, StoreError> {
     db.query_row(
-        "SELECT role, display_name FROM users WHERE id = ?1",
+        &format!("SELECT {ROLE}, display_name FROM users WHERE id = ?1"),
         [user],
         |r| {
             Ok(Target {
@@ -881,12 +1129,34 @@ fn target(db: &Connection, user: u32) -> Result<Target, StoreError> {
     .ok_or(StoreError::Refused(ErrorCode::UnknownUser))
 }
 
-/// The role of `actor`, if it allows `p`.
-fn require(db: &Connection, actor: u32, p: Permission) -> Result<Role, StoreError> {
+/// Who asks for a change.
+struct Actor {
+    role: RoleId,
+    roles: Roles,
+}
+
+/// `actor`, if their role allows `p`.
+fn require(db: &Connection, actor: u32, p: Permission) -> Result<Actor, StoreError> {
+    let roles = roles(db)?;
     match target(db, actor) {
-        Ok(t) if t.role.can(p) => Ok(t.role),
+        Ok(t) if roles.can(t.role, p) => Ok(Actor {
+            role: t.role,
+            roles,
+        }),
         Ok(_) | Err(StoreError::Refused(_)) => Err(StoreError::Refused(ErrorCode::Forbidden)),
         Err(e) => Err(e),
+    }
+}
+
+/// `actor`, if they may change the role `role`.
+fn require_over(db: &Connection, actor: u32, role: RoleId) -> Result<Actor, StoreError> {
+    let mine = require(db, actor, Permission::RoleAssign)?;
+    if mine.roles.can_change(mine.role, role) {
+        Ok(mine)
+    } else if role != RoleId::OWNER && mine.roles.get(role).is_none() {
+        Err(StoreError::Refused(ErrorCode::UnknownRole))
+    } else {
+        Err(StoreError::Refused(ErrorCode::Forbidden))
     }
 }
 
@@ -897,46 +1167,111 @@ fn target_under(
     p: Permission,
     user: u32,
 ) -> Result<Target, StoreError> {
-    let role = require(db, actor, p)?;
+    let mine = require(db, actor, p)?;
     let t = target(db, user)?;
-    if role.can_over(p, t.role) {
+    if mine.roles.can_over(mine.role, p, t.role) {
         Ok(t)
     } else {
         Err(StoreError::Refused(ErrorCode::Forbidden))
     }
 }
 
-fn store_role(db: &Connection, user: u32, role: Role) -> Result<(), StoreError> {
+fn roles(db: &Connection) -> Result<Roles, StoreError> {
+    let mut q = db.prepare(
+        "SELECT id, name, color, permissions, is_default FROM roles ORDER BY position, id",
+    )?;
+    let mut default = RoleId::MEMBER;
+    let rows = q.query_map([], |r| {
+        let id = RoleId(r.get(0)?);
+        if r.get(4)? {
+            default = id;
+        }
+        // Bits this version does not know are lost, never gained.
+        let bits: u16 = r.get(3)?;
+        let settings = RoleSettings {
+            name: r.get(1)?,
+            color: r.get(2)?,
+            permissions: Permissions::from_bits(bits & Permissions::EVERY.bits())
+                .unwrap_or_default(),
+        };
+        Ok(Role { id, settings })
+    })?;
+    let list = rows.collect::<Result<_, _>>()?;
+    Ok(Roles { list, default })
+}
+
+/// The settings, if they are valid and the name is not used by `others`.
+fn checked_role(others: &[Role], settings: &RoleSettings) -> Result<RoleSettings, StoreError> {
+    let settings = settings
+        .validated()
+        .ok_or(StoreError::Refused(ErrorCode::InvalidName))?;
+    let lower = settings.name.to_lowercase();
+    if others
+        .iter()
+        .any(|r| r.settings.name.to_lowercase() == lower)
+    {
+        return Err(StoreError::Refused(ErrorCode::NameTaken));
+    }
+    Ok(settings)
+}
+
+fn online_roles(db: &Connection, online: &[u32]) -> Result<Vec<RoleId>, StoreError> {
+    online
+        .iter()
+        .map(|&user| Ok(target(db, user)?.role))
+        .collect()
+}
+
+/// For those whose role is no longer the one in `before`.
+fn role_events(
+    db: &Connection,
+    online: &[u32],
+    before: &[RoleId],
+) -> Result<Vec<StateEvent>, StoreError> {
+    let now = online_roles(db, online)?;
+    let changed = online.iter().zip(before).zip(now);
+    Ok(changed
+        .filter(|((_, before), now)| *before != now)
+        .map(|((&user, _), role)| StateEvent::UserRole { user, role })
+        .collect())
+}
+
+/// Not for ownership. The default role is stored as none, so that it follows the default.
+fn store_role(db: &Connection, user: u32, role: RoleId) -> Result<(), StoreError> {
     db.execute(
-        "UPDATE users SET role = ?2 WHERE id = ?1",
-        params![user, role.name()],
+        "UPDATE users SET is_owner = 0,
+             role_id = (SELECT id FROM roles WHERE id = ?2 AND is_default = 0)
+         WHERE id = ?1",
+        params![user, role.0],
     )?;
     Ok(())
 }
 
-/// Makes `user` the only owner; the previous one becomes an administrator. Nobody
-/// outranks an owner, so a server mute would stay forever and is lifted.
+/// Makes `user` the only owner; the previous one gets the highest role. Nobody outranks an
+/// owner, so a server mute would stay forever and is lifted.
 fn make_owner(db: &Connection, user: u32) -> Result<Vec<StateEvent>, StoreError> {
     let mut events = Vec::new();
     let previous: Option<u32> = db
-        .query_row("SELECT id FROM users WHERE role = 'owner'", [], |r| {
-            r.get(0)
-        })
+        .query_row("SELECT id FROM users WHERE is_owner = 1", [], |r| r.get(0))
         .optional()?;
     if previous == Some(user) {
         return Ok(events);
     }
     if let Some(previous) = previous {
-        store_role(db, previous, Role::Admin)?;
+        let role = roles(db)?.list[0].id;
+        store_role(db, previous, role)?;
         events.push(StateEvent::UserRole {
             user: previous,
-            role: Role::Admin,
+            role,
         });
     }
-    store_role(db, user, Role::Owner)?;
+    db.execute(
+        "UPDATE users SET is_owner = 1, role_id = NULL WHERE id = ?1",
+        [user],
+    )?;
     events.push(StateEvent::UserRole {
         user,
-        role: Role::Owner,
+        role: RoleId::OWNER,
     });
     let unmuted = db.execute(
         "UPDATE users SET server_muted = 0 WHERE id = ?1 AND server_muted = 1",
@@ -952,8 +1287,8 @@ fn checked_reason(reason: &str) -> Result<String, StoreError> {
     validate_reason(reason).ok_or(StoreError::Refused(ErrorCode::InvalidText))
 }
 
-fn get_role(r: &rusqlite::Row, column: usize) -> rusqlite::Result<Role> {
-    parsed(column, &r.get::<_, String>(column)?, Role::from_name)
+fn get_role(r: &rusqlite::Row, column: usize) -> rusqlite::Result<RoleId> {
+    r.get(column).map(RoleId)
 }
 
 fn parsed<T>(column: usize, name: &str, f: fn(&str) -> Option<T>) -> rusqlite::Result<T> {
@@ -1030,7 +1365,11 @@ mod tests {
         }
         let token = s.new_owner_token(Duration::from_secs(60)).unwrap();
         s.claim_owner(1, &token).unwrap();
-        for (user, role) in [(2, Role::Admin), (3, Role::Admin), (4, Role::Moderator)] {
+        for (user, role) in [
+            (2, RoleId::ADMIN),
+            (3, RoleId::ADMIN),
+            (4, RoleId::MODERATOR),
+        ] {
             assert_eq!(
                 s.set_role(1, user, role).unwrap(),
                 [StateEvent::UserRole { user, role }]
@@ -1039,7 +1378,7 @@ mod tests {
         s
     }
 
-    fn roles(s: &Store) -> Vec<(u32, Role)> {
+    fn roles(s: &Store) -> Vec<(u32, RoleId)> {
         let staff = s.staff().unwrap();
         staff.into_iter().map(|(id, role, _)| (id, role)).collect()
     }
@@ -1054,7 +1393,7 @@ mod tests {
         let mut s = Store::open_in_memory().unwrap();
         let a = s.login(&[1; 32], "a").unwrap();
         let b = s.login(&[2; 32], "b").unwrap();
-        assert_eq!(a.role, Role::Member);
+        assert_eq!(a.role, RoleId::MEMBER);
         assert_eq!(
             refused(s.claim_owner(a.id, "guess")),
             ErrorCode::InvalidToken
@@ -1068,8 +1407,8 @@ mod tests {
             refused(s.claim_owner(b.id, &token)),
             ErrorCode::InvalidToken
         );
-        assert_eq!(s.login(&[1; 32], "a").unwrap().role, Role::Owner);
-        assert_eq!(s.login(&[2; 32], "b").unwrap().role, Role::Member);
+        assert_eq!(s.login(&[1; 32], "a").unwrap().role, RoleId::OWNER);
+        assert_eq!(s.login(&[2; 32], "b").unwrap().role, RoleId::MEMBER);
 
         let expired = s.new_owner_token(Duration::ZERO).unwrap();
         assert_eq!(
@@ -1079,7 +1418,7 @@ mod tests {
         // A lost owner key: the next token moves ownership.
         let token = s.new_owner_token(Duration::from_secs(60)).unwrap();
         s.claim_owner(b.id, &token).unwrap();
-        assert_eq!(roles(&s), [(b.id, Role::Owner), (a.id, Role::Admin)]);
+        assert_eq!(roles(&s), [(b.id, RoleId::OWNER), (a.id, RoleId::ADMIN)]);
     }
 
     #[test]
@@ -1087,18 +1426,18 @@ mod tests {
         let mut s = staffed();
         let before = roles(&s);
         for (actor, user, role) in [
-            (5, 5, Role::Owner),
-            (5, 6, Role::Moderator),
-            (4, 4, Role::Admin),
-            (4, 5, Role::Moderator),
-            (2, 2, Role::Owner),
-            (2, 2, Role::Member),
-            (2, 5, Role::Admin),
-            (2, 5, Role::Owner),
-            (2, 3, Role::Member),
-            (2, 1, Role::Member),
-            (1, 1, Role::Member),
-            (99, 5, Role::Moderator),
+            (5, 5, RoleId::OWNER),
+            (5, 6, RoleId::MODERATOR),
+            (4, 4, RoleId::ADMIN),
+            (4, 5, RoleId::MODERATOR),
+            (2, 2, RoleId::OWNER),
+            (2, 2, RoleId::MEMBER),
+            (2, 5, RoleId::ADMIN),
+            (2, 5, RoleId::OWNER),
+            (2, 3, RoleId::MEMBER),
+            (2, 1, RoleId::MEMBER),
+            (1, 1, RoleId::MEMBER),
+            (99, 5, RoleId::MODERATOR),
         ] {
             assert_eq!(
                 refused(s.set_role(actor, user, role)),
@@ -1108,33 +1447,121 @@ mod tests {
         }
         assert_eq!(roles(&s), before);
         assert_eq!(
-            refused(s.set_role(1, 99, Role::Admin)),
+            refused(s.set_role(1, 99, RoleId::ADMIN)),
             ErrorCode::UnknownUser
         );
 
-        s.set_role(2, 5, Role::Moderator).unwrap();
-        assert_eq!(s.set_role(2, 5, Role::Moderator).unwrap(), []);
-        s.set_role(2, 5, Role::Member).unwrap();
+        s.set_role(2, 5, RoleId::MODERATOR).unwrap();
+        assert_eq!(s.set_role(2, 5, RoleId::MODERATOR).unwrap(), []);
+        s.set_role(2, 5, RoleId::MEMBER).unwrap();
         // Handing over ownership.
-        s.set_role(1, 2, Role::Owner).unwrap();
+        s.set_role(1, 2, RoleId::OWNER).unwrap();
         assert_eq!(
             roles(&s),
             [
-                (2, Role::Owner),
-                (1, Role::Admin),
-                (3, Role::Admin),
-                (4, Role::Moderator)
+                (2, RoleId::OWNER),
+                (1, RoleId::ADMIN),
+                (3, RoleId::ADMIN),
+                (4, RoleId::MODERATOR)
             ]
         );
         // The command line outranks everyone but gives no ownership.
         assert_eq!(
-            refused(s.set_role_from_console(5, Role::Owner)),
-            ErrorCode::Forbidden
+            refused(s.set_role_from_console(5, "owner")),
+            ErrorCode::UnknownRole
         );
-        assert!(s.set_role_from_console(2, Role::Member).unwrap());
-        assert!(!s.set_role_from_console(2, Role::Member).unwrap());
+        assert!(s.set_role_from_console(2, "member").unwrap());
+        assert!(!s.set_role_from_console(2, "member").unwrap());
         let last = &s.audit(0).unwrap()[0];
         assert_eq!((last.actor, last.actor_name.as_str()), (0, ""));
+    }
+
+    #[test]
+    fn a_new_server_has_the_first_roles() {
+        let s = Store::open_in_memory().unwrap();
+        assert_eq!(s.roles().unwrap(), Roles::default());
+    }
+
+    #[test]
+    fn roles_are_made_changed_and_deleted_from_above() {
+        let mut s = staffed();
+        let role = |name: &str, all: &[Permission]| RoleSettings {
+            name: name.into(),
+            color: 3,
+            permissions: all.iter().copied().collect(),
+        };
+        let vip = role(" VIP ", &[Permission::Speak]);
+        assert_eq!(refused(s.create_role(4, &vip)), ErrorCode::Forbidden);
+        let all = s.create_role(2, &vip).unwrap();
+        let id = all.list[3].id;
+        assert_eq!(all.list[3].settings.name, "VIP");
+        let twice = refused(s.create_role(2, &role("vip", &[])));
+        assert_eq!(twice, ErrorCode::NameTaken);
+        assert_eq!(
+            refused(s.create_role(2, &role("", &[]))),
+            ErrorCode::InvalidName
+        );
+
+        // Up to below one's own, not further; the owner may do more.
+        assert_eq!(refused(s.move_role(2, id, 0)), ErrorCode::Forbidden);
+        let all = s.move_role(2, id, 1).unwrap().unwrap();
+        assert_eq!(all.rank(id), 2);
+        assert!(s.move_role(1, id, 0).unwrap().is_some());
+        assert_eq!(refused(s.move_role(2, id, 3)), ErrorCode::Forbidden);
+        s.move_role(1, id, 2).unwrap();
+
+        // An administrator without a permission can neither give nor take it.
+        let some = role(
+            "Administrator",
+            &[Permission::RoleAssign, Permission::Speak],
+        );
+        let edit = |id, settings| Role { id, settings };
+        s.edit_role(1, &edit(RoleId::ADMIN, some)).unwrap().unwrap();
+        let chat = role("VIP", &[Permission::Speak, Permission::Chat]);
+        assert_eq!(
+            refused(s.edit_role(2, &edit(id, chat.clone()))),
+            ErrorCode::Forbidden
+        );
+        assert_eq!(
+            refused(s.create_role(2, &role("x", &[Permission::Chat]))),
+            ErrorCode::Forbidden
+        );
+        assert!(
+            s.edit_role(2, &edit(id, role("Guest", &[])))
+                .unwrap()
+                .is_some()
+        );
+        assert_eq!(s.edit_role(2, &edit(id, role("Guest", &[]))).unwrap(), None);
+        s.edit_role(1, &edit(id, chat)).unwrap();
+
+        // The default role is what everyone without another one has.
+        let events = s.set_default_role(1, id, &[1, 4, 5]).unwrap();
+        assert_eq!(events[0], StateEvent::UserRole { user: 5, role: id });
+        assert!(matches!(&events[1..], [StateEvent::RolesChanged(r)] if r.default == id));
+        assert_eq!(s.login(&[6; 32], "u6").unwrap().role, id);
+        assert_eq!(refused(s.delete_role(1, id, &[])), ErrorCode::DefaultRole);
+
+        // Its users fall back to the default, and channels forget it without opening.
+        let c = s.channels_or_init(&["a".into(), "b".into()]).unwrap()[1].id;
+        let only = ChannelSettings {
+            access: Some(vec![RoleId(99), RoleId::MODERATOR]),
+            ..named("b")
+        };
+        let c = s.edit_channel(1, c, &only, None).unwrap().unwrap();
+        assert_eq!(c.settings.access, Some(vec![RoleId::MODERATOR]));
+        let events = s.delete_role(1, RoleId::MODERATOR, &[4, 5]).unwrap();
+        assert_eq!(events[0], StateEvent::UserRole { user: 4, role: id });
+        let StateEvent::ChannelChanged(c) = &events[1] else {
+            panic!("expected ChannelChanged, got {events:?}");
+        };
+        assert_eq!(c.settings.access, Some(vec![]));
+        assert_eq!(
+            refused(s.set_role(1, 5, RoleId::MODERATOR)),
+            ErrorCode::UnknownRole
+        );
+        let open = s.channels_or_init(&[]).unwrap()[0].id;
+        let last = refused(s.delete_channel(1, open));
+        assert_eq!(last, ErrorCode::LastOpenChannel);
     }
 
     #[test]
@@ -1174,7 +1601,7 @@ mod tests {
     fn a_new_owner_is_not_left_muted() {
         let mut s = staffed();
         s.set_server_mute(1, 2, true).unwrap();
-        let events = s.set_role(1, 2, Role::Owner).unwrap();
+        let events = s.set_role(1, 2, RoleId::OWNER).unwrap();
         assert!(events.contains(&StateEvent::UserServerMuted {
             user: 2,
             muted: false
@@ -1211,7 +1638,7 @@ mod tests {
         // An equal administrator cannot lift the owner's ban.
         assert_eq!(refused(s.unban(2, 3)), ErrorCode::Forbidden);
         s.unban(1, 3).unwrap();
-        assert_eq!(s.login(&[3; 32], "u3").unwrap().role, Role::Admin);
+        assert_eq!(s.login(&[3; 32], "u3").unwrap().role, RoleId::ADMIN);
         let n = actions(&s).len();
         s.unban(1, 3).unwrap();
         assert_eq!(actions(&s).len(), n);
@@ -1323,6 +1750,7 @@ mod tests {
                 limit: 7,
                 afk: true,
                 idle_minutes: 15,
+                access: Some(vec![RoleId::MODERATOR]),
             },
             locked: false,
         };
@@ -1387,7 +1815,7 @@ mod tests {
     }
 
     #[test]
-    fn channels_of_a_version_3_database_stay() {
+    fn channels_and_roles_of_a_version_3_database_stay() {
         let mut db = Connection::open_in_memory().unwrap();
         for m in &MIGRATIONS[..3] {
             db.execute_batch(m).unwrap();
@@ -1395,9 +1823,25 @@ mod tests {
         db.pragma_update(None, "user_version", 3).unwrap();
         db.execute("INSERT INTO channels VALUES (4, 'Рейд', 1, 0)", [])
             .unwrap();
+        for (id, role) in (1u8..).zip(["owner", "admin", "moderator", "member"]) {
+            db.execute(
+                "INSERT INTO users (id, public_key, display_name, created_at, last_seen_at, role)
+                 VALUES (?1, ?2, 'x', 0, 0, ?3)",
+                params![id, [id - 1; 32].as_slice(), role],
+            )
+            .unwrap();
+        }
         migrate(&mut db).unwrap();
-        let stored = Store { db }.channels_or_init(&["x".into()]).unwrap();
+        let mut s = Store { db };
+        let stored = s.channels_or_init(&["x".into()]).unwrap();
         assert_eq!(stored, [channel(4, "Рейд")]);
+        let staff = [
+            (1, RoleId::OWNER),
+            (2, RoleId::ADMIN),
+            (3, RoleId::MODERATOR),
+        ];
+        assert_eq!(roles(&s), staff);
+        assert_eq!(s.login(&[3; 32], "x").unwrap().role, RoleId::MEMBER);
     }
 
     #[test]
@@ -1413,7 +1857,7 @@ mod tests {
         migrate(&mut db).unwrap();
         let mut s = Store { db };
         let login = s.login(&[9; 32], "old").unwrap();
-        assert_eq!((login.id, login.role), (5, Role::Member));
+        assert_eq!((login.id, login.role), (5, RoleId::MEMBER));
     }
 
     #[test]
@@ -1436,7 +1880,7 @@ mod tests {
         .unwrap();
         migrate(&mut db).unwrap();
         let mut s = Store { db };
-        assert_eq!(roles(&s), [(1, Role::Admin), (2, Role::Admin)]);
+        assert_eq!(roles(&s), [(1, RoleId::ADMIN), (2, RoleId::ADMIN)]);
         assert_eq!(refused(s.claim_owner(3, "t")), ErrorCode::InvalidToken);
     }
 

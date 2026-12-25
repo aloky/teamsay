@@ -84,7 +84,7 @@ ALPN: teamsay/1. The protocol version is agreed before authorization. Incompatib
 Reliable messages: Hello, Challenge, Authenticate, AuthResult, ServerSnapshot, JoinChannel, ChannelJoined, UserJoined, UserLeft, UserUpdated, ChannelCreated, ChannelUpdated, ChannelDeleted, SetMute, SetDeafen, AdminCommand, Error, Ping/Pong.
 Every request has a request_id, the reply contains a result or an error code. Events have a revision; when the sequence breaks, a snapshot is requested.
 Voice datagram: kind, version, stream_epoch, sequence (u32), timestamp (u32, in 48 kHz units), Opus payload. The server sets the authoritative sender_id in the packets it sends to recipients and does not trust a sender identifier from the client. The epoch changes on a channel change or stream restart. Counter overflow is taken into account.
-Limits: control frame up to 64 KiB; a voice packet must fit the negotiated QUIC datagram limit; the initial upper bound is 1200 bytes. Check lengths before allocation, unknown types and message rate.
+Limits: control frame up to 128 KiB; a voice packet must fit the negotiated QUIC datagram limit; the initial upper bound is 1200 bytes. Check lengths before allocation, unknown types and message rate.
 Session states: transport → handshake → authenticated → joined → closing. Voice before authorization and joining a channel is rejected.
 
 ## 10. Identity and security
