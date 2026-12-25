@@ -129,6 +129,11 @@ main \"\$@\"" install.sh ${args[@]+"${args[@]}"}
             echo "                        and forward UDP port $PORT to this computer)"
             ;;
     esac
+    if [ -n "$ip" ]; then
+        local print
+        print=$(server fingerprint | tail -n 1 | tr -d ':' | tr 'A-F' 'a-f')
+        echo "  Invite link:          https://teamsay.novo.kg/join#$ip:$PORT/$print"
+    fi
     if ! server staff | awk -F "\t" '$2 == "owner" { found = 1 } END { exit !found }'; then
         echo "  Owner token:          $(server owner-token | tail -n 1)"
         echo

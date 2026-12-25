@@ -48,7 +48,7 @@
     </div>
     <p class="or">Your own server, in one command on Linux:</p>
     <pre class="line"><code>curl -fsSL https://teamsay.novo.kg/install.sh | bash</code></pre>
-    <p class="note">The app: Windows 10 and 11 (x64), macOS 11 or newer. Early version 0.2.</p>
+    <p class="note">The app: Windows 10 and 11 (x64), macOS 11 or newer. Early version 0.3.</p>
   </section>
 
   <div class="wrap">
@@ -87,7 +87,7 @@
         </div></div>
       </article>
       <article class="card g2 flip">
-        <h3>Push-to-talk</h3><p>Hold a key or a mouse button, even while a game is open. An open microphone works too.</p>
+        <h3>Push-to-talk</h3><p>Hold a key or a mouse button, even while a game is open. Or just talk: the microphone can open by voice.</p>
         <div class="mock" aria-hidden="true"><div class="keys"><span>Tab</span><span class="key">CapsLock</span><span>Shift</span><b><u></u><u></u><u></u><u></u><u></u><u></u><u></u></b></div></div>
       </article>
       <article class="card g3">
@@ -146,7 +146,7 @@
         <ol>
           <li>Download <a href="https://github.com/aloky/teamsay/releases/latest/download/TeamSay.exe">TeamSay.exe</a> and put it in any folder. There is no installer.</li>
           <li>Start it. The app is not signed yet, so Windows may show a blue screen: click “More info”, then “Run anyway”.</li>
-          <li>Enter the server address and a nickname, then click “Connect”.</li>
+          <li>Enter a nickname and the invite link or the server address, then click “Connect”.</li>
           <li>Hold CapsLock to talk. You can pick another key and a microphone in the settings.</li>
         </ol>
       </div>
@@ -225,9 +225,9 @@ sudo -u teamsay teamsay-server owner-token --data-dir /var/lib/teamsay</code></p
 
     <h3>After the setup</h3>
     <ul>
-      <li><strong>Address for friends:</strong> the server's IP or domain. If the domain is on Cloudflare, turn the proxy off for that record (grey cloud): voice uses UDP and does not pass through the proxy.</li>
+      <li><strong>Invite friends:</strong> ⋯ → Invite friends copies a link, they open it and press one button. They can also type the server's IP or domain. If the domain is on Cloudflare, turn the proxy off for that record (grey cloud): voice uses UDP and does not pass through the proxy.</li>
       <li><strong>Channels and roles:</strong> the owner manages them in the client: a right click on a channel or a person, and ⋯ → Roles…</li>
-      <li><strong>Update:</strong> on Linux run the install command again, on Windows replace the server file and restart it. Update the client and the server together.</li>
+      <li><strong>Update:</strong> on Linux run the install command again, on Windows replace the server file and restart it. The Windows app offers its updates itself, under ⋯.</li>
       <li><strong>Backup:</strong> stop the server and copy the whole data folder. It holds the channels, the roles and the server's key, so keep it private.</li>
     </ul>
   </section>
@@ -237,6 +237,8 @@ sudo -u teamsay teamsay-server owner-token --data-dir /var/lib/teamsay</code></p
     <details><summary>Is it free?</summary><p>Yes. The code is open on <a href="https://github.com/aloky/teamsay">GitHub</a> under the MIT and Apache&nbsp;2.0 licenses.</p></details>
     <details><summary>Who can hear the conversations?</summary><p>People in your channel. The connection to the server is encrypted, but there is no end-to-end encryption, so whoever runs the server could technically access the voice. The server does not record it.</p></details>
     <details><summary>The key does not work in a game</summary><p>On Windows this happens when the game runs as administrator: start TeamSay the same way. On a Mac, check Accessibility in the privacy settings.</p></details>
+    <details><summary>How do I stay the same person on a new computer?</summary><p>Servers know you by a key on your computer. Copy it under ⋯ → My key… and enter it on the new computer in the same place. Keep it secret: whoever has the key can act as you.</p></details>
+    <details><summary>Does the app contact anyone but my server?</summary><p>Once a day it asks GitHub whether there is a new version. You can turn that off in the settings.</p></details>
     <details><summary>I cannot connect</summary><p>Check that the server is running and that port 7443 is open for UDP, not TCP. If the client says the version does not match, update the client and the server to the same version.</p></details>
     <details><summary>The client says the server's certificate has changed</summary><p>The client remembers the server on the first connection. The warning appears if the server was reinstalled without its old data folder, or if someone is interfering with the connection. Ask the owner before you accept.</p></details>
     <details><summary>Are there versions for Linux and phones?</summary><p>Not yet. For Linux there is only the server.</p></details>

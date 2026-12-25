@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Join a TeamSay server</title>
+<meta name="description" content="Someone invites you to talk on their TeamSay server.">
+<meta name="robots" content="noindex">
+<meta property="og:title" content="Join a TeamSay server">
+<meta property="og:description" content="Voice chat on your friends' own server.">
+<meta property="og:image" content="https://teamsay.novo.kg/assets/og.png">
+<meta name="theme-color" content="#0E0E0E">
+<link rel="icon" href="/assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/style.css">
+<script src="/join.js" defer></script>
+</head>
+<body>
+<main class="join">
+  <a href="/" aria-label="TeamSay"><img src="/assets/mark.svg" alt="" width="96" height="96"></a>
+  <h1 id="title">You are invited to talk</h1>
+  <p class="join-server" id="server" hidden></p>
+  <div id="invited" hidden>
+    <a class="button" id="open" href="/">Join in TeamSay</a>
+    <div class="join-help">
+      <p><strong>No TeamSay yet?</strong> <a href="/#client">Download it</a>, start it once, then come back to this page and press the button.</p>
+      <p id="paste"><strong>Nothing happens?</strong> <button type="button" id="copy">Copy the invite</button> and paste it in TeamSay instead of the server address.</p>
+    </div>
+  </div>
+  <p id="broken">This page needs a complete invite link. Ask your friend to send it again.</p>
+</main>
+</body>
+</html>

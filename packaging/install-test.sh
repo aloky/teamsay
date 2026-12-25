@@ -13,6 +13,7 @@ is_up() { systemctl is-active teamsay && ss -Hlun 'sport = 7443' | grep -q 7443;
 echo "== first installation, through a pipe and without root"
 bash -s -- --name 'Test "server"' < site/install.sh | tee out.txt
 is_up
+grep -Eq 'Invite link: +https://teamsay.novo.kg/join#[0-9.]+:7443/[0-9a-f]{64}$' out.txt
 grep -Eq 'Owner token: +[0-9A-Za-z]{32}$' out.txt
 sudo journalctl -u teamsay --no-pager | grep -F 'Test "server"'
 

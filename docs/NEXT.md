@@ -18,11 +18,14 @@ Work status as of 2026-12-26. P0 is done (see ADR-0008 for measurements); the pl
    channels (ADR-0017).
 10. **Roles of the server's own**, a default role, channels for some roles only (ADR-0018).
 11. **Overlay** over games on Windows (ADR-0019).
+11. **Overlay** over games (ADR-0019).
+12. **Easy start** (ADR-0020, ADR-0021): invite links, updates, microphone check, opening by voice,
+    volume of single people, the key on another computer.
 
 ## Next
 
-1. Identity export/import (backup of the keyring key).
-2. Per-user volume, microphone test, VAD (US-04, PRD §8).
+1. Rooms without a server of one's own: see the question in issue #2.
+2. `teamsay://` links opened by the Mac app itself, updates on macOS.
 3. Docker image, backup/restore (PRD §14).
 
 ## Waiting on manual tests
