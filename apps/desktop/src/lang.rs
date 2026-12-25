@@ -170,7 +170,7 @@ mod tests {
                 '"' => return Some((text, &code[i + 1..])),
                 '\\' => match chars.next()?.1 {
                     // A text over several lines.
-                    '\n' => {
+                    '\n' | '\r' => {
                         let after = chars.as_str().trim_start();
                         let at = code.len() - after.len();
                         while chars.offset() < at {
