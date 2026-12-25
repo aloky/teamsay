@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/logo/logo-dark.svg">
+  <img src="assets/logo/logo-light.svg" alt="Team Say" width="420">
+</picture>
+
 # Team Say
 
 Self-hosted desktop voice chat for gaming teams. Client and server in Rust.

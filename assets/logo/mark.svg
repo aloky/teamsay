@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" role="img" aria-label="Team Say">
+  <g transform="translate(60 60) skewX(-8) scale(1.12) translate(-60 -51.25)">
+    <rect fill="#9AA2FA" x="33" y="4" width="54" height="76" rx="25"/>
+    <path fill="none" stroke="#9AA2FA" stroke-width="9" stroke-linecap="round" stroke-linejoin="round" d="M19 50V53A41 41 0 0 0 101 53V50"/>
+    <rect fill="#0B0B0C" x="43" y="28" width="12" height="19" rx="4.5"/>
+    <rect fill="#0B0B0C" x="65" y="28" width="12" height="19" rx="4.5"/>
+  </g>
+</svg>

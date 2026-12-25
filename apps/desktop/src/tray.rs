@@ -120,50 +120,55 @@ fn tray_icon(muted: bool) -> anyhow::Result<Icon> {
     Ok(Icon::from_rgba(rgba, size, size)?)
 }
 
-/// Round icon with a microphone: lavender, red when the microphone is off. Drawn
-/// with signed distances so it needs no image asset and stays sharp at any size.
+/// The logo's mark (`assets/logo/mark.svg`): lavender, red when the microphone is off.
+/// Drawn with signed distances so it needs no image asset and stays sharp at any size.
 pub fn icon_rgba(muted: bool, size: u32) -> (Vec<u8>, u32) {
-    let (bg, fg) = if muted {
-        ([0xFF, 0x62, 0x59], [0xFF, 0xFF, 0xFF])
+    let body = if muted {
+        [0xFF, 0x62, 0x59]
     } else {
-        ([0x9A, 0xA2, 0xFA], [0x0B, 0x0B, 0x0C])
+        [0x9A, 0xA2, 0xFA]
     };
-    let s = size as f32 / 32.0;
+    let eyes = [0x0B, 0x0B, 0x0C];
+    // The transform in the SVG, inverted: skewed by 8° and scaled about the centre.
+    let slant = 8f32.to_radians().tan();
+    let zoom = 1.12;
+    let px_per_unit = size as f32 / 120.0;
     let mut out = Vec::with_capacity((size * size * 4) as usize);
     for y in 0..size {
         for x in 0..size {
-            // Pixel centre in the 32×32 design grid.
-            let (px, py) = ((x as f32 + 0.5) / s, (y as f32 + 0.5) / s);
-            let circle = ((px - 16.0).hypot(py - 16.0) - 15.5) * s;
-            let capsule = segment(px, py, (16.0, 9.5), (16.0, 14.5)) - 4.0;
-            let ring = (px - 16.0).hypot(py - 14.5);
-            let arc = if py >= 14.5 {
-                (ring - 7.0).abs() - 1.2
+            // Pixel centre from the middle of the 120×120 design grid.
+            let dx = (x as f32 + 0.5) / px_per_unit - 60.0;
+            let dy = (y as f32 + 0.5) / px_per_unit - 60.0;
+            let (u, v) = ((dx + slant * dy) / zoom + 60.0, dy / zoom + 51.25);
+            let capsule = rounded_rect(u, v, (60.0, 42.0), (27.0, 38.0), 25.0);
+            let cradle = if v >= 53.0 {
+                ((u - 60.0).hypot(v - 53.0) - 41.0).abs()
             } else {
-                f32::MAX
-            };
-            let stem = segment(px, py, (16.0, 21.5), (16.0, 25.0)) - 1.2;
-            let base = segment(px, py, (12.0, 25.0), (20.0, 25.0)) - 1.2;
-            let mic = (capsule.min(arc).min(stem).min(base)) * s;
-            let bg_a = coverage(circle);
-            let fg_a = coverage(mic) * bg_a;
-            let mix = |b: u8, f: u8| (b as f32 * (1.0 - fg_a) + f as f32 * fg_a).round() as u8;
+                // Its two ends, straight and with round caps.
+                ((u - 60.0).abs() - 41.0).hypot((50.0 - v).max(0.0))
+            } - 4.5;
+            let eye = rounded_rect((u - 60.0).abs(), v, (11.0, 37.5), (6.0, 9.5), 4.5);
+            let scale = zoom * px_per_unit;
+            let alpha = coverage(capsule.min(cradle) * scale);
+            let dark = coverage(eye * scale);
+            let mix = |b: u8, e: u8| (b as f32 * (1.0 - dark) + e as f32 * dark).round() as u8;
             out.extend_from_slice(&[
-                mix(bg[0], fg[0]),
-                mix(bg[1], fg[1]),
-                mix(bg[2], fg[2]),
-                (bg_a * 255.0).round() as u8,
+                mix(body[0], eyes[0]),
+                mix(body[1], eyes[1]),
+                mix(body[2], eyes[2]),
+                (alpha * 255.0).round() as u8,
             ]);
         }
     }
     (out, size)
 }
 
-/// Distance from a point to a line segment.
-fn segment(px: f32, py: f32, a: (f32, f32), b: (f32, f32)) -> f32 {
-    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-    let t = (((px - a.0) * dx + (py - a.1) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
-    (px - (a.0 + t * dx)).hypot(py - (a.1 + t * dy))
+/// Distance from a point to a rectangle with rounded corners, given by its centre,
+/// half its size and the corner radius.
+fn rounded_rect(x: f32, y: f32, centre: (f32, f32), half: (f32, f32), radius: f32) -> f32 {
+    let qx = (x - centre.0).abs() - half.0 + radius;
+    let qy = (y - centre.1).abs() - half.1 + radius;
+    qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - radius
 }
 
 /// Anti-aliased coverage from a signed distance in pixels.
