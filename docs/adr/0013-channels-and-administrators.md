@@ -1,6 +1,8 @@
 # ADR-0013: Persistent channels and the first administrators
 
-Status: accepted · Date: 2026-12-25 · Extends [ADR-0011](0011-control-replies-and-revisions.md)
+Status: accepted, the administrator flag and its commands replaced by
+[ADR-0014](0014-roles-and-moderation.md) · Date: 2026-12-25 · Extends
+[ADR-0011](0011-control-replies-and-revisions.md)
 
 ## Context
 Channels came from the command line and were lost with it. US-06 and US-07 ask for channels

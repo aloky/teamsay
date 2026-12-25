@@ -7,10 +7,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use teamsay_protocol::control::{ErrorCode, Request, StateEvent};
+use teamsay_protocol::control::{ErrorCode, OwnerToken, Request, StateEvent};
 use teamsay_server::relay::{Relay, RelayConfig};
 use teamsay_server::store::Store;
-use teamsay_session::link::{Event, Link, Replaced, RequestError};
+use teamsay_session::link::{Event, Link, Removed, Replaced, RequestError};
 use teamsay_session::pipeline::Stats;
 use teamsay_transport::auth::ClientKey;
 use teamsay_transport::{ServerIdentity, Trust, server_endpoint};
@@ -28,10 +28,19 @@ fn key() -> Arc<ClientKey> {
 }
 
 async fn connect(addr: SocketAddr, id: &ServerIdentity, key: &Arc<ClientKey>) -> Link {
+    connect_as(addr, id, "a", key).await
+}
+
+async fn connect_as(
+    addr: SocketAddr,
+    id: &ServerIdentity,
+    nickname: &str,
+    key: &Arc<ClientKey>,
+) -> Link {
     Link::connect(
         &addr.to_string(),
         Trust::Pinned(id.fingerprint()),
-        "a",
+        nickname,
         Arc::clone(key),
         Arc::new(Stats::default()),
         Arc::new(|| {}),
@@ -174,6 +183,40 @@ async fn a_session_replaced_by_the_same_user_does_not_fight_back() {
     }
     tokio::time::sleep(Duration::from_millis(700)).await;
     assert!(new.events.try_recv().is_err(), "the new session stays");
+}
+
+#[tokio::test]
+async fn a_kicked_client_does_not_come_back_by_itself() {
+    let id = ServerIdentity::generate(vec!["localhost".into()]).unwrap();
+    let ep = server_endpoint("127.0.0.1:0".parse().unwrap(), &id).unwrap();
+    let addr = ep.local_addr().unwrap();
+    let mut store = Store::open_in_memory().unwrap();
+    let token = store.new_owner_token(Duration::from_secs(60)).unwrap();
+    let relay = Relay::new(RelayConfig::default(), store).unwrap();
+    tokio::spawn(Arc::clone(&relay).serve(ep));
+    let a = connect_as(addr, &id, "a", &key()).await;
+    let owner = connect_as(addr, &id, "owner", &key()).await;
+    owner.send(Request::ClaimOwner {
+        token: OwnerToken(token),
+    });
+    owner.send(Request::Kick {
+        user: a.welcome.user_id,
+        reason: "шум".into(),
+    });
+    let e = loop {
+        match next(&a).await {
+            Event::State(_) => {}
+            Event::Closed(e) => break e,
+            e => panic!("expected Closed, got {e:?}"),
+        }
+    };
+    let want = Removed {
+        banned: false,
+        reason: "шум".into(),
+    };
+    assert_eq!(e.downcast_ref(), Some(&want));
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    assert_eq!(relay.peer_count(), 1);
 }
 
 /// Forwards datagrams between clients and `server`, or drops all while `down`.

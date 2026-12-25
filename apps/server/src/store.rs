@@ -1,15 +1,23 @@
 //! Server database (PRD §12): SQLite file in the data directory.
 //!
 //! Migrations run in one transaction each and are numbered by `PRAGMA user_version`;
-//! foreign keys are on. Users (ADR-0009), channels, settings and administrators
-//! (ADR-0013); roles, bans and the audit log follow with their features.
+//! foreign keys are on. Users (ADR-0009), channels and settings (ADR-0013), roles, bans
+//! and the audit log (ADR-0014).
+//!
+//! Every administrative change checks the actor's role and writes its audit entry in the
+//! same transaction. The database decides, not the running server: a role taken away on
+//! the command line is gone at once.
 
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use rusqlite::types::Type;
 use rusqlite::{Connection, OptionalExtension, params};
 use teamsay_protocol::control::{
-    Channel, ErrorCode, MAX_CHANNEL_NAME_CHARS, MAX_CHANNELS, PublicKey, validate_name,
+    Channel, ErrorCode, MAX_CHANNEL_NAME_CHARS, MAX_CHANNELS, PublicKey, StateEvent, validate_name,
+};
+use teamsay_protocol::moderation::{
+    AuditAction, AuditEntry, Ban, PAGE_SIZE, Permission, Role, validate_reason,
 };
 use teamsay_transport::auth;
 
@@ -41,6 +49,36 @@ const MIGRATIONS: &[&str] = &[
         hash          BLOB    PRIMARY KEY CHECK (length(hash) = 32),
         expires_at    INTEGER NOT NULL
     ) STRICT;",
+    // 3: roles instead of the administrator flag, server mute, bans, audit log. Unused
+    // tokens were made for administrators; now a token makes an owner.
+    "ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'member'
+        CHECK (role IN ('member', 'moderator', 'admin', 'owner'));
+    UPDATE users SET role = 'admin' WHERE is_admin = 1;
+    ALTER TABLE users DROP COLUMN is_admin;
+    ALTER TABLE users ADD COLUMN server_muted INTEGER NOT NULL DEFAULT 0
+        CHECK (server_muted IN (0, 1));
+    CREATE UNIQUE INDEX one_owner ON users (role) WHERE role = 'owner';
+    DELETE FROM admin_tokens;
+    ALTER TABLE admin_tokens RENAME TO owner_tokens;
+    CREATE TABLE bans (
+        id            INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id       INTEGER NOT NULL UNIQUE REFERENCES users (id),
+        expires_at    INTEGER,
+        reason        TEXT    NOT NULL,
+        created_by    INTEGER NOT NULL REFERENCES users (id),
+        created_at    INTEGER NOT NULL
+    ) STRICT;
+    CREATE TABLE audit_log (
+        id            INTEGER PRIMARY KEY AUTOINCREMENT,
+        actor_id      INTEGER REFERENCES users (id),
+        actor_name    TEXT    NOT NULL,
+        action        TEXT    NOT NULL,
+        target_id     INTEGER NOT NULL,
+        target_name   TEXT    NOT NULL,
+        detail        TEXT    NOT NULL,
+        minutes       INTEGER NOT NULL,
+        created_at    INTEGER NOT NULL
+    ) STRICT;",
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -56,6 +94,9 @@ pub enum StoreError {
     /// The request is not allowed or not possible; nothing was changed.
     #[error("refused: {0:?}")]
     Refused(ErrorCode),
+    /// Unix time in seconds, 0: forever.
+    #[error("banned until {until}")]
+    Banned { until: u64 },
 }
 
 /// A known or new user.
@@ -63,7 +104,8 @@ pub enum StoreError {
 pub struct Login {
     /// Persistent; also the user's voice `sender_id`.
     pub id: u32,
-    pub admin: bool,
+    pub role: Role,
+    pub server_muted: bool,
 }
 
 pub struct Store {
@@ -88,25 +130,40 @@ impl Store {
         Ok(Self { db })
     }
 
-    /// Finds or creates the user behind `public_key` and records the visit.
+    /// Finds or creates the user behind `public_key` and records the visit. A banned
+    /// user gets [`StoreError::Banned`].
     pub fn login(&mut self, public_key: &PublicKey, nickname: &str) -> Result<Login, StoreError> {
         let now = unix_now();
         let tx = self.db.transaction()?;
-        let found: Option<(i64, bool)> = tx
+        let ban: Option<Option<i64>> = tx
             .query_row(
-                "UPDATE users SET display_name = ?2, last_seen_at = ?3
-                 WHERE public_key = ?1 RETURNING id, is_admin",
-                params![public_key.as_slice(), nickname, now],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                "SELECT expires_at FROM bans JOIN users ON users.id = user_id
+                 WHERE public_key = ?1 AND (expires_at IS NULL OR expires_at > ?2)",
+                params![public_key.as_slice(), now],
+                |r| r.get(0),
             )
             .optional()?;
-        let (id, admin) = match found {
+        if let Some(expires) = ban {
+            return Err(StoreError::Banned {
+                until: expires.map_or(0, i64::unsigned_abs),
+            });
+        }
+        let read = |r: &rusqlite::Row| Ok((r.get(0)?, get_role(r, 1)?, r.get(2)?));
+        let found: Option<(i64, Role, bool)> = tx
+            .query_row(
+                "UPDATE users SET display_name = ?2, last_seen_at = ?3
+                 WHERE public_key = ?1 RETURNING id, role, server_muted",
+                params![public_key.as_slice(), nickname, now],
+                read,
+            )
+            .optional()?;
+        let (id, role, server_muted) = match found {
             Some(v) => v,
             None => tx.query_row(
                 "INSERT INTO users (public_key, display_name, created_at, last_seen_at)
-                 VALUES (?1, ?2, ?3, ?3) RETURNING id, is_admin",
+                 VALUES (?1, ?2, ?3, ?3) RETURNING id, role, server_muted",
                 params![public_key.as_slice(), nickname, now],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                read,
             )?,
         };
         // 0 means "no sender" in voice datagrams; SQLite starts at 1.
@@ -115,7 +172,11 @@ impl Store {
             .filter(|&id| id != 0)
             .ok_or(StoreError::IdsExhausted)?;
         tx.commit()?;
-        Ok(Login { id, admin })
+        Ok(Login {
+            id,
+            role,
+            server_muted,
+        })
     }
 
     /// The stored channels in display order. A database without any gets `initial`.
@@ -150,11 +211,12 @@ impl Store {
             .optional()?)
     }
 
-    /// Creates a channel at the end of the list for the administrator `actor`.
+    /// Creates a channel at the end of the list for the user `actor`.
     pub fn create_channel(&mut self, actor: u32, name: &str) -> Result<Channel, StoreError> {
         let tx = self.db.transaction()?;
-        require_admin(&tx, actor)?;
+        require(&tx, actor, Permission::ChannelCreate)?;
         let channel = insert_channel(&tx, &channels(&tx)?, name)?;
+        Record::new(AuditAction::ChannelCreated, channel.id, &channel.name).write(&tx, actor)?;
         tx.commit()?;
         Ok(channel)
     }
@@ -167,83 +229,298 @@ impl Store {
         name: &str,
     ) -> Result<Channel, StoreError> {
         let tx = self.db.transaction()?;
-        require_admin(&tx, actor)?;
+        require(&tx, actor, Permission::ChannelEdit)?;
         let mut others = channels(&tx)?;
-        let n = others.len();
-        others.retain(|c| c.id != id);
-        if others.len() == n {
+        let Some(at) = others.iter().position(|c| c.id == id) else {
             return Err(StoreError::Refused(ErrorCode::UnknownChannel));
-        }
+        };
+        let old = others.remove(at).name;
         let name = free_name(&others, name)?;
         tx.execute(
             "UPDATE channels SET name = ?2 WHERE id = ?1",
             params![id, name],
         )?;
+        Record {
+            detail: &name,
+            ..Record::new(AuditAction::ChannelRenamed, id, &old)
+        }
+        .write(&tx, actor)?;
         tx.commit()?;
         Ok(Channel { id, name })
     }
 
     pub fn delete_channel(&mut self, actor: u32, id: u32) -> Result<(), StoreError> {
         let tx = self.db.transaction()?;
-        require_admin(&tx, actor)?;
+        require(&tx, actor, Permission::ChannelDelete)?;
         let all = channels(&tx)?;
-        if !all.iter().any(|c| c.id == id) {
+        let Some(channel) = all.iter().find(|c| c.id == id) else {
             return Err(StoreError::Refused(ErrorCode::UnknownChannel));
-        }
+        };
         if all.len() == 1 {
             return Err(StoreError::Refused(ErrorCode::LastChannel));
         }
         tx.execute("DELETE FROM channels WHERE id = ?1", [id])?;
+        Record::new(AuditAction::ChannelDeleted, id, &channel.name).write(&tx, actor)?;
         tx.commit()?;
         Ok(())
     }
 
-    /// Makes a one-time administrator token valid for `ttl`; earlier unused tokens
+    /// Makes a one-time owner token valid for `ttl`; earlier unused tokens
     /// stop working. Only its hash is stored.
-    pub fn new_admin_token(&mut self, ttl: Duration) -> Result<String, StoreError> {
+    pub fn new_owner_token(&mut self, ttl: Duration) -> Result<String, StoreError> {
         let token = auth::new_token().map_err(|_| StoreError::NoRandomness)?;
         let expires = unix_now().saturating_add_unsigned(ttl.as_secs());
         let tx = self.db.transaction()?;
-        tx.execute("DELETE FROM admin_tokens", [])?;
+        tx.execute("DELETE FROM owner_tokens", [])?;
         tx.execute(
-            "INSERT INTO admin_tokens (hash, expires_at) VALUES (?1, ?2)",
+            "INSERT INTO owner_tokens (hash, expires_at) VALUES (?1, ?2)",
             params![auth::token_hash(&token).as_slice(), expires],
         )?;
         tx.commit()?;
         Ok(token)
     }
 
-    /// Uses up `token` and makes `user` an administrator.
-    pub fn claim_admin(&mut self, user: u32, token: &str) -> Result<(), StoreError> {
+    /// Uses up `token` and makes `user` the owner. The events are what changed.
+    pub fn claim_owner(&mut self, user: u32, token: &str) -> Result<Vec<StateEvent>, StoreError> {
         let tx = self.db.transaction()?;
         let used = tx.execute(
-            "DELETE FROM admin_tokens WHERE hash = ?1 AND expires_at > ?2",
+            "DELETE FROM owner_tokens WHERE hash = ?1 AND expires_at > ?2",
             params![auth::token_hash(token).as_slice(), unix_now()],
         )?;
         if used == 0 {
             return Err(StoreError::Refused(ErrorCode::InvalidToken));
         }
-        tx.execute("UPDATE users SET is_admin = 1 WHERE id = ?1", [user])?;
+        let me = target(&tx, user)?;
+        let events = make_owner(&tx, user)?;
+        Record::new(AuditAction::OwnerClaimed, user, &me.name).write(&tx, user)?;
+        tx.commit()?;
+        Ok(events)
+    }
+
+    /// The events are what changed, none if `user` had the role already.
+    pub fn set_role(
+        &mut self,
+        actor: u32,
+        user: u32,
+        role: Role,
+    ) -> Result<Vec<StateEvent>, StoreError> {
+        let tx = self.db.transaction()?;
+        let mine = require(&tx, actor, Permission::RoleAssign)?;
+        let t = target(&tx, user)?;
+        if !mine.can_assign(t.role, role) {
+            return Err(StoreError::Refused(ErrorCode::Forbidden));
+        }
+        if t.role == role {
+            return Ok(Vec::new());
+        }
+        let events = if role == Role::Owner {
+            make_owner(&tx, user)?
+        } else {
+            store_role(&tx, user, role)?;
+            vec![StateEvent::UserRole { user, role }]
+        };
+        Record {
+            detail: role.name(),
+            ..Record::new(AuditAction::RoleChanged, user, &t.name)
+        }
+        .write(&tx, actor)?;
+        tx.commit()?;
+        Ok(events)
+    }
+
+    /// From the command line, whose user may do anything; an owner is made with a token
+    /// so that a mistyped id cannot give the server away. Returns whether it changed.
+    pub fn set_role_from_console(&mut self, user: u32, role: Role) -> Result<bool, StoreError> {
+        let tx = self.db.transaction()?;
+        if role == Role::Owner {
+            return Err(StoreError::Refused(ErrorCode::Forbidden));
+        }
+        let t = target(&tx, user)?;
+        if t.role == role {
+            return Ok(false);
+        }
+        store_role(&tx, user, role)?;
+        Record {
+            detail: role.name(),
+            ..Record::new(AuditAction::RoleChanged, user, &t.name)
+        }
+        .write(&tx, CONSOLE)?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    /// Returns whether it changed.
+    pub fn set_server_mute(
+        &mut self,
+        actor: u32,
+        user: u32,
+        muted: bool,
+    ) -> Result<bool, StoreError> {
+        let tx = self.db.transaction()?;
+        let t = target_under(&tx, actor, Permission::UserMute, user)?;
+        let changed = tx.execute(
+            "UPDATE users SET server_muted = ?2 WHERE id = ?1 AND server_muted <> ?2",
+            params![user, muted],
+        )?;
+        if changed == 0 {
+            return Ok(false);
+        }
+        let action = if muted {
+            AuditAction::Muted
+        } else {
+            AuditAction::Unmuted
+        };
+        Record::new(action, user, &t.name).write(&tx, actor)?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    /// Checks and records a kick; the caller disconnects the user. Returns the reason
+    /// trimmed.
+    pub fn kick(&mut self, actor: u32, user: u32, reason: &str) -> Result<String, StoreError> {
+        let tx = self.db.transaction()?;
+        let t = target_under(&tx, actor, Permission::UserKick, user)?;
+        let reason = checked_reason(reason)?;
+        Record {
+            detail: &reason,
+            ..Record::new(AuditAction::Kicked, user, &t.name)
+        }
+        .write(&tx, actor)?;
+        tx.commit()?;
+        Ok(reason)
+    }
+
+    /// Bans a user for `minutes`, 0: forever; replaces an earlier ban. The caller
+    /// disconnects the user. Returns the reason trimmed.
+    pub fn ban(
+        &mut self,
+        actor: u32,
+        user: u32,
+        minutes: u32,
+        reason: &str,
+    ) -> Result<String, StoreError> {
+        let tx = self.db.transaction()?;
+        let t = target_under(&tx, actor, Permission::UserBan, user)?;
+        let reason = checked_reason(reason)?;
+        let now = unix_now();
+        let expires = (minutes != 0).then(|| now.saturating_add(i64::from(minutes) * 60));
+        tx.execute(
+            "DELETE FROM bans WHERE user_id = ?1 OR expires_at <= ?2",
+            params![user, now],
+        )?;
+        tx.execute(
+            "INSERT INTO bans (user_id, expires_at, reason, created_by, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![user, expires, reason, actor, now],
+        )?;
+        Record {
+            detail: &reason,
+            minutes,
+            ..Record::new(AuditAction::Banned, user, &t.name)
+        }
+        .write(&tx, actor)?;
+        tx.commit()?;
+        Ok(reason)
+    }
+
+    /// Lifting a ban that is not there is a success without an audit entry.
+    pub fn unban(&mut self, actor: u32, user: u32) -> Result<(), StoreError> {
+        let tx = self.db.transaction()?;
+        let t = target_under(&tx, actor, Permission::UserBan, user)?;
+        if tx.execute("DELETE FROM bans WHERE user_id = ?1", [user])? > 0 {
+            Record::new(AuditAction::Unbanned, user, &t.name).write(&tx, actor)?;
+        }
         tx.commit()?;
         Ok(())
     }
 
-    /// Ids and last nicknames of all administrators.
-    pub fn admins(&self) -> Result<Vec<(u32, String)>, StoreError> {
-        let mut q = self
-            .db
-            .prepare("SELECT id, display_name FROM users WHERE is_admin = 1 ORDER BY id")?;
-        let rows = q.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    /// Returns whether there was a ban.
+    pub fn unban_from_console(&mut self, user: u32) -> Result<bool, StoreError> {
+        let tx = self.db.transaction()?;
+        let t = target(&tx, user)?;
+        let found = tx.execute("DELETE FROM bans WHERE user_id = ?1", [user])? > 0;
+        if found {
+            Record::new(AuditAction::Unbanned, user, &t.name).write(&tx, CONSOLE)?;
+        }
+        tx.commit()?;
+        Ok(found)
+    }
+
+    /// Bans in force with an id below `before` (0: any), newest first, one page.
+    pub fn bans(&self, before: u32) -> Result<Vec<Ban>, StoreError> {
+        let mut q = self.db.prepare(
+            "SELECT b.id, b.user_id, u.display_name, coalesce(b.expires_at, 0), b.reason,
+                    a.display_name
+             FROM bans b JOIN users u ON u.id = b.user_id JOIN users a ON a.id = b.created_by
+             WHERE (?1 = 0 OR b.id < ?1) AND (b.expires_at IS NULL OR b.expires_at > ?2)
+             ORDER BY b.id DESC LIMIT ?3",
+        )?;
+        let rows = q.query_map(params![before, unix_now(), PAGE_SIZE as i64], |r| {
+            Ok(Ban {
+                id: r.get(0)?,
+                user: r.get(1)?,
+                nickname: r.get(2)?,
+                until: r.get::<_, i64>(3)?.unsigned_abs(),
+                reason: r.get(4)?,
+                by: r.get(5)?,
+            })
+        })?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    /// Returns whether `user` was an administrator.
-    pub fn revoke_admin(&mut self, user: u32) -> Result<bool, StoreError> {
-        let n = self.db.execute(
-            "UPDATE users SET is_admin = 0 WHERE id = ?1 AND is_admin = 1",
-            [user],
+    /// Like [`Store::bans`] for a user of the running server, who must be allowed to.
+    pub fn bans_for(&self, actor: u32, before: u32) -> Result<Vec<Ban>, StoreError> {
+        require(&self.db, actor, Permission::UserBan)?;
+        self.bans(before)
+    }
+
+    /// Administrative actions with an id below `before` (0: any), newest first, one page.
+    pub fn audit(&self, before: u32) -> Result<Vec<AuditEntry>, StoreError> {
+        let mut q = self.db.prepare(
+            "SELECT id, created_at, coalesce(actor_id, 0), actor_name, action, target_id,
+                    target_name, detail, minutes
+             FROM audit_log WHERE ?1 = 0 OR id < ?1 ORDER BY id DESC LIMIT ?2",
         )?;
-        Ok(n > 0)
+        let rows = q.query_map(params![before, PAGE_SIZE as i64], |r| {
+            Ok(AuditEntry {
+                id: r.get(0)?,
+                time: r.get::<_, i64>(1)?.unsigned_abs(),
+                actor: r.get(2)?,
+                actor_name: r.get(3)?,
+                action: parsed(4, &r.get::<_, String>(4)?, AuditAction::from_name)?,
+                target: r.get(5)?,
+                target_name: r.get(6)?,
+                detail: r.get(7)?,
+                minutes: r.get(8)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Like [`Store::audit`] for a user of the running server, who must be allowed to.
+    pub fn audit_for(&self, actor: u32, before: u32) -> Result<Vec<AuditEntry>, StoreError> {
+        require(&self.db, actor, Permission::AuditRead)?;
+        self.audit(before)
+    }
+
+    /// Everyone with a role above member, highest first: id, role, last nickname.
+    pub fn staff(&self) -> Result<Vec<(u32, Role, String)>, StoreError> {
+        let mut q = self
+            .db
+            .prepare("SELECT id, role, display_name FROM users WHERE role <> 'member'")?;
+        let rows = q.query_map([], |r| Ok((r.get(0)?, get_role(r, 1)?, r.get(2)?)))?;
+        let mut staff: Vec<(u32, Role, String)> = rows.collect::<Result<_, _>>()?;
+        staff.sort_by_key(|&(id, role, _)| (std::cmp::Reverse(role), id));
+        Ok(staff)
+    }
+
+    /// A Unix time as local date and time, for the command line.
+    pub fn local_time(&self, unix: u64) -> Result<String, StoreError> {
+        Ok(self.db.query_row(
+            "SELECT coalesce(datetime(?1, 'unixepoch', 'localtime'), '?')",
+            [i64::try_from(unix).unwrap_or(i64::MAX)],
+            |r| r.get(0),
+        )?)
     }
 
     pub fn user_count(&self) -> Result<u64, StoreError> {
@@ -295,18 +572,154 @@ fn insert_channel(
     Ok(Channel { id, name })
 }
 
-/// The database decides, not the running server: a revoked administrator loses the
-/// rights at once.
-fn require_admin(db: &Connection, user: u32) -> Result<(), StoreError> {
-    let admin: Option<bool> = db
-        .query_row("SELECT is_admin FROM users WHERE id = ?1", [user], |r| {
+/// Actor of changes made on the command line; user ids start at 1.
+const CONSOLE: u32 = 0;
+
+/// An audit entry to be written.
+struct Record<'a> {
+    action: AuditAction,
+    target: u32,
+    target_name: &'a str,
+    detail: &'a str,
+    minutes: u32,
+}
+
+impl<'a> Record<'a> {
+    fn new(action: AuditAction, target: u32, target_name: &'a str) -> Self {
+        Self {
+            action,
+            target,
+            target_name,
+            detail: "",
+            minutes: 0,
+        }
+    }
+
+    fn write(&self, db: &Connection, actor: u32) -> Result<(), StoreError> {
+        db.execute(
+            "INSERT INTO audit_log (actor_id, actor_name, action, target_id, target_name,
+                                    detail, minutes, created_at)
+             VALUES (nullif(?1, 0),
+                     coalesce((SELECT display_name FROM users WHERE id = ?1), ''),
+                     ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                actor,
+                self.action.name(),
+                self.target,
+                self.target_name,
+                self.detail,
+                self.minutes,
+                unix_now()
+            ],
+        )?;
+        Ok(())
+    }
+}
+
+/// A user about to be acted on.
+struct Target {
+    role: Role,
+    name: String,
+}
+
+fn target(db: &Connection, user: u32) -> Result<Target, StoreError> {
+    db.query_row(
+        "SELECT role, display_name FROM users WHERE id = ?1",
+        [user],
+        |r| {
+            Ok(Target {
+                role: get_role(r, 0)?,
+                name: r.get(1)?,
+            })
+        },
+    )
+    .optional()?
+    .ok_or(StoreError::Refused(ErrorCode::UnknownUser))
+}
+
+/// The role of `actor`, if it allows `p`.
+fn require(db: &Connection, actor: u32, p: Permission) -> Result<Role, StoreError> {
+    match target(db, actor) {
+        Ok(t) if t.role.can(p) => Ok(t.role),
+        Ok(_) | Err(StoreError::Refused(_)) => Err(StoreError::Refused(ErrorCode::Forbidden)),
+        Err(e) => Err(e),
+    }
+}
+
+/// `user`, if `actor` may use `p` on them.
+fn target_under(
+    db: &Connection,
+    actor: u32,
+    p: Permission,
+    user: u32,
+) -> Result<Target, StoreError> {
+    let role = require(db, actor, p)?;
+    let t = target(db, user)?;
+    if role.can_over(p, t.role) {
+        Ok(t)
+    } else {
+        Err(StoreError::Refused(ErrorCode::Forbidden))
+    }
+}
+
+fn store_role(db: &Connection, user: u32, role: Role) -> Result<(), StoreError> {
+    db.execute(
+        "UPDATE users SET role = ?2 WHERE id = ?1",
+        params![user, role.name()],
+    )?;
+    Ok(())
+}
+
+/// Makes `user` the only owner; the previous one becomes an administrator. Nobody
+/// outranks an owner, so a server mute would stay forever and is lifted.
+fn make_owner(db: &Connection, user: u32) -> Result<Vec<StateEvent>, StoreError> {
+    let mut events = Vec::new();
+    let previous: Option<u32> = db
+        .query_row("SELECT id FROM users WHERE role = 'owner'", [], |r| {
             r.get(0)
         })
         .optional()?;
-    match admin {
-        Some(true) => Ok(()),
-        _ => Err(StoreError::Refused(ErrorCode::Forbidden)),
+    if previous == Some(user) {
+        return Ok(events);
     }
+    if let Some(previous) = previous {
+        store_role(db, previous, Role::Admin)?;
+        events.push(StateEvent::UserRole {
+            user: previous,
+            role: Role::Admin,
+        });
+    }
+    store_role(db, user, Role::Owner)?;
+    events.push(StateEvent::UserRole {
+        user,
+        role: Role::Owner,
+    });
+    let unmuted = db.execute(
+        "UPDATE users SET server_muted = 0 WHERE id = ?1 AND server_muted = 1",
+        [user],
+    )?;
+    if unmuted > 0 {
+        events.push(StateEvent::UserServerMuted { user, muted: false });
+    }
+    Ok(events)
+}
+
+fn checked_reason(reason: &str) -> Result<String, StoreError> {
+    validate_reason(reason).ok_or(StoreError::Refused(ErrorCode::InvalidText))
+}
+
+fn get_role(r: &rusqlite::Row, column: usize) -> rusqlite::Result<Role> {
+    parsed(column, &r.get::<_, String>(column)?, Role::from_name)
+}
+
+fn parsed<T>(column: usize, name: &str, f: fn(&str) -> Option<T>) -> rusqlite::Result<T> {
+    f(name).ok_or_else(|| {
+        rusqlite::Error::FromSqlConversionFailure(
+            column,
+            Type::Text,
+            format!("unknown name {name:?}").into(),
+        )
+    })
 }
 
 fn migrate(db: &mut Connection) -> Result<(), StoreError> {
@@ -353,38 +766,223 @@ mod tests {
         }
     }
 
+    /// A store with users 1 owner, 2 and 3 admins, 4 moderator, 5 and 6 members.
+    fn staffed() -> Store {
+        let mut s = Store::open_in_memory().unwrap();
+        for i in 1..=6 {
+            assert_eq!(s.login(&[i; 32], &format!("u{i}")).unwrap().id, i.into());
+        }
+        let token = s.new_owner_token(Duration::from_secs(60)).unwrap();
+        s.claim_owner(1, &token).unwrap();
+        for (user, role) in [(2, Role::Admin), (3, Role::Admin), (4, Role::Moderator)] {
+            assert_eq!(
+                s.set_role(1, user, role).unwrap(),
+                [StateEvent::UserRole { user, role }]
+            );
+        }
+        s
+    }
+
+    fn roles(s: &Store) -> Vec<(u32, Role)> {
+        let staff = s.staff().unwrap();
+        staff.into_iter().map(|(id, role, _)| (id, role)).collect()
+    }
+
+    fn actions(s: &Store) -> Vec<AuditAction> {
+        let log = s.audit(0).unwrap();
+        log.iter().rev().map(|e| e.action).collect()
+    }
+
     #[test]
-    fn admin_tokens_work_once_and_expire() {
+    fn owner_tokens_work_once_and_expire() {
         let mut s = Store::open_in_memory().unwrap();
         let a = s.login(&[1; 32], "a").unwrap();
         let b = s.login(&[2; 32], "b").unwrap();
-        assert!(!a.admin);
+        assert_eq!(a.role, Role::Member);
         assert_eq!(
-            refused(s.claim_admin(a.id, "guess")),
+            refused(s.claim_owner(a.id, "guess")),
             ErrorCode::InvalidToken
         );
 
-        let old = s.new_admin_token(Duration::from_secs(60)).unwrap();
-        let token = s.new_admin_token(Duration::from_secs(60)).unwrap();
-        assert_eq!(refused(s.claim_admin(a.id, &old)), ErrorCode::InvalidToken);
-        s.claim_admin(a.id, &format!(" {token}\n")).unwrap();
+        let old = s.new_owner_token(Duration::from_secs(60)).unwrap();
+        let token = s.new_owner_token(Duration::from_secs(60)).unwrap();
+        assert_eq!(refused(s.claim_owner(a.id, &old)), ErrorCode::InvalidToken);
+        s.claim_owner(a.id, &format!(" {token}\n")).unwrap();
         assert_eq!(
-            refused(s.claim_admin(b.id, &token)),
+            refused(s.claim_owner(b.id, &token)),
             ErrorCode::InvalidToken
         );
-        assert!(s.login(&[1; 32], "a").unwrap().admin);
-        assert!(!s.login(&[2; 32], "b").unwrap().admin);
+        assert_eq!(s.login(&[1; 32], "a").unwrap().role, Role::Owner);
+        assert_eq!(s.login(&[2; 32], "b").unwrap().role, Role::Member);
 
-        let expired = s.new_admin_token(Duration::ZERO).unwrap();
+        let expired = s.new_owner_token(Duration::ZERO).unwrap();
         assert_eq!(
-            refused(s.claim_admin(b.id, &expired)),
+            refused(s.claim_owner(b.id, &expired)),
             ErrorCode::InvalidToken
         );
+        // A lost owner key: the next token moves ownership.
+        let token = s.new_owner_token(Duration::from_secs(60)).unwrap();
+        s.claim_owner(b.id, &token).unwrap();
+        assert_eq!(roles(&s), [(b.id, Role::Owner), (a.id, Role::Admin)]);
+    }
 
-        assert_eq!(s.admins().unwrap(), [(a.id, "a".to_owned())]);
-        assert!(s.revoke_admin(a.id).unwrap());
-        assert!(!s.revoke_admin(a.id).unwrap());
-        assert_eq!(refused(s.create_channel(a.id, "x")), ErrorCode::Forbidden);
+    #[test]
+    fn roles_cannot_be_raised_or_taken_without_the_rank() {
+        let mut s = staffed();
+        let before = roles(&s);
+        for (actor, user, role) in [
+            (5, 5, Role::Owner),
+            (5, 6, Role::Moderator),
+            (4, 4, Role::Admin),
+            (4, 5, Role::Moderator),
+            (2, 2, Role::Owner),
+            (2, 2, Role::Member),
+            (2, 5, Role::Admin),
+            (2, 5, Role::Owner),
+            (2, 3, Role::Member),
+            (2, 1, Role::Member),
+            (1, 1, Role::Member),
+            (99, 5, Role::Moderator),
+        ] {
+            assert_eq!(
+                refused(s.set_role(actor, user, role)),
+                ErrorCode::Forbidden,
+                "{actor} gives {user} {role:?}"
+            );
+        }
+        assert_eq!(roles(&s), before);
+        assert_eq!(
+            refused(s.set_role(1, 99, Role::Admin)),
+            ErrorCode::UnknownUser
+        );
+
+        s.set_role(2, 5, Role::Moderator).unwrap();
+        assert_eq!(s.set_role(2, 5, Role::Moderator).unwrap(), []);
+        s.set_role(2, 5, Role::Member).unwrap();
+        // Handing over ownership.
+        s.set_role(1, 2, Role::Owner).unwrap();
+        assert_eq!(
+            roles(&s),
+            [
+                (2, Role::Owner),
+                (1, Role::Admin),
+                (3, Role::Admin),
+                (4, Role::Moderator)
+            ]
+        );
+        // The command line outranks everyone but gives no ownership.
+        assert_eq!(
+            refused(s.set_role_from_console(5, Role::Owner)),
+            ErrorCode::Forbidden
+        );
+        assert!(s.set_role_from_console(2, Role::Member).unwrap());
+        assert!(!s.set_role_from_console(2, Role::Member).unwrap());
+        let last = &s.audit(0).unwrap()[0];
+        assert_eq!((last.actor, last.actor_name.as_str()), (0, ""));
+    }
+
+    #[test]
+    fn moderators_mute_and_kick_only_members_and_do_not_ban() {
+        let mut s = staffed();
+        for user in [1, 2, 4] {
+            assert_eq!(
+                refused(s.set_server_mute(4, user, true)),
+                ErrorCode::Forbidden
+            );
+            assert_eq!(refused(s.kick(4, user, "")), ErrorCode::Forbidden);
+        }
+        assert_eq!(refused(s.kick(5, 6, "")), ErrorCode::Forbidden);
+        assert_eq!(refused(s.ban(4, 5, 0, "")), ErrorCode::Forbidden);
+        assert_eq!(refused(s.unban(4, 5)), ErrorCode::Forbidden);
+        assert_eq!(refused(s.bans_for(4, 0)), ErrorCode::Forbidden);
+        assert_eq!(refused(s.audit_for(4, 0)), ErrorCode::Forbidden);
+        assert_eq!(refused(s.kick(4, 5, "a\nb")), ErrorCode::InvalidText);
+        let before = actions(&s).len();
+
+        assert!(s.set_server_mute(4, 5, true).unwrap());
+        assert!(!s.set_server_mute(4, 5, true).unwrap());
+        assert!(s.login(&[5; 32], "u5").unwrap().server_muted);
+        assert_eq!(s.kick(4, 5, " шум ").unwrap(), "шум");
+        assert!(s.set_server_mute(2, 5, false).unwrap());
+        assert_eq!(
+            actions(&s)[before..],
+            [
+                AuditAction::Muted,
+                AuditAction::Kicked,
+                AuditAction::Unmuted
+            ]
+        );
+    }
+
+    #[test]
+    fn a_new_owner_is_not_left_muted() {
+        let mut s = staffed();
+        s.set_server_mute(1, 2, true).unwrap();
+        let events = s.set_role(1, 2, Role::Owner).unwrap();
+        assert!(events.contains(&StateEvent::UserServerMuted {
+            user: 2,
+            muted: false
+        }));
+        assert!(!s.login(&[2; 32], "u2").unwrap().server_muted);
+    }
+
+    #[test]
+    fn bans_hold_until_they_expire_or_are_lifted() {
+        let mut s = staffed();
+        s.ban(2, 5, 0, "спам").unwrap();
+        assert!(matches!(
+            s.login(&[5; 32], "другой ник"),
+            Err(StoreError::Banned { until: 0 })
+        ));
+        // A new ban replaces the old one.
+        s.ban(2, 5, 60, "").unwrap();
+        let until = match s.login(&[5; 32], "u5") {
+            Err(StoreError::Banned { until }) => until,
+            r => panic!("expected a ban, got {r:?}"),
+        };
+        assert!((3590..=3600).contains(&(until - unix_now().unsigned_abs())));
+        let bans = s.bans_for(2, 0).unwrap();
+        assert_eq!(bans.len(), 1);
+        assert_eq!((bans[0].user, bans[0].until), (5, until));
+        assert_eq!((&*bans[0].nickname, &*bans[0].by), ("u5", "u2"));
+
+        s.db.execute("UPDATE bans SET expires_at = ?1", [unix_now()])
+            .unwrap();
+        s.login(&[5; 32], "u5").unwrap();
+        assert_eq!(s.bans(0).unwrap(), []);
+
+        s.ban(1, 3, 0, "").unwrap();
+        // An equal administrator cannot lift the owner's ban.
+        assert_eq!(refused(s.unban(2, 3)), ErrorCode::Forbidden);
+        s.unban(1, 3).unwrap();
+        assert_eq!(s.login(&[3; 32], "u3").unwrap().role, Role::Admin);
+        let n = actions(&s).len();
+        s.unban(1, 3).unwrap();
+        assert_eq!(actions(&s).len(), n);
+        s.ban(1, 3, 0, "").unwrap();
+        assert!(s.unban_from_console(3).unwrap());
+        assert!(!s.unban_from_console(3).unwrap());
+    }
+
+    #[test]
+    fn the_audit_log_is_paged_and_keeps_old_names() {
+        let mut s = staffed();
+        let c = s.create_channel(2, "Рейд").unwrap();
+        s.rename_channel(2, c.id, "Босс").unwrap();
+        s.login(&[2; 32], "новый ник").unwrap();
+        let e = s.audit_for(2, 0).unwrap().swap_remove(0);
+        assert_eq!(e.action, AuditAction::ChannelRenamed);
+        assert_eq!((&*e.actor_name, &*e.target_name), ("u2", "Рейд"));
+        assert_eq!(e.detail, "Босс");
+        assert!(s.local_time(e.time).unwrap().starts_with("20"));
+
+        for _ in 0..PAGE_SIZE {
+            s.kick(4, 5, "").unwrap();
+        }
+        let first = s.audit(0).unwrap();
+        assert_eq!(first.len(), PAGE_SIZE);
+        let second = s.audit(first[PAGE_SIZE - 1].id).unwrap();
+        assert_eq!(second[0], e);
     }
 
     #[test]
@@ -403,8 +1001,8 @@ mod tests {
             ErrorCode::Forbidden
         );
         assert_eq!(refused(s.delete_channel(a, raid)), ErrorCode::Forbidden);
-        let token = s.new_admin_token(Duration::from_secs(60)).unwrap();
-        s.claim_admin(a, &token).unwrap();
+        let token = s.new_owner_token(Duration::from_secs(60)).unwrap();
+        s.claim_owner(a, &token).unwrap();
 
         assert_eq!(refused(s.create_channel(a, " рЕЙД ")), ErrorCode::NameTaken);
         assert_eq!(refused(s.create_channel(a, "  ")), ErrorCode::InvalidName);
@@ -448,13 +1046,31 @@ mod tests {
         migrate(&mut db).unwrap();
         let mut s = Store { db };
         let login = s.login(&[9; 32], "old").unwrap();
-        assert_eq!(
-            login,
-            Login {
-                id: 5,
-                admin: false
-            }
-        );
+        assert_eq!((login.id, login.role), (5, Role::Member));
+    }
+
+    #[test]
+    fn administrators_of_a_version_2_database_keep_their_rights() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(MIGRATIONS[0]).unwrap();
+        db.execute_batch(MIGRATIONS[1]).unwrap();
+        db.pragma_update(None, "user_version", 2).unwrap();
+        for (id, admin) in [(1u8, true), (2, true), (3, false)] {
+            db.execute(
+                "INSERT INTO users VALUES (?1, ?2, 'x', 0, 0, ?3)",
+                params![id, [id; 32].as_slice(), admin],
+            )
+            .unwrap();
+        }
+        db.execute(
+            "INSERT INTO admin_tokens VALUES (?1, ?2)",
+            params![auth::token_hash("t").as_slice(), i64::MAX],
+        )
+        .unwrap();
+        migrate(&mut db).unwrap();
+        let mut s = Store { db };
+        assert_eq!(roles(&s), [(1, Role::Admin), (2, Role::Admin)]);
+        assert_eq!(refused(s.claim_owner(3, "t")), ErrorCode::InvalidToken);
     }
 
     #[test]

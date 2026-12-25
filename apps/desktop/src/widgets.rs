@@ -169,6 +169,8 @@ pub fn tree_row(ui: &mut Ui, indent: f32, selected: bool, add: impl FnOnce(&mut 
             .layout(Layout::left_to_right(Align::Center)),
     );
     child.spacing_mut().item_spacing.x = 8.0;
+    // Selectable text would take the clicks meant for the row.
+    child.style_mut().interaction.selectable_labels = false;
     add(&mut child);
     resp
 }

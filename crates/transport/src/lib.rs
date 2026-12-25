@@ -41,6 +41,11 @@ pub const IDLE_TIMEOUT: Duration = Duration::from_secs(5);
 /// The client must not reconnect, or two clients would replace each other forever.
 pub const CLOSE_REPLACED: u32 = 2;
 
+/// Application close codes: removed by a moderator, the close reason is theirs (UTF-8,
+/// may be empty). The client must not reconnect by itself.
+pub const CLOSE_KICKED: u32 = 3;
+pub const CLOSE_BANNED: u32 = 4;
+
 #[derive(Debug, thiserror::Error)]
 pub enum TransportError {
     #[error("i/o error: {0}")]

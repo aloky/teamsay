@@ -108,6 +108,10 @@ impl ControlState {
             ServerMsg::Chat { from, target, text } => {
                 out.event = Some(Event::Chat { from, target, text });
             }
+            ServerMsg::Bans { before, bans } => out.event = Some(Event::Bans { before, bans }),
+            ServerMsg::Audit { before, entries } => {
+                out.event = Some(Event::Audit { before, entries });
+            }
             ServerMsg::Reply { id, result } => {
                 let request = self
                     .pending
@@ -165,12 +169,15 @@ impl ControlState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use teamsay_protocol::control::{ErrorCode, Snapshot, StateEvent};
+    use teamsay_protocol::control::{ErrorCode, LeaveCause, Snapshot, StateEvent};
 
     fn left(revision: u64) -> ServerMsg {
         ServerMsg::Event {
             revision,
-            event: StateEvent::UserLeft { user: 1 },
+            event: StateEvent::UserLeft {
+                user: 1,
+                cause: LeaveCause::Left,
+            },
         }
     }
 

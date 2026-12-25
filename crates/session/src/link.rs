@@ -15,11 +15,14 @@ use bytes::Bytes;
 use teamsay_protocol::control::{
     ChatTarget, ErrorCode, RefuseReason, Request, ServerMsg, Snapshot, StateEvent,
 };
+use teamsay_protocol::moderation::{AuditEntry, Ban, MAX_REASON_CHARS};
 use teamsay_protocol::voice::{ClientVoice, SERVER_HEADER_LEN, ServerVoice};
 use teamsay_transport::auth::ClientKey;
 use teamsay_transport::control::{Welcome, read_frame, write_frames};
 use teamsay_transport::quinn::{Connection, ConnectionError, RecvStream, SendStream};
-use teamsay_transport::{CLOSE_REPLACED, Fingerprint, TransportError, Trust};
+use teamsay_transport::{
+    CLOSE_BANNED, CLOSE_KICKED, CLOSE_REPLACED, Fingerprint, TransportError, Trust,
+};
 
 use crate::control::{ControlState, PING_INTERVAL};
 use crate::pipeline::{Incoming, Outgoing, Stats};
@@ -44,6 +47,13 @@ pub enum Event {
         target: ChatTarget,
         text: String,
     },
+    /// The answer to `Request::ListBans`, `before` as in the request.
+    Bans { before: u32, bans: Vec<Ban> },
+    /// The answer to `Request::ListAudit`.
+    Audit {
+        before: u32,
+        entries: Vec<AuditEntry>,
+    },
     /// A request was not carried out.
     RequestFailed {
         request: Request,
@@ -54,7 +64,7 @@ pub enum Event {
     /// Connected again. Replaces everything known from the previous `Welcome`.
     Reconnected(Welcome),
     /// The session is over and will not be made again; no more events follow.
-    /// May be a [`TransportError`] or [`Replaced`].
+    /// May be a [`TransportError`], [`Replaced`] or [`Removed`].
     Closed(anyhow::Error),
 }
 
@@ -76,6 +86,23 @@ impl std::fmt::Display for Replaced {
 }
 
 impl std::error::Error for Replaced {}
+
+/// Kicked or banned by a moderator while connected.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Removed {
+    pub banned: bool,
+    /// May be empty.
+    pub reason: String,
+}
+
+impl std::fmt::Display for Removed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let what = if self.banned { "banned" } else { "kicked" };
+        write!(f, "{what} by a moderator: {:?}", self.reason)
+    }
+}
+
+impl std::error::Error for Removed {}
 
 /// Called after each event is queued, e.g. to repaint the window.
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
@@ -257,7 +284,8 @@ enum End {
     /// The [`Link`] was dropped.
     Stopped,
     Lost(String),
-    Replaced,
+    /// The server ended the session on purpose; do not come back.
+    Final(anyhow::Error),
 }
 
 /// The task behind a [`Link`].
@@ -293,7 +321,7 @@ impl Driver {
             let started = Instant::now();
             let mut reason = match self.session(dialed, std::mem::take(&mut requests)).await {
                 End::Stopped => return,
-                End::Replaced => return self.emit(Event::Closed(Replaced.into())),
+                End::Final(e) => return self.emit(Event::Closed(e)),
                 End::Lost(reason) => reason,
             };
             if started.elapsed() >= STABLE_AFTER {
@@ -465,10 +493,7 @@ impl Driver {
         };
         drop(reader);
         // Read before closing from this side, which would hide the server's reason.
-        let replaced = matches!(
-            conn.close_reason(),
-            Some(ConnectionError::ApplicationClosed(c)) if c.error_code == CLOSE_REPLACED.into()
-        );
+        let ended = conn.close_reason().as_ref().and_then(deliberate);
         conn.close(0u32.into(), b"bye");
         for request in control.unanswered() {
             match request {
@@ -481,7 +506,7 @@ impl Driver {
                 }),
             }
         }
-        if replaced { End::Replaced } else { end }
+        ended.map_or(end, End::Final)
     }
 
     fn note_channel(&mut self, e: &Event) {
@@ -504,6 +529,31 @@ struct AbortOnDrop(tokio::task::JoinHandle<()>);
 impl Drop for AbortOnDrop {
     fn drop(&mut self) {
         self.0.abort();
+    }
+}
+
+/// Set if the server closed the connection for a reason that forbids reconnecting.
+fn deliberate(e: &ConnectionError) -> Option<anyhow::Error> {
+    let ConnectionError::ApplicationClosed(c) = e else {
+        return None;
+    };
+    let code = u32::try_from(c.error_code.into_inner()).ok()?;
+    match code {
+        CLOSE_REPLACED => Some(Replaced.into()),
+        CLOSE_KICKED | CLOSE_BANNED => {
+            let reason = String::from_utf8_lossy(&c.reason);
+            let removed = Removed {
+                banned: code == CLOSE_BANNED,
+                // From the network: nothing that could disturb the display.
+                reason: reason
+                    .chars()
+                    .filter(|c| !c.is_control())
+                    .take(MAX_REASON_CHARS)
+                    .collect(),
+            };
+            Some(removed.into())
+        }
+        _ => None,
     }
 }
 
@@ -595,6 +645,7 @@ mod tests {
         let refused = |r| is_final(&TransportError::Refused(r).into());
         assert!(refused(RefuseReason::NicknameTaken));
         assert!(refused(RefuseReason::VersionMismatch));
+        assert!(refused(RefuseReason::Banned { until: 0 }));
         assert!(!refused(RefuseReason::ServerFull));
         assert!(!is_final(&TransportError::HandshakeTimeout.into()));
         assert!(!is_final(&anyhow::anyhow!("address not found")));

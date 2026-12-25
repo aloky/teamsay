@@ -17,8 +17,8 @@
 //! not deafened. Voice from muted users and from connections without `Welcome` is
 //! dropped.
 //!
-//! Channels live in the database; administrators change them with requests
-//! (ADR-0013). Not yet: roles, bans, server password (PRD §10–12).
+//! Channels, roles and bans live in the database; users whose role allows it change
+//! them with requests (ADR-0013, ADR-0014). Not yet: server password (PRD §10).
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -27,13 +27,15 @@ use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use teamsay_protocol::control::{
-    CONTROL_VERSION, Channel, ChatTarget, ClientMsg, ErrorCode, PublicKey, RefuseReason, Request,
-    ServerMsg, Snapshot, StateEvent, User, hello_version, validate_chat, validate_nickname,
+    CONTROL_VERSION, Channel, ChatTarget, ClientMsg, ErrorCode, LeaveCause, PublicKey,
+    RefuseReason, Request, ServerMsg, Snapshot, StateEvent, User, hello_version, validate_chat,
+    validate_nickname,
 };
 use teamsay_protocol::voice::ClientVoice;
 use teamsay_transport::auth;
 use teamsay_transport::control::{read_frame, write_frames};
 use teamsay_transport::quinn::{Connection, Endpoint, Incoming, RecvStream, SendStream};
+use teamsay_transport::{CLOSE_BANNED, CLOSE_KICKED};
 
 use crate::store::{Login, Store, StoreError};
 
@@ -123,6 +125,67 @@ impl Members {
             users,
         }
     }
+
+    /// Applies an administrative change already in the database and announces it.
+    fn change(&mut self, event: StateEvent) {
+        match &event {
+            StateEvent::ChannelCreated(c) => self.channels.push(c.clone()),
+            StateEvent::ChannelRenamed { channel, name } => {
+                if let Some(c) = self.channels.iter_mut().find(|c| c.id == *channel) {
+                    c.name.clone_from(name);
+                }
+            }
+            StateEvent::ChannelDeleted { channel } => {
+                self.channels.retain(|c| c.id != *channel);
+                let refuge = self.channels[0].id;
+                let mut moved = Vec::new();
+                for (&user, m) in &mut self.by_id {
+                    if m.user.channel == *channel {
+                        m.user.channel = refuge;
+                        moved.push(user);
+                    }
+                }
+                for user in moved {
+                    self.announce(StateEvent::UserMoved {
+                        user,
+                        channel: refuge,
+                    });
+                }
+            }
+            // Clients know only who is online.
+            StateEvent::UserRole { user, role } => match self.by_id.get_mut(user) {
+                Some(m) => m.user.role = *role,
+                None => return,
+            },
+            StateEvent::UserServerMuted { user, muted } => match self.by_id.get_mut(user) {
+                Some(m) => m.user.server_muted = *muted,
+                None => return,
+            },
+            StateEvent::UserJoined(_)
+            | StateEvent::UserLeft { .. }
+            | StateEvent::UserMoved { .. }
+            | StateEvent::UserState { .. } => unreachable!("not administrative"),
+        }
+        self.announce(event);
+    }
+
+    fn is_current(&self, id: u32, session: u64) -> bool {
+        self.by_id.get(&id).is_some_and(|m| m.session == session)
+    }
+}
+
+/// What an administrative request came to.
+enum Done {
+    /// In this order.
+    Changed(Vec<StateEvent>),
+    /// The user is to be disconnected with this reason.
+    Removed {
+        user: u32,
+        cause: LeaveCause,
+        reason: String,
+    },
+    /// Only for who asked.
+    Answer(ServerMsg),
 }
 
 pub struct Relay {
@@ -132,8 +195,9 @@ pub struct Relay {
     active: AtomicUsize,
     next_session: AtomicU64,
     store: Arc<Mutex<Store>>,
-    /// One administrative change at a time, so that the database and `members` change
-    /// in the same order.
+    /// One login or administrative change at a time, so that the database and `members`
+    /// change in the same order: nobody enters with a role, mute or ban read just
+    /// before it changed.
     admin: tokio::sync::Mutex<()>,
 }
 
@@ -206,6 +270,7 @@ impl Relay {
                 return;
             }
         };
+        let entering = self.admin.lock().await;
         let store = Arc::clone(&self.store);
         let login = tokio::task::spawn_blocking(move || {
             store
@@ -217,7 +282,15 @@ impl Relay {
         .await;
         let (login, nickname) = match login {
             Ok(Ok(v)) => v,
+            Ok(Err(StoreError::Banned { until })) => {
+                drop(entering);
+                tracing::info!(%remote, key = %auth::short_id(&key), until, "banned, refused");
+                refuse(send, RefuseReason::Banned { until }).await;
+                conn.close(1u32.into(), b"refused");
+                return;
+            }
             Ok(Err(e)) => {
+                drop(entering);
                 tracing::error!(%remote, error = %e, "login failed");
                 refuse(send, RefuseReason::ServerError).await;
                 conn.close(1u32.into(), b"refused");
@@ -229,7 +302,9 @@ impl Relay {
             }
         };
         let session = self.next_session.fetch_add(1, Ordering::Relaxed);
-        let (id, rx) = match self.register(&conn, login, session, &nickname) {
+        let registered = self.register(&conn, login, session, &nickname);
+        drop(entering);
+        let (id, rx) = match registered {
             Ok(v) => v,
             Err(reason) => {
                 tracing::info!(%remote, %nickname, ?reason, "refused");
@@ -322,7 +397,11 @@ impl Relay {
     fn register(
         &self,
         conn: &Connection,
-        Login { id, admin }: Login,
+        Login {
+            id,
+            role,
+            server_muted,
+        }: Login,
         session: u64,
         nickname: &str,
     ) -> Result<(u32, tokio::sync::mpsc::Receiver<Bytes>), RefuseReason> {
@@ -344,7 +423,8 @@ impl Relay {
                 teamsay_transport::CLOSE_REPLACED.into(),
                 b"replaced by a new session",
             );
-            members.announce(StateEvent::UserLeft { user: id });
+            let cause = LeaveCause::Left;
+            members.announce(StateEvent::UserLeft { user: id, cause });
         }
         let user = User {
             id,
@@ -352,7 +432,8 @@ impl Relay {
             channel: members.channels[0].id,
             muted: false,
             deafened: false,
-            admin,
+            server_muted,
+            role,
         };
         let (tx, rx) = tokio::sync::mpsc::channel(CONTROL_QUEUE);
         // Announced before the user is in the map: its own join is in the snapshot.
@@ -379,9 +460,10 @@ impl Relay {
     /// Removes the user if `session` is still its current one.
     fn unregister(&self, id: u32, session: u64) {
         let mut members = self.members.write().expect("members lock");
-        if members.by_id.get(&id).is_some_and(|m| m.session == session) {
+        if members.is_current(id, session) {
             members.by_id.remove(&id);
-            members.announce(StateEvent::UserLeft { user: id });
+            let cause = LeaveCause::Left;
+            members.announce(StateEvent::UserLeft { user: id, cause });
         }
     }
 
@@ -500,53 +582,38 @@ impl Relay {
             Request::CreateChannel { .. }
             | Request::RenameChannel { .. }
             | Request::DeleteChannel { .. }
-            | Request::ClaimAdmin { .. } => unreachable!("see administer"),
+            | Request::ClaimOwner { .. }
+            | Request::SetRole { .. }
+            | Request::SetServerMute { .. }
+            | Request::Kick { .. }
+            | Request::Ban { .. }
+            | Request::Unban { .. }
+            | Request::ListBans { .. }
+            | Request::ListAudit { .. } => unreachable!("see administer"),
         }
         Ok(())
     }
 
-    /// Carries out a channel or administrator request: database first, then the
-    /// state everyone sees.
+    /// Carries out a request that needs a role: database first, then the state everyone
+    /// sees.
     async fn administer(&self, id: u32, session: u64, request: Request) -> Result<(), ErrorCode> {
         let _one_at_a_time = self.admin.lock().await;
-        let current = {
+        {
             let members = self.members.read().expect("members lock");
-            members.by_id.get(&id).is_some_and(|m| m.session == session)
-        };
-        if !current {
-            return Ok(());
+            if !members.is_current(id, session) {
+                return Ok(());
+            }
+            if matches!(&request, Request::Kick { user, .. } if !members.by_id.contains_key(user)) {
+                return Err(ErrorCode::UnknownUser);
+            }
         }
         let store = Arc::clone(&self.store);
         let done = tokio::task::spawn_blocking(move || {
-            let mut store = store.lock().expect("store lock");
-            Ok(match request {
-                Request::CreateChannel { name } => {
-                    StateEvent::ChannelCreated(store.create_channel(id, &name)?)
-                }
-                Request::RenameChannel { channel, name } => {
-                    let c = store.rename_channel(id, channel, &name)?;
-                    StateEvent::ChannelRenamed {
-                        channel: c.id,
-                        name: c.name,
-                    }
-                }
-                Request::DeleteChannel { channel } => {
-                    store.delete_channel(id, channel)?;
-                    StateEvent::ChannelDeleted { channel }
-                }
-                Request::ClaimAdmin { token } => {
-                    store.claim_admin(id, &token.0)?;
-                    StateEvent::UserAdmin {
-                        user: id,
-                        admin: true,
-                    }
-                }
-                _ => unreachable!("not administrative"),
-            })
+            change(&mut store.lock().expect("store lock"), id, request)
         })
         .await;
-        let event = match done {
-            Ok(Ok(event)) => event,
+        let done = match done {
+            Ok(Ok(done)) => done,
             Ok(Err(StoreError::Refused(code))) => {
                 tracing::info!(user = id, ?code, "administrative request refused");
                 return Err(code);
@@ -560,41 +627,36 @@ impl Relay {
                 return Err(ErrorCode::ServerError);
             }
         };
-        tracing::info!(user = id, ?event, "administrative change");
 
         let mut members = self.members.write().expect("members lock");
-        match &event {
-            StateEvent::ChannelCreated(c) => members.channels.push(c.clone()),
-            StateEvent::ChannelRenamed { channel, name } => {
-                if let Some(c) = members.channels.iter_mut().find(|c| c.id == *channel) {
-                    c.name.clone_from(name);
+        match done {
+            Done::Changed(events) => {
+                for event in events {
+                    tracing::info!(user = id, ?event, "administrative change");
+                    members.change(event);
                 }
             }
-            StateEvent::ChannelDeleted { channel } => {
-                members.channels.retain(|c| c.id != *channel);
-                let refuge = members.channels[0].id;
-                let mut moved = Vec::new();
-                for (&user, m) in &mut members.by_id {
-                    if m.user.channel == *channel {
-                        m.user.channel = refuge;
-                        moved.push(user);
-                    }
-                }
-                for user in moved {
-                    members.announce(StateEvent::UserMoved {
-                        user,
-                        channel: refuge,
-                    });
+            Done::Removed {
+                user,
+                cause,
+                reason,
+            } => {
+                tracing::info!(user = id, target = user, ?cause, "user removed");
+                if let Some(m) = members.by_id.remove(&user) {
+                    let code = match cause {
+                        LeaveCause::Banned => CLOSE_BANNED,
+                        _ => CLOSE_KICKED,
+                    };
+                    m.conn.close(code.into(), reason.as_bytes());
+                    members.announce(StateEvent::UserLeft { user, cause });
                 }
             }
-            StateEvent::UserAdmin { user, admin } => {
-                if let Some(m) = members.by_id.get_mut(user) {
-                    m.user.admin = *admin;
+            Done::Answer(msg) => {
+                if let Some(m) = members.by_id.get(&id) {
+                    m.send(&frame(&msg));
                 }
             }
-            _ => {}
         }
-        members.announce(event);
         Ok(())
     }
 
@@ -631,7 +693,7 @@ impl Relay {
         let Some(sender) = members.by_id.get(&from) else {
             return;
         };
-        if sender.user.muted {
+        if sender.user.muted || sender.user.server_muted {
             return;
         }
         let channel = sender.user.channel;
@@ -648,12 +710,76 @@ impl Relay {
     }
 }
 
+/// Checks and stores an administrative request of the user `id`.
+fn change(store: &mut Store, id: u32, request: Request) -> Result<Done, StoreError> {
+    Ok(match request {
+        Request::CreateChannel { name } => Done::Changed(vec![StateEvent::ChannelCreated(
+            store.create_channel(id, &name)?,
+        )]),
+        Request::RenameChannel { channel, name } => {
+            let c = store.rename_channel(id, channel, &name)?;
+            Done::Changed(vec![StateEvent::ChannelRenamed {
+                channel: c.id,
+                name: c.name,
+            }])
+        }
+        Request::DeleteChannel { channel } => {
+            store.delete_channel(id, channel)?;
+            Done::Changed(vec![StateEvent::ChannelDeleted { channel }])
+        }
+        Request::ClaimOwner { token } => Done::Changed(store.claim_owner(id, &token.0)?),
+        Request::SetRole { user, role } => Done::Changed(store.set_role(id, user, role)?),
+        Request::SetServerMute { user, muted } => {
+            let changed = store.set_server_mute(id, user, muted)?;
+            let event = StateEvent::UserServerMuted { user, muted };
+            Done::Changed(changed.then_some(event).into_iter().collect())
+        }
+        Request::Kick { user, reason } => Done::Removed {
+            user,
+            cause: LeaveCause::Kicked,
+            reason: store.kick(id, user, &reason)?,
+        },
+        Request::Ban {
+            user,
+            minutes,
+            reason,
+        } => Done::Removed {
+            user,
+            cause: LeaveCause::Banned,
+            reason: store.ban(id, user, minutes, &reason)?,
+        },
+        Request::Unban { user } => {
+            store.unban(id, user)?;
+            Done::Changed(Vec::new())
+        }
+        Request::ListBans { before } => Done::Answer(ServerMsg::Bans {
+            before,
+            bans: store.bans_for(id, before)?,
+        }),
+        Request::ListAudit { before } => Done::Answer(ServerMsg::Audit {
+            before,
+            entries: store.audit_for(id, before)?,
+        }),
+        Request::Join { .. }
+        | Request::SetState { .. }
+        | Request::Chat { .. }
+        | Request::Snapshot => unreachable!("not administrative"),
+    })
+}
+
 fn is_administrative(r: &Request) -> bool {
     match r {
         Request::CreateChannel { .. }
         | Request::RenameChannel { .. }
         | Request::DeleteChannel { .. }
-        | Request::ClaimAdmin { .. } => true,
+        | Request::ClaimOwner { .. }
+        | Request::SetRole { .. }
+        | Request::SetServerMute { .. }
+        | Request::Kick { .. }
+        | Request::Ban { .. }
+        | Request::Unban { .. }
+        | Request::ListBans { .. }
+        | Request::ListAudit { .. } => true,
         Request::Join { .. }
         | Request::SetState { .. }
         | Request::Chat { .. }
@@ -732,5 +858,42 @@ mod tests {
         assert!(!rl.allow(t0 + Duration::from_millis(999)));
         assert!(rl.allow(t0 + Duration::from_secs(1)));
         assert!(rl.allow(t0 + Duration::from_millis(1100)));
+    }
+
+    /// Otherwise a login that has just read "not banned" could enter after the ban.
+    #[tokio::test]
+    async fn a_login_waits_for_an_administrative_change_under_way() {
+        use teamsay_transport::TransportError;
+        use teamsay_transport::auth::ClientKey;
+        use teamsay_transport::control::hello;
+
+        let mut store = Store::open_in_memory().unwrap();
+        let key = ClientKey::ephemeral().unwrap();
+        let owner = store.login(&[1; 32], "owner").unwrap().id;
+        let user = store.login(&key.public_key(), "a").unwrap().id;
+        let token = store.new_owner_token(Duration::from_secs(60)).unwrap();
+        store.claim_owner(owner, &token).unwrap();
+        let relay = Relay::new(RelayConfig::default(), store).unwrap();
+        let id = teamsay_transport::ServerIdentity::generate(vec!["localhost".into()]).unwrap();
+        let local = "127.0.0.1:0".parse().unwrap();
+        let ep = teamsay_transport::server_endpoint(local, &id).unwrap();
+        let addr = ep.local_addr().unwrap();
+        tokio::spawn(Arc::clone(&relay).serve(ep));
+
+        let change = relay.admin.lock().await;
+        let client = teamsay_transport::client_endpoint(local).unwrap();
+        let conn = teamsay_transport::connect(&client, addr, "localhost", id.fingerprint())
+            .await
+            .unwrap();
+        let login = tokio::spawn(async move { hello(&conn, "a", &key).await.map(|v| v.2) });
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(!login.is_finished());
+        let store = Arc::clone(&relay.store);
+        store.lock().unwrap().ban(owner, user, 0, "").unwrap();
+        drop(change);
+        match login.await.unwrap() {
+            Err(TransportError::Refused(r)) => assert_eq!(r, RefuseReason::Banned { until: 0 }),
+            r => panic!("expected a refusal, got {r:?}"),
+        }
     }
 }

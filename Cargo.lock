@@ -3085,6 +3085,7 @@ dependencies = [
  "keyring",
  "teamsay-audio",
  "teamsay-protocol",
+ "teamsay-server",
  "teamsay-session",
  "teamsay-transport",
  "tokio",

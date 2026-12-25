@@ -1,5 +1,5 @@
-//! Team Say server CLI (PRD §14): `serve`, `fingerprint`, `admin-token`, `admins`,
-//! `admin-revoke`, `version`.
+//! Team Say server CLI (PRD §14): `serve`, `fingerprint`, `owner-token`, `staff`,
+//! `set-role`, `bans`, `unban`, `audit`, `version`.
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -8,6 +8,7 @@ use std::time::Duration;
 use anyhow::Context;
 use clap::{Parser, Subcommand};
 use teamsay_protocol::control::{MAX_CHANNEL_NAME_CHARS, MAX_SERVER_NAME_CHARS, validate_name};
+use teamsay_protocol::moderation::{AuditAction, Role};
 use teamsay_server::relay::{Relay, RelayConfig};
 use teamsay_server::store::Store;
 use teamsay_transport::ServerIdentity;
@@ -53,26 +54,50 @@ enum Command {
         #[arg(long = "name", default_value = "localhost")]
         names: Vec<String>,
     },
-    /// Print a one-time token that makes a user an administrator: in the client, menu
-    /// "Я → Стать администратором". Works while the server is running.
-    AdminToken {
+    /// Print a one-time token that makes a user the server's owner: in the client, menu
+    /// "Я → Стать владельцем". A previous owner becomes an administrator. Works while the
+    /// server is running, like the commands below.
+    #[command(alias = "admin-token")]
+    OwnerToken {
         #[arg(long, default_value = "data")]
         data_dir: PathBuf,
         /// Minutes until the token expires.
         #[arg(long, default_value_t = 60, value_parser = clap::value_parser!(u32).range(1..=10080))]
         minutes: u32,
     },
-    /// List administrators: user id and last nickname.
-    Admins {
+    /// List everyone with a role: user id, role and last nickname.
+    Staff {
         #[arg(long, default_value = "data")]
         data_dir: PathBuf,
     },
-    /// Take administrator rights from a user, effective at once.
-    AdminRevoke {
-        /// User id, see `admins`.
+    /// Change a user's role. The rights change at once, what clients show at the user's
+    /// next connection.
+    SetRole {
+        /// User id, see `staff`.
+        user: u32,
+        #[arg(value_parser = ["member", "moderator", "admin"])]
+        role: String,
+        #[arg(long, default_value = "data")]
+        data_dir: PathBuf,
+    },
+    /// List bans in force: user id, nickname, end, who banned, reason.
+    Bans {
+        #[arg(long, default_value = "data")]
+        data_dir: PathBuf,
+    },
+    /// Lift a ban.
+    Unban {
+        /// User id, see `bans`.
         user: u32,
         #[arg(long, default_value = "data")]
         data_dir: PathBuf,
+    },
+    /// Print the latest administrative actions, newest first.
+    Audit {
+        #[arg(long, default_value = "data")]
+        data_dir: PathBuf,
+        #[arg(long, default_value_t = 50)]
+        limit: usize,
     },
     /// Print the server and protocol version.
     Version,
@@ -98,22 +123,82 @@ async fn main() -> anyhow::Result<()> {
             let id = load_identity(&data_dir, names)?;
             println!("{}", id.fingerprint());
         }
-        Command::AdminToken { data_dir, minutes } => {
+        Command::OwnerToken { data_dir, minutes } => {
             let ttl = Duration::from_secs(u64::from(minutes) * 60);
-            println!("{}", existing_store(&data_dir)?.new_admin_token(ttl)?);
+            println!("{}", existing_store(&data_dir)?.new_owner_token(ttl)?);
             eprintln!("Valid for {minutes} min, for one user. Keep it secret.");
         }
-        Command::Admins { data_dir } => {
-            for (id, name) in existing_store(&data_dir)?.admins()? {
-                println!("{id}\t{name}");
+        Command::Staff { data_dir } => {
+            for (id, role, name) in existing_store(&data_dir)?.staff()? {
+                println!("{id}\t{}\t{name}", role.name());
             }
         }
-        Command::AdminRevoke { user, data_dir } => {
-            anyhow::ensure!(
-                existing_store(&data_dir)?.revoke_admin(user)?,
-                "user {user} is not an administrator"
-            );
-            println!("user {user} is no longer an administrator");
+        Command::SetRole {
+            user,
+            role,
+            data_dir,
+        } => {
+            let role = Role::from_name(&role).context("unknown role")?;
+            let changed = existing_store(&data_dir)?
+                .set_role_from_console(user, role)
+                .with_context(|| format!("cannot change the role of user {user}"))?;
+            let now = if changed { "is now" } else { "already is" };
+            println!("user {user} {now} {}", role.name());
+        }
+        Command::Bans { data_dir } => {
+            let store = existing_store(&data_dir)?;
+            let mut before = 0;
+            loop {
+                let page = store.bans(before)?;
+                let Some(last) = page.last() else { break };
+                before = last.id;
+                for b in &page {
+                    let until = match b.until {
+                        0 => "forever".to_owned(),
+                        t => store.local_time(t)?,
+                    };
+                    println!(
+                        "{}\t{}\t{until}\t{}\t{}",
+                        b.user, b.nickname, b.by, b.reason
+                    );
+                }
+            }
+        }
+        Command::Unban { user, data_dir } => {
+            let found = existing_store(&data_dir)?
+                .unban_from_console(user)
+                .with_context(|| format!("cannot unban user {user}"))?;
+            anyhow::ensure!(found, "user {user} is not banned");
+            println!("user {user} is no longer banned");
+        }
+        Command::Audit { data_dir, limit } => {
+            let store = existing_store(&data_dir)?;
+            let (mut before, mut left) = (0, limit);
+            while left > 0 {
+                let page = store.audit(before)?;
+                let Some(last) = page.last() else { break };
+                before = last.id;
+                for e in page.iter().take(left) {
+                    let actor = match e.actor {
+                        0 => "console".to_owned(),
+                        id => format!("{} (#{id})", e.actor_name),
+                    };
+                    let duration = match (e.action, e.minutes) {
+                        (AuditAction::Banned, 0) => "forever ".to_owned(),
+                        (AuditAction::Banned, m) => format!("{m} min "),
+                        _ => String::new(),
+                    };
+                    println!(
+                        "{}\t{actor}\t{}\t{} (#{})\t{duration}{}",
+                        store.local_time(e.time)?,
+                        e.action.name(),
+                        e.target_name,
+                        e.target,
+                        e.detail
+                    );
+                }
+                left -= page.len().min(left);
+            }
         }
         Command::Serve {
             bind,

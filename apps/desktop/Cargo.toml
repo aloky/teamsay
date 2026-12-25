@@ -37,6 +37,10 @@ tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util"] }
 anyhow = "1"
 keyring = { version = "3.6.3", features = ["windows-native"] }
 
+[dev-dependencies]
+# The interface tests talk to a real server.
+teamsay-server = { path = "../server" }
+
 [target.'cfg(windows)'.dependencies]
 # EmptyWorkingSet after closing the window; already in the tree through arboard.
 windows-sys = { version = "0.61", features = ["Win32_System_ProcessStatus", "Win32_System_Threading"] }

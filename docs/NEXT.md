@@ -1,6 +1,6 @@
 # What's next
 
-Work status as of 2026-12-25. P0 is done (see ADR-0008 for measurements); the planned P1 stages are done.
+Work status as of 2026-12-26. P0 is done (see ADR-0008 for measurements); the planned P1 stages are done.
 
 ## Done in P1
 
@@ -9,14 +9,16 @@ Work status as of 2026-12-25. P0 is done (see ADR-0008 for measurements); the pl
 3. **Protocol hardening**: control protocol v3 with request ids and error codes, event revisions, snapshots, Ping/Pong (ADR-0011).
 4. **Auto-reconnect** (US-05): backoff with jitter; identity, channel and mute state are kept (ADR-0012).
 5. **Server state in SQLite**: channels and server name; create/rename/delete by administrators; first administrator by one-time token (ADR-0013).
+6. **Roles and moderation** (US-06): owner/admin/moderator/member, server mute, kick, ban, audit log
+   (ADR-0014).
 
 ## Next
 
-1. **Roles and moderation** (PRD §11, US-06): roles instead of the administrator flag, kick/ban, server-side mute, audit log.
-2. **Server password** with Argon2id (justify the new dependency in an ADR).
-3. Identity export/import (backup of the keyring key).
-4. Per-user volume, microphone test, VAD (US-04, PRD §8).
-5. Docker image, backup/restore (PRD §14).
+1. **Server password** with Argon2id (justify the new dependency in an ADR). Bans hold an identity, not a
+   person, so this is what keeps strangers out.
+2. Identity export/import (backup of the keyring key).
+3. Per-user volume, microphone test, VAD (US-04, PRD §8).
+4. Docker image, backup/restore (PRD §14).
 
 ## Waiting on manual tests
 

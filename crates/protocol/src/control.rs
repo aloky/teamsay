@@ -32,11 +32,12 @@
 //! Trailing bytes in a body are an error.
 
 use crate::MAX_CONTROL_FRAME_SIZE;
+use crate::moderation::{AuditAction, AuditEntry, Ban, Role};
 
 /// Control protocol version, sent in `Hello` and `Welcome`. 2: authentication.
 /// 3: request ids and replies, event revisions, snapshots, ping. 4: administrators,
-/// channel management.
-pub const CONTROL_VERSION: u16 = 4;
+/// channel management. 5: roles, kick, ban, server mute, audit log.
+pub const CONTROL_VERSION: u16 = 5;
 /// Length prefix of a control frame.
 pub const FRAME_HEADER_LEN: usize = 4;
 
@@ -100,17 +101,18 @@ pub struct User {
     pub channel: u32,
     pub muted: bool,
     pub deafened: bool,
-    /// May manage channels.
-    pub admin: bool,
+    /// Silenced by a moderator: voice is not relayed, whatever `muted` says.
+    pub server_muted: bool,
+    pub role: Role,
 }
 
-/// One-time administrator token. Secret: `Debug` does not show it.
+/// One-time token that makes a user the server's owner. Secret: `Debug` does not show it.
 #[derive(Clone, PartialEq, Eq)]
-pub struct AdminToken(pub String);
+pub struct OwnerToken(pub String);
 
-impl std::fmt::Debug for AdminToken {
+impl std::fmt::Debug for OwnerToken {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("AdminToken(..)")
+        f.write_str("OwnerToken(..)")
     }
 }
 
@@ -136,6 +138,10 @@ pub enum RefuseReason {
     AuthFailed,
     /// The server failed internally (e.g. its database); try again later.
     ServerError,
+    Banned {
+        /// Unix time in seconds, 0: forever.
+        until: u64,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -176,7 +182,8 @@ pub enum Request {
     },
     /// The full state again; [`ServerMsg::Snapshot`] arrives before the reply.
     Snapshot,
-    /// Administrators only, like the next two.
+    /// Needs a role that allows it, like every request below but `ClaimOwner`
+    /// (see [`crate::moderation`]).
     CreateChannel {
         name: String,
     },
@@ -188,9 +195,44 @@ pub enum Request {
     DeleteChannel {
         channel: u32,
     },
-    /// Become an administrator with a token from the server's command line.
-    ClaimAdmin {
-        token: AdminToken,
+    /// Become the owner with a token from the server's command line. A previous owner
+    /// becomes an administrator.
+    ClaimOwner {
+        token: OwnerToken,
+    },
+    /// Giving [`Role::Owner`] hands over ownership: the giver becomes an administrator.
+    SetRole {
+        user: u32,
+        role: Role,
+    },
+    /// Silences a user for everyone, or lifts that. Survives reconnects.
+    SetServerMute {
+        user: u32,
+        muted: bool,
+    },
+    /// Disconnects a user, who may come back.
+    Kick {
+        user: u32,
+        reason: String,
+    },
+    /// Disconnects a user and refuses the identity from now on.
+    Ban {
+        user: u32,
+        /// 0: forever.
+        minutes: u32,
+        reason: String,
+    },
+    Unban {
+        user: u32,
+    },
+    /// Bans in force, newest first; [`ServerMsg::Bans`] arrives before the reply.
+    ListBans {
+        /// Only entries with a lower id; 0: from the newest.
+        before: u32,
+    },
+    /// Administrative actions, likewise as [`ServerMsg::Audit`].
+    ListAudit {
+        before: u32,
     },
 }
 
@@ -200,9 +242,10 @@ pub enum ErrorCode {
     /// Too many requests; try again in a second.
     RateLimited,
     UnknownChannel,
-    /// Chat text empty, too long or with control characters.
+    /// Chat text empty, too long or with control characters; or such a reason, which
+    /// may be empty.
     InvalidText,
-    /// Administrators only.
+    /// The user's role does not allow this, or not on that user.
     Forbidden,
     /// Channel name empty, too long or with control characters.
     InvalidName,
@@ -212,10 +255,20 @@ pub enum ErrorCode {
     LastChannel,
     /// [`MAX_CHANNELS`] reached.
     TooManyChannels,
-    /// Administrator token wrong, used or expired.
+    /// Owner token wrong, used or expired.
     InvalidToken,
     /// The server failed internally (e.g. its database).
     ServerError,
+    /// No such user, or not online where that is needed.
+    UnknownUser,
+}
+
+/// Why a user is no longer online.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LeaveCause {
+    Left,
+    Kicked,
+    Banned,
 }
 
 /// Channels and users at a revision.
@@ -241,13 +294,18 @@ pub enum StateEvent {
     ChannelDeleted {
         channel: u32,
     },
-    UserAdmin {
+    UserRole {
         user: u32,
-        admin: bool,
+        role: Role,
+    },
+    UserServerMuted {
+        user: u32,
+        muted: bool,
     },
     UserJoined(User),
     UserLeft {
         user: u32,
+        cause: LeaveCause,
     },
     UserMoved {
         user: u32,
@@ -289,6 +347,16 @@ pub enum ServerMsg {
         result: Result<(), ErrorCode>,
     },
     Snapshot(Snapshot),
+    /// At most [`crate::moderation::PAGE_SIZE`] entries; fewer means there are no more.
+    Bans {
+        /// As in the request.
+        before: u32,
+        bans: Vec<Ban>,
+    },
+    Audit {
+        before: u32,
+        entries: Vec<AuditEntry>,
+    },
     Pong {
         token: u32,
     },
@@ -319,7 +387,14 @@ mod tag {
     pub const CREATE_CHANNEL: u8 = 0x08;
     pub const RENAME_CHANNEL: u8 = 0x09;
     pub const DELETE_CHANNEL: u8 = 0x0A;
-    pub const CLAIM_ADMIN: u8 = 0x0B;
+    pub const CLAIM_OWNER: u8 = 0x0B;
+    pub const SET_ROLE: u8 = 0x0C;
+    pub const SET_SERVER_MUTE: u8 = 0x0D;
+    pub const KICK: u8 = 0x0E;
+    pub const BAN: u8 = 0x0F;
+    pub const UNBAN: u8 = 0x10;
+    pub const LIST_BANS: u8 = 0x11;
+    pub const LIST_AUDIT: u8 = 0x12;
 
     pub const WELCOME: u8 = 0x81;
     pub const REFUSED: u8 = 0x82;
@@ -335,7 +410,10 @@ mod tag {
     pub const CHANNEL_CREATED: u8 = 0x8C;
     pub const CHANNEL_RENAMED: u8 = 0x8D;
     pub const CHANNEL_DELETED: u8 = 0x8E;
-    pub const USER_ADMIN: u8 = 0x8F;
+    pub const USER_ROLE: u8 = 0x8F;
+    pub const USER_SERVER_MUTED: u8 = 0x90;
+    pub const BANS: u8 = 0x91;
+    pub const AUDIT: u8 = 0x92;
 }
 
 impl ClientMsg {
@@ -394,10 +472,54 @@ impl ClientMsg {
                     w.u32(*id);
                     w.u32(*channel);
                 }
-                Request::ClaimAdmin { token } => {
-                    w.u8(tag::CLAIM_ADMIN);
+                Request::ClaimOwner { token } => {
+                    w.u8(tag::CLAIM_OWNER);
                     w.u32(*id);
                     w.str(&token.0);
+                }
+                Request::SetRole { user, role } => {
+                    w.u8(tag::SET_ROLE);
+                    w.u32(*id);
+                    w.u32(*user);
+                    w.u8(*role as u8);
+                }
+                Request::SetServerMute { user, muted } => {
+                    w.u8(tag::SET_SERVER_MUTE);
+                    w.u32(*id);
+                    w.u32(*user);
+                    w.bool(*muted);
+                }
+                Request::Kick { user, reason } => {
+                    w.u8(tag::KICK);
+                    w.u32(*id);
+                    w.u32(*user);
+                    w.str(reason);
+                }
+                Request::Ban {
+                    user,
+                    minutes,
+                    reason,
+                } => {
+                    w.u8(tag::BAN);
+                    w.u32(*id);
+                    w.u32(*user);
+                    w.u32(*minutes);
+                    w.str(reason);
+                }
+                Request::Unban { user } => {
+                    w.u8(tag::UNBAN);
+                    w.u32(*id);
+                    w.u32(*user);
+                }
+                Request::ListBans { before } => {
+                    w.u8(tag::LIST_BANS);
+                    w.u32(*id);
+                    w.u32(*before);
+                }
+                Request::ListAudit { before } => {
+                    w.u8(tag::LIST_AUDIT);
+                    w.u32(*id);
+                    w.u32(*before);
                 }
             },
             Self::Ping { token } => {
@@ -456,11 +578,52 @@ impl ClientMsg {
                 id: r.u32()?,
                 request: Request::DeleteChannel { channel: r.u32()? },
             },
-            tag::CLAIM_ADMIN => Self::Request {
+            tag::CLAIM_OWNER => Self::Request {
                 id: r.u32()?,
-                request: Request::ClaimAdmin {
-                    token: AdminToken(r.str()?),
+                request: Request::ClaimOwner {
+                    token: OwnerToken(r.str()?),
                 },
+            },
+            tag::SET_ROLE => Self::Request {
+                id: r.u32()?,
+                request: Request::SetRole {
+                    user: r.u32()?,
+                    role: r.role()?,
+                },
+            },
+            tag::SET_SERVER_MUTE => Self::Request {
+                id: r.u32()?,
+                request: Request::SetServerMute {
+                    user: r.u32()?,
+                    muted: r.bool()?,
+                },
+            },
+            tag::KICK => Self::Request {
+                id: r.u32()?,
+                request: Request::Kick {
+                    user: r.u32()?,
+                    reason: r.str()?,
+                },
+            },
+            tag::BAN => Self::Request {
+                id: r.u32()?,
+                request: Request::Ban {
+                    user: r.u32()?,
+                    minutes: r.u32()?,
+                    reason: r.str()?,
+                },
+            },
+            tag::UNBAN => Self::Request {
+                id: r.u32()?,
+                request: Request::Unban { user: r.u32()? },
+            },
+            tag::LIST_BANS => Self::Request {
+                id: r.u32()?,
+                request: Request::ListBans { before: r.u32()? },
+            },
+            tag::LIST_AUDIT => Self::Request {
+                id: r.u32()?,
+                request: Request::ListAudit { before: r.u32()? },
             },
             tag::PING => Self::Ping { token: r.u32()? },
             t => return Err(ControlError::UnknownTag(t)),
@@ -497,7 +660,11 @@ impl ServerMsg {
                     RefuseReason::Timeout => 6,
                     RefuseReason::AuthFailed => 7,
                     RefuseReason::ServerError => 8,
+                    RefuseReason::Banned { .. } => 9,
                 });
+                if let RefuseReason::Banned { until } = reason {
+                    w.u64(*until);
+                }
             }
             Self::Challenge { nonce } => {
                 w.u8(tag::CHALLENGE);
@@ -521,21 +688,32 @@ impl ServerMsg {
                     w.u64(*revision);
                     w.u32(*channel);
                 }
-                StateEvent::UserAdmin { user, admin } => {
-                    w.u8(tag::USER_ADMIN);
+                StateEvent::UserRole { user, role } => {
+                    w.u8(tag::USER_ROLE);
                     w.u64(*revision);
                     w.u32(*user);
-                    w.bool(*admin);
+                    w.u8(*role as u8);
+                }
+                StateEvent::UserServerMuted { user, muted } => {
+                    w.u8(tag::USER_SERVER_MUTED);
+                    w.u64(*revision);
+                    w.u32(*user);
+                    w.bool(*muted);
                 }
                 StateEvent::UserJoined(u) => {
                     w.u8(tag::USER_JOINED);
                     w.u64(*revision);
                     w.user(u);
                 }
-                StateEvent::UserLeft { user } => {
+                StateEvent::UserLeft { user, cause } => {
                     w.u8(tag::USER_LEFT);
                     w.u64(*revision);
                     w.u32(*user);
+                    w.u8(match cause {
+                        LeaveCause::Left => 0,
+                        LeaveCause::Kicked => 1,
+                        LeaveCause::Banned => 2,
+                    });
                 }
                 StateEvent::UserMoved { user, channel } => {
                     w.u8(tag::USER_MOVED);
@@ -576,11 +754,41 @@ impl ServerMsg {
                     Err(ErrorCode::TooManyChannels) => 8,
                     Err(ErrorCode::InvalidToken) => 9,
                     Err(ErrorCode::ServerError) => 10,
+                    Err(ErrorCode::UnknownUser) => 11,
                 });
             }
             Self::Snapshot(s) => {
                 w.u8(tag::SNAPSHOT);
                 w.snapshot(s);
+            }
+            Self::Bans { before, bans } => {
+                w.u8(tag::BANS);
+                w.u32(*before);
+                w.u16(len_u16(bans.len()));
+                for b in bans {
+                    w.u32(b.id);
+                    w.u32(b.user);
+                    w.str(&b.nickname);
+                    w.u64(b.until);
+                    w.str(&b.reason);
+                    w.str(&b.by);
+                }
+            }
+            Self::Audit { before, entries } => {
+                w.u8(tag::AUDIT);
+                w.u32(*before);
+                w.u16(len_u16(entries.len()));
+                for e in entries {
+                    w.u32(e.id);
+                    w.u64(e.time);
+                    w.u32(e.actor);
+                    w.str(&e.actor_name);
+                    w.u8(e.action as u8);
+                    w.u32(e.target);
+                    w.str(&e.target_name);
+                    w.str(&e.detail);
+                    w.u32(e.minutes);
+                }
             }
             Self::Pong { token } => {
                 w.u8(tag::PONG);
@@ -609,6 +817,7 @@ impl ServerMsg {
                     6 => RefuseReason::Timeout,
                     7 => RefuseReason::AuthFailed,
                     8 => RefuseReason::ServerError,
+                    9 => RefuseReason::Banned { until: r.u64()? },
                     _ => return Err(ControlError::InvalidValue),
                 },
             },
@@ -631,11 +840,18 @@ impl ServerMsg {
                 revision: r.u64()?,
                 event: StateEvent::ChannelDeleted { channel: r.u32()? },
             },
-            tag::USER_ADMIN => Self::Event {
+            tag::USER_ROLE => Self::Event {
                 revision: r.u64()?,
-                event: StateEvent::UserAdmin {
+                event: StateEvent::UserRole {
                     user: r.u32()?,
-                    admin: r.bool()?,
+                    role: r.role()?,
+                },
+            },
+            tag::USER_SERVER_MUTED => Self::Event {
+                revision: r.u64()?,
+                event: StateEvent::UserServerMuted {
+                    user: r.u32()?,
+                    muted: r.bool()?,
                 },
             },
             tag::USER_JOINED => Self::Event {
@@ -644,7 +860,15 @@ impl ServerMsg {
             },
             tag::USER_LEFT => Self::Event {
                 revision: r.u64()?,
-                event: StateEvent::UserLeft { user: r.u32()? },
+                event: StateEvent::UserLeft {
+                    user: r.u32()?,
+                    cause: match r.u8()? {
+                        0 => LeaveCause::Left,
+                        1 => LeaveCause::Kicked,
+                        2 => LeaveCause::Banned,
+                        _ => return Err(ControlError::InvalidValue),
+                    },
+                },
             },
             tag::USER_MOVED => Self::Event {
                 revision: r.u64()?,
@@ -680,10 +904,42 @@ impl ServerMsg {
                     8 => Err(ErrorCode::TooManyChannels),
                     9 => Err(ErrorCode::InvalidToken),
                     10 => Err(ErrorCode::ServerError),
+                    11 => Err(ErrorCode::UnknownUser),
                     _ => return Err(ControlError::InvalidValue),
                 },
             },
             tag::SNAPSHOT => Self::Snapshot(r.snapshot()?),
+            tag::BANS => Self::Bans {
+                before: r.u32()?,
+                bans: r.list(|r| {
+                    Ok(Ban {
+                        id: r.u32()?,
+                        user: r.u32()?,
+                        nickname: r.str()?,
+                        until: r.u64()?,
+                        reason: r.str()?,
+                        by: r.str()?,
+                    })
+                })?,
+            },
+            tag::AUDIT => Self::Audit {
+                before: r.u32()?,
+                entries: r.list(|r| {
+                    Ok(AuditEntry {
+                        id: r.u32()?,
+                        time: r.u64()?,
+                        actor: r.u32()?,
+                        actor_name: r.str()?,
+                        action: *AuditAction::ALL
+                            .get(usize::from(r.u8()?))
+                            .ok_or(ControlError::InvalidValue)?,
+                        target: r.u32()?,
+                        target_name: r.str()?,
+                        detail: r.str()?,
+                        minutes: r.u32()?,
+                    })
+                })?,
+            },
             tag::PONG => Self::Pong { token: r.u32()? },
             t => return Err(ControlError::UnknownTag(t)),
         };
@@ -777,7 +1033,8 @@ impl Writer<'_> {
         self.u32(u.channel);
         self.bool(u.muted);
         self.bool(u.deafened);
-        self.bool(u.admin);
+        self.bool(u.server_muted);
+        self.u8(u.role as u8);
     }
     fn snapshot(&mut self, s: &Snapshot) {
         self.u64(s.revision);
@@ -849,28 +1106,38 @@ impl Reader<'_> {
             channel: self.u32()?,
             muted: self.bool()?,
             deafened: self.bool()?,
-            admin: self.bool()?,
+            server_muted: self.bool()?,
+            role: self.role()?,
         })
     }
+    fn role(&mut self) -> Result<Role, ControlError> {
+        Role::ALL
+            .get(usize::from(self.u8()?))
+            .copied()
+            .ok_or(ControlError::InvalidValue)
+    }
+    /// `count: u16`, then the items. The count is not trusted for the allocation.
+    fn list<T>(
+        &mut self,
+        mut item: impl FnMut(&mut Self) -> Result<T, ControlError>,
+    ) -> Result<Vec<T>, ControlError> {
+        let n = self.u16()?;
+        let mut items = Vec::with_capacity(usize::from(n).min(256));
+        for _ in 0..n {
+            items.push(item(self)?);
+        }
+        Ok(items)
+    }
     fn snapshot(&mut self) -> Result<Snapshot, ControlError> {
-        let revision = self.u64()?;
-        let n = self.u16()?;
-        let mut channels = Vec::with_capacity(usize::from(n).min(256));
-        for _ in 0..n {
-            channels.push(Channel {
-                id: self.u32()?,
-                name: self.str()?,
-            });
-        }
-        let n = self.u16()?;
-        let mut users = Vec::with_capacity(usize::from(n).min(256));
-        for _ in 0..n {
-            users.push(self.user()?);
-        }
         Ok(Snapshot {
-            revision,
-            channels,
-            users,
+            revision: self.u64()?,
+            channels: self.list(|r| {
+                Ok(Channel {
+                    id: r.u32()?,
+                    name: r.str()?,
+                })
+            })?,
+            users: self.list(Self::user)?,
         })
     }
     fn finish(&self) -> Result<(), ControlError> {
@@ -885,6 +1152,7 @@ impl Reader<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::moderation::{MAX_REASON_CHARS, PAGE_SIZE};
 
     fn body(frame: &[u8]) -> &[u8] {
         let len = frame_len(frame[..4].try_into().unwrap()).unwrap();
@@ -899,7 +1167,33 @@ mod tests {
             channel: 2,
             muted: id % 2 == 0,
             deafened: false,
-            admin: id == 3,
+            server_muted: id == 4,
+            role: if id == 3 { Role::Admin } else { Role::Member },
+        }
+    }
+
+    fn ban(id: u32) -> Ban {
+        Ban {
+            id,
+            user: 7,
+            nickname: "😀".repeat(MAX_NICKNAME_CHARS),
+            until: u64::MAX,
+            reason: "😀".repeat(MAX_REASON_CHARS),
+            by: "😀".repeat(MAX_NICKNAME_CHARS),
+        }
+    }
+
+    fn audit_entry(action: AuditAction) -> AuditEntry {
+        AuditEntry {
+            id: 1,
+            time: 1 << 40,
+            actor: 0,
+            actor_name: "😀".repeat(MAX_NICKNAME_CHARS),
+            action,
+            target: 5,
+            target_name: "😀".repeat(MAX_CHANNEL_NAME_CHARS),
+            detail: "😀".repeat(MAX_REASON_CHARS),
+            minutes: 60,
         }
     }
 
@@ -953,9 +1247,50 @@ mod tests {
             },
             ClientMsg::Request {
                 id: 8,
-                request: Request::ClaimAdmin {
-                    token: AdminToken("abc".into()),
+                request: Request::ClaimOwner {
+                    token: OwnerToken("abc".into()),
                 },
+            },
+            ClientMsg::Request {
+                id: 9,
+                request: Request::SetRole {
+                    user: 4,
+                    role: Role::Moderator,
+                },
+            },
+            ClientMsg::Request {
+                id: 10,
+                request: Request::SetServerMute {
+                    user: 4,
+                    muted: true,
+                },
+            },
+            ClientMsg::Request {
+                id: 11,
+                request: Request::Kick {
+                    user: 4,
+                    reason: "шум".into(),
+                },
+            },
+            ClientMsg::Request {
+                id: 12,
+                request: Request::Ban {
+                    user: 4,
+                    minutes: 60,
+                    reason: String::new(),
+                },
+            },
+            ClientMsg::Request {
+                id: 13,
+                request: Request::Unban { user: 4 },
+            },
+            ClientMsg::Request {
+                id: 14,
+                request: Request::ListBans { before: 0 },
+            },
+            ClientMsg::Request {
+                id: 15,
+                request: Request::ListAudit { before: 77 },
             },
             ClientMsg::Ping { token: 5 },
         ] {
@@ -1001,7 +1336,33 @@ mod tests {
             },
             ServerMsg::Challenge { nonce: [5; 32] },
             event(StateEvent::UserJoined(user(9, "x"))),
-            event(StateEvent::UserLeft { user: 9 }),
+            ServerMsg::Refused {
+                reason: RefuseReason::Banned { until: 1 << 33 },
+            },
+            event(StateEvent::UserLeft {
+                user: 9,
+                cause: LeaveCause::Left,
+            }),
+            event(StateEvent::UserLeft {
+                user: 9,
+                cause: LeaveCause::Kicked,
+            }),
+            event(StateEvent::UserLeft {
+                user: 9,
+                cause: LeaveCause::Banned,
+            }),
+            event(StateEvent::UserServerMuted {
+                user: 9,
+                muted: true,
+            }),
+            ServerMsg::Bans {
+                before: 0,
+                bans: vec![ban(3), ban(2)],
+            },
+            ServerMsg::Audit {
+                before: 9,
+                entries: AuditAction::ALL.map(audit_entry).to_vec(),
+            },
             event(StateEvent::ChannelCreated(Channel {
                 id: 5,
                 name: "Новый".into(),
@@ -1011,9 +1372,9 @@ mod tests {
                 name: "Другой".into(),
             }),
             event(StateEvent::ChannelDeleted { channel: 5 }),
-            event(StateEvent::UserAdmin {
+            event(StateEvent::UserRole {
                 user: 9,
-                admin: true,
+                role: Role::Owner,
             }),
             event(StateEvent::UserMoved {
                 user: 9,
@@ -1066,6 +1427,7 @@ mod tests {
             ErrorCode::TooManyChannels,
             ErrorCode::InvalidToken,
             ErrorCode::ServerError,
+            ErrorCode::UnknownUser,
         ] {
             let msg = ServerMsg::Reply {
                 id: 1,
@@ -1078,7 +1440,7 @@ mod tests {
     }
 
     #[test]
-    fn the_largest_snapshot_fits_a_frame() {
+    fn the_largest_messages_fit_a_frame() {
         let channel = |id| Channel {
             id,
             name: "😀".repeat(MAX_CHANNEL_NAME_CHARS),
@@ -1096,12 +1458,22 @@ mod tests {
             },
         };
         msg.encode_frame(&mut Vec::new()); // panics if too large
+        ServerMsg::Bans {
+            before: 0,
+            bans: vec![ban(1); PAGE_SIZE],
+        }
+        .encode_frame(&mut Vec::new());
+        ServerMsg::Audit {
+            before: 0,
+            entries: vec![audit_entry(AuditAction::Banned); PAGE_SIZE],
+        }
+        .encode_frame(&mut Vec::new());
     }
 
     #[test]
-    fn debug_does_not_print_the_admin_token() {
-        let r = Request::ClaimAdmin {
-            token: AdminToken("s3cret".into()),
+    fn debug_does_not_print_the_owner_token() {
+        let r = Request::ClaimOwner {
+            token: OwnerToken("s3cret".into()),
         };
         assert!(!format!("{r:?}").contains("s3cret"));
     }
@@ -1155,6 +1527,11 @@ mod tests {
         // Unknown error code in a reply.
         assert_eq!(
             ServerMsg::decode(&[0x8A, 0, 0, 0, 1, 0xEE]),
+            Err(ControlError::InvalidValue)
+        );
+        // Unknown role.
+        assert_eq!(
+            ClientMsg::decode(&[0x0C, 0, 0, 0, 1, 0, 0, 0, 2, 4]),
             Err(ControlError::InvalidValue)
         );
     }

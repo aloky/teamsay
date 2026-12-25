@@ -5,6 +5,7 @@
 //!   stream (ADR-0005, ADR-0009).
 
 pub mod control;
+pub mod moderation;
 pub mod seq;
 pub mod voice;
 

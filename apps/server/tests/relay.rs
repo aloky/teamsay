@@ -6,16 +6,18 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use teamsay_protocol::control::{
-    AdminToken, ChatTarget, ClientMsg, ErrorCode, RefuseReason, Request, ServerMsg, StateEvent,
+    ChatTarget, ClientMsg, ErrorCode, LeaveCause, OwnerToken, RefuseReason, Request, ServerMsg,
+    StateEvent,
 };
+use teamsay_protocol::moderation::{AuditAction, Role};
 use teamsay_protocol::voice::{ClientVoice, ServerVoice};
 use teamsay_server::relay::{Relay, RelayConfig};
 use teamsay_server::store::Store;
 use teamsay_transport::TransportError;
 use teamsay_transport::auth::ClientKey;
 use teamsay_transport::control::{Welcome, hello, read_frame, write_frames};
-use teamsay_transport::quinn::{Connection, RecvStream, SendStream};
-use teamsay_transport::{Fingerprint, ServerIdentity};
+use teamsay_transport::quinn::{Connection, ConnectionError, RecvStream, SendStream};
+use teamsay_transport::{CLOSE_BANNED, CLOSE_KICKED, Fingerprint, ServerIdentity};
 
 struct Server {
     addr: SocketAddr,
@@ -204,8 +206,8 @@ async fn welcome_lists_channels_and_users_and_others_hear_of_the_join() {
     }
 
     b.conn.close(0u32.into(), b"bye");
-    let left = a.expect(|e| matches!(e, StateEvent::UserLeft { .. })).await;
-    assert_eq!(left, StateEvent::UserLeft { user: b.id() });
+    let gone = a.expect(|e| matches!(e, StateEvent::UserLeft { .. })).await;
+    assert_eq!(gone, left(b.id(), LeaveCause::Left));
     wait_peers(&s, 1).await;
 }
 
@@ -434,8 +436,7 @@ async fn same_key_keeps_its_id_and_a_new_session_replaces_the_old() {
     tokio::time::timeout(Duration::from_secs(1), a.conn.closed())
         .await
         .expect("old session is closed");
-    b.expect(|e| *e == StateEvent::UserLeft { user: a.id() })
-        .await;
+    b.expect(|e| *e == left(a.id(), LeaveCause::Left)).await;
     let joined = b.expect(|e| matches!(e, StateEvent::UserJoined(_))).await;
     assert!(
         matches!(joined, StateEvent::UserJoined(u) if u.id == a.id() && u.nickname == "Айдин-2")
@@ -590,16 +591,20 @@ async fn revisions_have_no_gaps_and_a_snapshot_matches_them() {
     assert_eq!((snap.users[1].channel, snap.users[1].muted), (RAID, true));
 }
 
+fn left(user: u32, cause: LeaveCause) -> StateEvent {
+    StateEvent::UserLeft { user, cause }
+}
+
 fn claim(token: &str) -> Request {
-    Request::ClaimAdmin {
-        token: AdminToken(token.into()),
+    Request::ClaimOwner {
+        token: OwnerToken(token.into()),
     }
 }
 
 #[tokio::test]
-async fn only_administrators_manage_channels() {
+async fn only_roles_that_allow_it_manage_channels() {
     let mut store = Store::open_in_memory().unwrap();
-    let token = store.new_admin_token(Duration::from_secs(60)).unwrap();
+    let token = store.new_owner_token(Duration::from_secs(60)).unwrap();
     let s = start_with(config(), store);
     let mut a = join(&s, "a").await;
     let mut b = join(&s, "b").await;
@@ -621,7 +626,10 @@ async fn only_administrators_manage_channels() {
     let user = a.id();
     assert_eq!(
         b.state().await,
-        Some(StateEvent::UserAdmin { user, admin: true })
+        Some(StateEvent::UserRole {
+            user,
+            role: Role::Owner
+        })
     );
     let used = b.ask(4, claim(&token)).await.1;
     assert_eq!(used, Err(ErrorCode::InvalidToken));
@@ -663,12 +671,12 @@ async fn only_administrators_manage_channels() {
 
     let c = join(&s, "c").await;
     assert_eq!(c.welcome.channels.len(), 2);
-    let flags: Vec<_> = c.welcome.users.iter().map(|u| u.admin).collect();
-    assert_eq!(flags, [true, false, false]);
+    let roles: Vec<_> = c.welcome.users.iter().map(|u| u.role).collect();
+    assert_eq!(roles, [Role::Owner, Role::Member, Role::Member]);
 }
 
 #[tokio::test]
-async fn channels_and_administrators_survive_a_restart() {
+async fn channels_and_roles_survive_a_restart() {
     let dir = std::env::temp_dir().join(format!("teamsay-relay-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("t.db");
@@ -679,7 +687,7 @@ async fn channels_and_administrators_survive_a_restart() {
         // As the command line does: a second connection to the live database.
         let token = Store::open(&path)
             .unwrap()
-            .new_admin_token(Duration::from_secs(60))
+            .new_owner_token(Duration::from_secs(60))
             .unwrap();
         let mut a = join_as(&s, "a", &key).await;
         assert_eq!(a.ask(1, claim(&token)).await.1, Ok(()));
@@ -695,7 +703,199 @@ async fn channels_and_administrators_survive_a_restart() {
     let names: Vec<_> = a.welcome.channels.iter().map(|c| c.name.as_str()).collect();
     assert_eq!(names, ["Босс"]);
     assert_eq!(
-        (a.welcome.users[0].admin, a.welcome.users[0].channel),
-        (true, RAID)
+        (a.welcome.users[0].role, a.welcome.users[0].channel),
+        (Role::Owner, RAID)
     );
+}
+
+/// A server with an owner who has just connected.
+async fn owned() -> (Server, Client) {
+    let mut store = Store::open_in_memory().unwrap();
+    let token = store.new_owner_token(Duration::from_secs(60)).unwrap();
+    let s = start_with(config(), store);
+    let mut owner = join(&s, "owner").await;
+    assert_eq!(owner.ask(1, claim(&token)).await.1, Ok(()));
+    (s, owner)
+}
+
+/// The code and reason with which the server closed the connection.
+async fn closed(c: &Client) -> (u32, String) {
+    let e = tokio::time::timeout(Duration::from_secs(1), c.conn.closed())
+        .await
+        .expect("connection stays open");
+    match e {
+        ConnectionError::ApplicationClosed(c) => (
+            u32::try_from(c.error_code.into_inner()).unwrap(),
+            String::from_utf8(c.reason.to_vec()).unwrap(),
+        ),
+        e => panic!("unexpected {e:?}"),
+    }
+}
+
+#[tokio::test]
+async fn roles_are_given_from_above_only() {
+    let (s, mut owner) = owned().await;
+    let mut a = join(&s, "a").await;
+    let mut b = join(&s, "b").await;
+    let set = |user, role| Request::SetRole { user, role };
+    for role in [Role::Moderator, Role::Admin, Role::Owner] {
+        let r = a.ask(1, set(a.id(), role)).await.1;
+        assert_eq!(r, Err(ErrorCode::Forbidden), "{role:?} for oneself");
+    }
+
+    let give = owner.ask(2, set(a.id(), Role::Admin)).await.1;
+    assert_eq!(give, Ok(()));
+    let user = a.id();
+    let role = Role::Admin;
+    b.expect(|e| *e == StateEvent::UserRole { user, role })
+        .await;
+    for (user, role) in [(b.id(), Role::Admin), (owner.id(), Role::Member)] {
+        assert_eq!(a.ask(2, set(user, role)).await.1, Err(ErrorCode::Forbidden));
+    }
+    assert_eq!(a.ask(3, set(b.id(), Role::Moderator)).await.1, Ok(()));
+
+    // Ownership is handed over; the previous owner keeps an administrator's rights.
+    assert_eq!(owner.ask(3, set(a.id(), Role::Owner)).await.1, Ok(()));
+    let back = owner.ask(4, set(a.id(), Role::Member)).await.1;
+    assert_eq!(back, Err(ErrorCode::Forbidden));
+    let c = join(&s, "c").await;
+    let roles: Vec<_> = c.welcome.users.iter().map(|u| u.role).collect();
+    let want = [Role::Admin, Role::Owner, Role::Moderator, Role::Member];
+    assert_eq!(roles, want);
+}
+
+#[tokio::test]
+async fn a_server_mute_silences_and_survives_a_reconnect() {
+    let (s, mut owner) = owned().await;
+    let key = ClientKey::ephemeral().unwrap();
+    let mut a = join_as(&s, "a", &key).await;
+    let user = a.id();
+    let mute = |muted| Request::SetServerMute { user, muted };
+    let own = a.ask(1, mute(true)).await.1;
+    assert_eq!(own, Err(ErrorCode::Forbidden));
+
+    assert_eq!(owner.ask(2, mute(true)).await.1, Ok(()));
+    a.expect(|e| *e == StateEvent::UserServerMuted { user, muted: true })
+        .await;
+    // Neither the user's own state nor a new session lifts it.
+    let (muted, deafened) = (false, false);
+    let state = a.ask(2, Request::SetState { muted, deafened }).await.1;
+    assert_eq!(state, Ok(()));
+    a.conn.send_datagram(voice(1)).unwrap();
+    assert_eq!(recv(&owner.conn).await, None);
+    let lift = a.ask(3, mute(false)).await.1;
+    assert_eq!(lift, Err(ErrorCode::Forbidden));
+    drop(a);
+    let a = join_as(&s, "a", &key).await;
+    assert!(
+        a.welcome
+            .users
+            .iter()
+            .any(|u| u.id == user && u.server_muted)
+    );
+    a.conn.send_datagram(voice(2)).unwrap();
+    assert_eq!(recv(&owner.conn).await, None);
+
+    assert_eq!(owner.ask(3, mute(false)).await.1, Ok(()));
+    a.conn.send_datagram(voice(3)).unwrap();
+    assert_eq!(recv(&owner.conn).await, Some((user, 3)));
+}
+
+#[tokio::test]
+async fn a_kicked_user_is_told_why_and_may_return() {
+    let (s, mut owner) = owned().await;
+    let key = ClientKey::ephemeral().unwrap();
+    let mut a = join_as(&s, "a", &key).await;
+    let b = join(&s, "b").await;
+    let kick = |user| Request::Kick {
+        user,
+        reason: " шум ".into(),
+    };
+    let r = a.ask(1, kick(b.id())).await.1;
+    assert_eq!(r, Err(ErrorCode::Forbidden));
+    let r = owner.ask(2, kick(owner.id())).await.1;
+    assert_eq!(r, Err(ErrorCode::Forbidden));
+    let r = owner.ask(3, kick(99)).await.1;
+    assert_eq!(r, Err(ErrorCode::UnknownUser));
+
+    let (events, r) = owner.ask(4, kick(a.id())).await;
+    assert_eq!(r, Ok(()));
+    assert!(
+        events
+            .iter()
+            .any(|m| matches!(m, ServerMsg::Event { event, .. }
+        if *event == left(a.id(), LeaveCause::Kicked)))
+    );
+    assert_eq!(closed(&a).await, (CLOSE_KICKED, "шум".into()));
+    wait_peers(&s, 2).await;
+    // Announced once: the ending of the old connection adds nothing.
+    assert_eq!(owner.state().await, None);
+    let again = join_as(&s, "a", &key).await;
+    assert_eq!(again.id(), a.id());
+}
+
+#[tokio::test]
+async fn a_banned_identity_is_refused_until_the_ban_is_lifted() {
+    let (s, mut owner) = owned().await;
+    let key = ClientKey::ephemeral().unwrap();
+    let a = join_as(&s, "a", &key).await;
+    let user = a.id();
+    let ban = Request::Ban {
+        user,
+        minutes: 0,
+        reason: "спам".into(),
+    };
+    let (events, r) = owner.ask(2, ban).await;
+    assert_eq!(r, Ok(()));
+    assert!(
+        events
+            .iter()
+            .any(|m| matches!(m, ServerMsg::Event { event, .. }
+        if *event == left(user, LeaveCause::Banned)))
+    );
+    assert_eq!(closed(&a).await, (CLOSE_BANNED, "спам".into()));
+
+    // Another nickname does not help.
+    let conn = connect(&s).await;
+    match hello(&conn, "другой", &key).await {
+        Err(TransportError::Refused(r)) => assert_eq!(r, RefuseReason::Banned { until: 0 }),
+        r => panic!("expected a refusal, got {:?}", r.map(|v| v.2)),
+    }
+    let (before, r) = owner.ask(3, Request::ListBans { before: 0 }).await;
+    assert_eq!(r, Ok(()));
+    let bans = before.iter().find_map(|m| match m {
+        ServerMsg::Bans { bans, .. } => Some(bans),
+        _ => None,
+    });
+    let bans = bans.expect("the list precedes the reply");
+    assert_eq!((bans[0].user, &*bans[0].reason), (user, "спам"));
+
+    assert_eq!(owner.ask(4, Request::Unban { user }).await.1, Ok(()));
+    assert_eq!(join_as(&s, "a", &key).await.id(), user);
+
+    let (before, _) = owner.ask(5, Request::ListAudit { before: 0 }).await;
+    let log = before.iter().find_map(|m| match m {
+        ServerMsg::Audit { entries, .. } => Some(entries),
+        _ => None,
+    });
+    let log: Vec<_> = log.expect("the log").iter().map(|e| e.action).collect();
+    let want = [
+        AuditAction::Unbanned,
+        AuditAction::Banned,
+        AuditAction::OwnerClaimed,
+    ];
+    assert_eq!(log, want);
+}
+
+#[tokio::test]
+async fn members_see_neither_bans_nor_the_audit_log() {
+    let s = start(config());
+    let mut a = join(&s, "a").await;
+    for r in [
+        Request::ListBans { before: 0 },
+        Request::ListAudit { before: 0 },
+        Request::Unban { user: 1 },
+    ] {
+        assert_eq!(a.ask(1, r).await, (vec![], Err(ErrorCode::Forbidden)));
+    }
 }

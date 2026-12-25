@@ -13,11 +13,14 @@ use egui::{
 };
 use egui_phosphor::fill as icon;
 use teamsay_protocol::control::{
-    AdminToken, Channel, ChatTarget, ErrorCode, MAX_CHANNEL_NAME_CHARS, Request, StateEvent, User,
-    validate_chat, validate_name, validate_nickname,
+    Channel, ChatTarget, ErrorCode, LeaveCause, MAX_CHANNEL_NAME_CHARS, OwnerToken, Request,
+    StateEvent, User, validate_chat, validate_name, validate_nickname,
+};
+use teamsay_protocol::moderation::{
+    AuditAction, AuditEntry, Ban, PAGE_SIZE, Permission, Role, validate_reason,
 };
 use teamsay_session::audio::{Audio, AudioSettings, Shared};
-use teamsay_session::link::{Event, Link, Replaced, RequestError, Wake, server_key};
+use teamsay_session::link::{Event, Link, Removed, Replaced, RequestError, Wake, server_key};
 use teamsay_session::ptt::PttKey;
 use teamsay_transport::{Fingerprint, Trust};
 
@@ -75,9 +78,20 @@ struct Online {
 }
 
 impl Online {
-    /// Whether to offer channel management; the server checks again.
-    fn admin(&self) -> bool {
-        self.reconnecting.is_none() && self.users.get(&self.me).is_some_and(|u| u.admin)
+    /// The role whose rights to offer in the interface; the server checks again.
+    fn role(&self) -> Role {
+        match self.users.get(&self.me) {
+            Some(u) if self.reconnecting.is_none() => u.role,
+            _ => Role::Member,
+        }
+    }
+
+    fn can(&self, p: Permission) -> bool {
+        self.role().can(p)
+    }
+
+    fn server_muted(&self) -> bool {
+        self.users.get(&self.me).is_some_and(|u| u.server_muted)
     }
 
     fn my_channel(&self) -> u32 {
@@ -153,10 +167,78 @@ struct SettingsForm {
 /// A window about one administrative action.
 #[derive(Clone)]
 enum AdminDialog {
-    Create { name: String },
-    Rename { channel: u32, name: String },
-    Delete { channel: u32, name: String },
-    Claim { token: String },
+    Create {
+        name: String,
+    },
+    Rename {
+        channel: u32,
+        name: String,
+    },
+    Delete {
+        channel: u32,
+        name: String,
+    },
+    Claim {
+        token: String,
+    },
+    Kick {
+        user: u32,
+        name: String,
+        reason: String,
+    },
+    /// `minutes` 0: forever.
+    Ban {
+        user: u32,
+        name: String,
+        reason: String,
+        minutes: u32,
+    },
+    Transfer {
+        user: u32,
+        name: String,
+    },
+}
+
+/// Ban durations offered, in minutes; 0: forever.
+const BAN_MINUTES: [(u32, &str); 5] = [
+    (60, "1 час"),
+    (24 * 60, "1 день"),
+    (7 * 24 * 60, "7 дней"),
+    (30 * 24 * 60, "30 дней"),
+    (0, "навсегда"),
+];
+
+/// A window with a list from the server, loaded page by page.
+enum ListWindow {
+    Bans(Pages<Ban>),
+    Audit(Pages<AuditEntry>),
+}
+
+struct Pages<T> {
+    /// `None` until the first page arrives.
+    items: Option<Vec<T>>,
+    /// The last page was full: there may be another.
+    more: bool,
+}
+
+impl<T> Default for Pages<T> {
+    fn default() -> Self {
+        Self {
+            items: None,
+            more: false,
+        }
+    }
+}
+
+impl<T> Pages<T> {
+    /// `before` 0 starts the list anew.
+    fn add(&mut self, before: u32, page: Vec<T>) {
+        self.more = page.len() == PAGE_SIZE;
+        match &mut self.items {
+            Some(items) if before != 0 => items.extend(page),
+            items => *items = Some(page),
+        }
+    }
 }
 
 /// Something the user asked for; applied after drawing to keep borrows simple.
@@ -173,6 +255,10 @@ enum Action {
     Select(Selected),
     SendChat,
     OpenAdmin(AdminDialog),
+    /// To the server as is.
+    Ask(Request),
+    OpenBans,
+    OpenAudit,
 }
 
 pub struct App {
@@ -198,10 +284,15 @@ pub struct App {
     known: KnownServers,
     cert_changed: Option<CertChanged>,
     admin_dialog: Option<AdminDialog>,
+    list_window: Option<ListWindow>,
 }
 
 impl App {
     pub fn new(wake: Wake) -> Self {
+        Self::with(Config::load(), KnownServers::load(), wake)
+    }
+
+    fn with(cfg: Config, known: KnownServers, wake: Wake) -> Self {
         // One worker: the network task does little work per packet.
         let rt = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(1)
@@ -209,7 +300,6 @@ impl App {
             .enable_all()
             .build()
             .expect("tokio runtime");
-        let cfg = Config::load();
         let shared = Shared::default();
         shared.gate.muted.store(cfg.muted, Ordering::Relaxed);
         shared
@@ -231,9 +321,10 @@ impl App {
             settings: None,
             actions: Vec::new(),
             identity: None,
-            known: KnownServers::load(),
+            known,
             cert_changed: None,
             admin_dialog: None,
+            list_window: None,
         }
     }
 
@@ -399,10 +490,12 @@ impl App {
             channels: w.channels,
             users,
         }));
+        self.sync_gate();
     }
 
     fn disconnect(&mut self, log: bool) {
         self.admin_dialog = None;
+        self.list_window = None;
         let was = std::mem::replace(&mut self.conn, Conn::Idle);
         if let Conn::Online(o) = was {
             let o = *o;
@@ -418,6 +511,7 @@ impl App {
                 self.info("Отключено".into());
             }
             self.title = "Team Say".into();
+            self.sync_gate();
         }
     }
 
@@ -444,6 +538,13 @@ impl App {
                 self.error(format!("Звук не запущен: {e:#}"));
             }
         }
+    }
+
+    /// Opens or closes the microphone: the user's own choice or a moderator's. The
+    /// server drops the voice of a muted user anyway.
+    fn sync_gate(&self) {
+        let muted = self.cfg.muted || self.online().is_some_and(Online::server_muted);
+        self.shared.gate.muted.store(muted, Ordering::Relaxed);
     }
 
     fn send_state(&self) {
@@ -515,7 +616,23 @@ impl App {
                     };
                     self.push(chat_tab(target), Kind::Chat, Some(nick), text);
                 }
+                Event::Bans { before, bans } => {
+                    if let Some(ListWindow::Bans(p)) = &mut self.list_window {
+                        p.add(before, bans);
+                    }
+                }
+                Event::Audit { before, entries } => {
+                    if let Some(ListWindow::Audit(p)) = &mut self.list_window {
+                        p.add(before, entries);
+                    }
+                }
                 Event::RequestFailed { request, error } => {
+                    if matches!(
+                        request,
+                        Request::ListBans { before: 0 } | Request::ListAudit { before: 0 }
+                    ) {
+                        self.list_window = None;
+                    }
                     let tab = match &request {
                         Request::Chat { target, .. } => chat_tab(*target),
                         _ => Tab::Server,
@@ -574,6 +691,7 @@ impl App {
         if gone {
             self.selected = Selected::Server;
         }
+        self.sync_gate();
     }
 
     fn apply(&mut self, e: StateEvent) {
@@ -601,15 +719,25 @@ impl App {
                 }
                 t
             }
-            StateEvent::UserAdmin { user, admin } => {
+            StateEvent::UserRole { user, role } => {
                 if let Some(u) = o.users.get_mut(&user) {
-                    u.admin = admin;
+                    u.role = role;
                 }
-                match (user == o.me, admin) {
-                    (true, true) => "Вы стали администратором сервера".into(),
-                    (true, false) => "Вы больше не администратор сервера".into(),
-                    (false, true) => format!("{} — теперь администратор", o.nick(user)),
-                    (false, false) => format!("{} — больше не администратор", o.nick(user)),
+                if user == o.me {
+                    format!("Ваша роль теперь: {}", role_name(role))
+                } else {
+                    format!("{}: новая роль — {}", o.nick(user), role_name(role))
+                }
+            }
+            StateEvent::UserServerMuted { user, muted } => {
+                if let Some(u) = o.users.get_mut(&user) {
+                    u.server_muted = muted;
+                }
+                match (user == o.me, muted) {
+                    (true, true) => "Модератор заглушил вас: вас никто не слышит".into(),
+                    (true, false) => "Модератор вернул вам голос".into(),
+                    (false, true) => format!("{} заглушён модератором", o.nick(user)),
+                    (false, false) => format!("{} снова может говорить", o.nick(user)),
                 }
             }
             StateEvent::UserJoined(u) => {
@@ -617,8 +745,13 @@ impl App {
                 o.users.insert(u.id, u);
                 t
             }
-            StateEvent::UserLeft { user } => {
-                let t = format!("{} отключился", o.nick(user));
+            StateEvent::UserLeft { user, cause } => {
+                let what = match cause {
+                    LeaveCause::Left => "отключился",
+                    LeaveCause::Kicked => "отключён модератором",
+                    LeaveCause::Banned => "забанен",
+                };
+                let t = format!("{} {what}", o.nick(user));
                 o.users.remove(&user);
                 if self.selected == Selected::User(user) {
                     self.selected = Selected::Server;
@@ -648,6 +781,7 @@ impl App {
                 return;
             }
         };
+        self.sync_gate();
         self.info(text);
     }
 
@@ -675,10 +809,7 @@ impl App {
                 }
                 Action::ToggleMute => {
                     self.cfg.muted = !self.cfg.muted;
-                    self.shared
-                        .gate
-                        .muted
-                        .store(self.cfg.muted, Ordering::Relaxed);
+                    self.sync_gate();
                     self.send_state();
                     self.save_config();
                 }
@@ -709,6 +840,21 @@ impl App {
                 }
                 Action::Select(s) => self.selected = s,
                 Action::OpenAdmin(d) => self.admin_dialog = Some(d),
+                Action::Ask(r) => {
+                    if let Some(o) = self.online() {
+                        o.link.send(r);
+                    }
+                }
+                Action::OpenBans => {
+                    self.list_window = Some(ListWindow::Bans(Pages::default()));
+                    self.actions
+                        .push(Action::Ask(Request::ListBans { before: 0 }));
+                }
+                Action::OpenAudit => {
+                    self.list_window = Some(ListWindow::Audit(Pages::default()));
+                    self.actions
+                        .push(Action::Ask(Request::ListAudit { before: 0 }));
+                }
                 Action::SendChat => {
                     let target = match self.tab {
                         Tab::Server => ChatTarget::Server,
@@ -826,7 +972,14 @@ fn request_error(request: &Request, error: RequestError) -> String {
         Request::CreateChannel { .. } => "Канал не создан",
         Request::RenameChannel { .. } => "Канал не переименован",
         Request::DeleteChannel { .. } => "Канал не удалён",
-        Request::ClaimAdmin { .. } => "Права администратора не получены",
+        Request::ClaimOwner { .. } => "Права владельца не получены",
+        Request::SetRole { .. } => "Роль не изменена",
+        Request::SetServerMute { .. } => "Голос участника не изменён",
+        Request::Kick { .. } => "Участник не отключён",
+        Request::Ban { .. } => "Участник не забанен",
+        Request::Unban { .. } => "Бан не снят",
+        Request::ListBans { .. } => "Не удалось получить список банов",
+        Request::ListAudit { .. } => "Не удалось получить журнал",
     };
     let RequestError::Refused(code) = error else {
         return format!("{what}: нет связи с сервером");
@@ -835,13 +988,14 @@ fn request_error(request: &Request, error: RequestError) -> String {
         ErrorCode::RateLimited => "слишком много запросов, повторите через секунду",
         ErrorCode::UnknownChannel => "такого канала нет",
         ErrorCode::InvalidText => "недопустимый текст",
-        ErrorCode::Forbidden => "нужны права администратора",
+        ErrorCode::Forbidden => "недостаточно прав",
         ErrorCode::InvalidName => "недопустимое название",
         ErrorCode::NameTaken => "канал с таким названием уже есть",
         ErrorCode::LastChannel => "это последний канал",
         ErrorCode::TooManyChannels => "на сервере слишком много каналов",
         ErrorCode::InvalidToken => "токен неверный, уже использован или истёк",
         ErrorCode::ServerError => "внутренняя ошибка сервера",
+        ErrorCode::UnknownUser => "такого участника нет в сети",
     };
     format!("{what}: {why}")
 }
@@ -852,7 +1006,26 @@ fn connect_error(e: &anyhow::Error) -> String {
     if e.is::<Replaced>() {
         return "вы подключились к этому серверу с другого клиента".into();
     }
+    if let Some(r) = e.downcast_ref::<Removed>() {
+        let what = if r.banned {
+            "вас забанили"
+        } else {
+            "вас отключил модератор"
+        };
+        return if r.reason.is_empty() {
+            what.into()
+        } else {
+            format!("{what}, причина: {}", r.reason)
+        };
+    }
     match e.downcast_ref::<T>() {
+        Some(T::Refused(R::Banned { until: 0 })) => "вы забанены на этом сервере".into(),
+        Some(T::Refused(R::Banned { until })) => {
+            format!(
+                "вы забанены на этом сервере, осталось {}",
+                time_left(*until)
+            )
+        }
         Some(T::Refused(R::NicknameTaken)) => "этот ник уже занят".into(),
         Some(T::Refused(R::NicknameInvalid)) => "недопустимый ник".into(),
         Some(T::Refused(R::ServerFull)) => "сервер заполнен".into(),
@@ -893,6 +1066,7 @@ impl App {
         self.connect_dialog(ui.ctx(), root);
         self.settings_dialog(ui.ctx(), root);
         self.cert_changed_dialog(ui.ctx(), root);
+        self.list_dialog(ui.ctx(), root);
         self.admin_dialog(ui.ctx(), root);
         self.run_actions();
     }
@@ -904,7 +1078,7 @@ impl App {
         let bookmarks = self.cfg.bookmarks.clone();
         let can_claim = self
             .online()
-            .is_some_and(|o| o.reconnecting.is_none() && !o.admin());
+            .is_some_and(|o| o.reconnecting.is_none() && o.role() != Role::Owner);
         let (muted, deafened) = (self.cfg.muted, self.cfg.deafened);
         let mut act = Vec::new();
         Panel::top("menu")
@@ -963,7 +1137,7 @@ impl App {
                         }
                         ui.separator();
                         if ui
-                            .add_enabled(can_claim, Button::new("Стать администратором…"))
+                            .add_enabled(can_claim, Button::new("Стать владельцем…"))
                             .clicked()
                         {
                             act.push(Action::OpenAdmin(AdminDialog::Claim {
@@ -1100,6 +1274,7 @@ impl App {
         let audio_ok = self.online().is_none_or(|o| o.audio.is_some());
         let ptt = self.cfg.ptt.clone();
         let muted = self.cfg.muted;
+        let server_muted = self.online().is_some_and(Online::server_muted);
         Panel::bottom("status")
             .resizable(false)
             .exact_size(30.0)
@@ -1130,6 +1305,8 @@ impl App {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let (g, color, text) = if !audio_ok {
                             (icon::WARNING, c::ORANGE, "Звук не запущен".to_owned())
+                        } else if server_muted {
+                            (icon::PROHIBIT, c::RED, "Вас заглушил модератор".to_owned())
                         } else if muted {
                             (
                                 icon::MICROPHONE_SLASH,
@@ -1316,7 +1493,7 @@ impl App {
                         .font(bold(22.0))
                         .color(c::TEXT_STRONG),
                 );
-                if o.admin() {
+                if o.can(Permission::ChannelCreate) {
                     ui.add_space(8.0);
                     if widgets::primary_button(ui, icon::PLUS, "Создать канал…").clicked()
                     {
@@ -1325,6 +1502,7 @@ impl App {
                         }));
                     }
                 }
+                ui.horizontal(|ui| server_buttons(ui, o, act));
                 ui.add_space(8.0);
                 kv(ui, "Адрес", &o.address);
                 kv(
@@ -1342,6 +1520,9 @@ impl App {
                 kv(ui, "В сети", &o.users.len().to_string());
                 kv(ui, "Каналов", &o.channels.len().to_string());
                 kv(ui, "Вы", &o.nick(o.me));
+                if let Some(u) = o.users.get(&o.me) {
+                    kv(ui, "Ваша роль", role_name(u.role));
+                }
                 if let Some(a) = &o.audio {
                     ui.add_space(8.0);
                     ui.label(secondary("Звук"));
@@ -1377,10 +1558,8 @@ impl App {
                 {
                     act.push(Action::Join(id));
                 }
-                if o.admin() {
-                    ui.add_space(8.0);
-                    channel_admin_buttons(ui, o, id, act);
-                }
+                ui.add_space(8.0);
+                channel_admin_buttons(ui, o, id, act);
             }
             Selected::User(id) => {
                 let Some(u) = o.users.get(&id) else {
@@ -1397,15 +1576,19 @@ impl App {
                 if id == o.me {
                     ui.label(secondary("это вы"));
                 }
-                if u.admin {
-                    ui.label(secondary("администратор"));
-                }
                 ui.add_space(8.0);
+                if can_manage(o, u) {
+                    ui.horizontal_wrapped(|ui| user_buttons(ui, o, u, act));
+                    ui.add_space(8.0);
+                }
+                kv(ui, "Роль", role_name(u.role));
                 kv(ui, "Канал", o.channel_name(u.channel));
                 kv(
                     ui,
                     "Микрофон",
-                    if u.muted {
+                    if u.server_muted {
+                        "заглушён модератором"
+                    } else if u.muted {
                         "выключен"
                     } else {
                         "включён"
@@ -1518,7 +1701,7 @@ impl App {
         if r.clicked() {
             act.push(Action::Select(Selected::Server));
         }
-        if o.admin() {
+        if o.can(Permission::ChannelCreate) {
             r.context_menu(|ui| {
                 if ui.button("Создать канал…").clicked() {
                     act.push(Action::OpenAdmin(AdminDialog::Create {
@@ -1526,6 +1709,7 @@ impl App {
                     }));
                     ui.close();
                 }
+                server_buttons(ui, o, act);
             });
         }
         let mine = o.my_channel();
@@ -1562,10 +1746,7 @@ impl App {
                         act.push(Action::Join(ch.id));
                         ui.close();
                     }
-                    if o.admin() {
-                        ui.separator();
-                        channel_admin_buttons(ui, o, ch.id, act);
-                    }
+                    channel_admin_buttons(ui, o, ch.id, act);
                 });
             for u in users {
                 let talking = self.speaking(o, u);
@@ -1579,9 +1760,13 @@ impl App {
                         ui.label(secondary("(вы)"));
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if u.admin {
-                            ui.label(glyph(icon::CROWN_SIMPLE, 14.0, c::ORANGE))
-                                .on_hover_text("Администратор");
+                        if let Some((g, color)) = role_icon(u.role) {
+                            ui.label(glyph(g, 14.0, color))
+                                .on_hover_text(role_name(u.role));
+                        }
+                        if u.server_muted {
+                            ui.label(glyph(icon::PROHIBIT, 14.0, c::RED))
+                                .on_hover_text("Заглушён модератором");
                         }
                         if u.deafened {
                             ui.label(glyph(icon::SPEAKER_SLASH, 14.0, c::RED));
@@ -1593,6 +1778,9 @@ impl App {
                 });
                 if r.clicked() {
                     act.push(Action::Select(Selected::User(u.id)));
+                }
+                if can_manage(o, u) {
+                    r.context_menu(|ui| user_buttons(ui, o, u, act));
                 }
             }
         }
@@ -1703,7 +1891,10 @@ impl App {
                 AdminDialog::Create { .. } => ("Новый канал", "Создать"),
                 AdminDialog::Rename { .. } => ("Переименовать канал", "Сохранить"),
                 AdminDialog::Delete { .. } => ("Удалить канал", "Удалить"),
-                AdminDialog::Claim { .. } => ("Стать администратором", "Подтвердить"),
+                AdminDialog::Claim { .. } => ("Стать владельцем", "Подтвердить"),
+                AdminDialog::Kick { .. } => ("Отключить от сервера", "Отключить"),
+                AdminDialog::Ban { .. } => ("Забанить", "Забанить"),
+                AdminDialog::Transfer { .. } => ("Передать сервер", "Передать"),
             };
             ui.label(
                 RichText::new(heading)
@@ -1723,7 +1914,36 @@ impl App {
                 AdminDialog::Claim { token } => {
                     field(ui, "Одноразовый токен", token, "32 символа");
                     ui.label(secondary(
-                        "Токен выдаёт владелец сервера: teamsay-server admin-token",
+                        "Токен печатает команда на сервере: teamsay-server owner-token. \
+                         Прежний владелец станет администратором.",
+                    ));
+                }
+                AdminDialog::Kick { name, reason, .. } => {
+                    ui.label(format!("«{name}» сможет подключиться снова."));
+                    ui.add_space(6.0);
+                    field(ui, "Причина (необязательно)", reason, "её увидит участник");
+                }
+                AdminDialog::Ban {
+                    name,
+                    reason,
+                    minutes,
+                    ..
+                } => {
+                    ui.label(format!("«{name}» не сможет подключиться."));
+                    ui.add_space(6.0);
+                    ui.label(secondary("Срок"));
+                    ui.horizontal_wrapped(|ui| {
+                        for (m, label) in BAN_MINUTES {
+                            ui.radio_value(minutes, m, label);
+                        }
+                    });
+                    ui.add_space(4.0);
+                    field(ui, "Причина (необязательно)", reason, "её увидит участник");
+                }
+                AdminDialog::Transfer { name, .. } => {
+                    ui.label(format!(
+                        "Владельцем станет «{name}», а вы — администратором. Вернуть сервер \
+                         сможет только новый владелец или команда на сервере."
                     ));
                 }
             }
@@ -1734,8 +1954,10 @@ impl App {
                 });
                 cancel = ui.button("Отмена").clicked();
             });
-            // Deleting needs a click.
-            if !matches!(d, AdminDialog::Delete { .. }) && ui.input(|i| i.key_pressed(Key::Enter)) {
+            // What cannot be undone needs a click.
+            if !matches!(d, AdminDialog::Delete { .. } | AdminDialog::Transfer { .. })
+                && ui.input(|i| i.key_pressed(Key::Enter))
+            {
                 submit = true;
             }
         });
@@ -1754,10 +1976,27 @@ impl App {
             AdminDialog::Delete { channel, .. } => Some(Request::DeleteChannel { channel }),
             AdminDialog::Claim { token } => {
                 let token = token.trim().to_owned();
-                (!token.is_empty()).then_some(Request::ClaimAdmin {
-                    token: AdminToken(token),
+                (!token.is_empty()).then_some(Request::ClaimOwner {
+                    token: OwnerToken(token),
                 })
             }
+            AdminDialog::Kick { user, reason, .. } => {
+                validate_reason(&reason).map(|reason| Request::Kick { user, reason })
+            }
+            AdminDialog::Ban {
+                user,
+                reason,
+                minutes,
+                ..
+            } => validate_reason(&reason).map(|reason| Request::Ban {
+                user,
+                minutes,
+                reason,
+            }),
+            AdminDialog::Transfer { user, .. } => Some(Request::SetRole {
+                user,
+                role: Role::Owner,
+            }),
         };
         // Not valid yet: the window stays open.
         let Some(request) = request else {
@@ -1767,6 +2006,50 @@ impl App {
         if let Some(o) = self.online() {
             o.link.send(request);
         }
+    }
+
+    /// Bans or the audit log.
+    fn list_dialog(&mut self, ctx: &egui::Context, root: egui::Id) {
+        let Some(w) = &self.list_window else {
+            return;
+        };
+        let mut act = Vec::new();
+        let mut close = false;
+        let r = Modal::new(root.with("list")).show(ctx, |ui| {
+            ui.set_width(560.0);
+            let heading = match w {
+                ListWindow::Bans(_) => "Баны",
+                ListWindow::Audit(_) => "Журнал действий",
+            };
+            ui.label(
+                RichText::new(heading)
+                    .font(bold(22.0))
+                    .color(c::TEXT_STRONG),
+            );
+            ui.add_space(8.0);
+            ScrollArea::vertical()
+                .max_height(380.0)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 4.0;
+                    let next = match w {
+                        ListWindow::Bans(p) => pages(ui, p, "Банов нет", |ui, b| {
+                            ban_row(ui, b, &mut act);
+                        })
+                        .map(|b| Request::ListBans { before: b.id }),
+                        ListWindow::Audit(p) => pages(ui, p, "Действий пока не было", audit_row)
+                            .map(|e| Request::ListAudit { before: e.id }),
+                    };
+                    act.extend(next.map(Action::Ask));
+                });
+            ui.add_space(10.0);
+            close = ui.button("Закрыть").clicked();
+        });
+        // A window opened on top gets the Esc key.
+        if close || (r.should_close() && self.admin_dialog.is_none()) {
+            self.list_window = None;
+        }
+        self.actions.extend(act);
     }
 
     /// Blocks the connection and explains; only an explicit choice trusts the new
@@ -1936,17 +2219,237 @@ impl App {
 
 fn channel_admin_buttons(ui: &mut Ui, o: &Online, channel: u32, act: &mut Vec<Action>) {
     let name = o.channel_name(channel).to_owned();
-    if ui.button("Переименовать…").clicked() {
+    if o.can(Permission::ChannelEdit) && ui.button("Переименовать…").clicked() {
         act.push(Action::OpenAdmin(AdminDialog::Rename {
             channel,
             name: name.clone(),
         }));
         ui.close();
     }
-    let last = o.channels.len() == 1;
-    if ui.add_enabled(!last, Button::new("Удалить…")).clicked() {
-        act.push(Action::OpenAdmin(AdminDialog::Delete { channel, name }));
+    if o.can(Permission::ChannelDelete) {
+        let last = o.channels.len() == 1;
+        if ui.add_enabled(!last, Button::new("Удалить…")).clicked() {
+            act.push(Action::OpenAdmin(AdminDialog::Delete { channel, name }));
+            ui.close();
+        }
+    }
+}
+
+fn server_buttons(ui: &mut Ui, o: &Online, act: &mut Vec<Action>) {
+    if o.can(Permission::UserBan) && ui.button("Баны…").clicked() {
+        act.push(Action::OpenBans);
         ui.close();
+    }
+    if o.can(Permission::AuditRead) && ui.button("Журнал…").clicked() {
+        act.push(Action::OpenAudit);
+        ui.close();
+    }
+}
+
+/// Whether [`user_buttons`] has any button for `u`: the least a role can do to others
+/// is muting.
+fn can_manage(o: &Online, u: &User) -> bool {
+    o.role().can_over(Permission::UserMute, u.role)
+}
+
+fn user_buttons(ui: &mut Ui, o: &Online, u: &User, act: &mut Vec<Action>) {
+    if !can_manage(o, u) {
+        return;
+    }
+    let (me, user) = (o.role(), u.id);
+    let name = || u.nickname.clone();
+    let mut add = |ui: &mut Ui, label: &str, action: &dyn Fn() -> Action| {
+        if ui.button(label).clicked() {
+            act.push(action());
+            ui.close();
+        }
+    };
+    let mute = if u.server_muted {
+        "Вернуть голос"
+    } else {
+        "Заглушить для всех"
+    };
+    add(ui, mute, &|| {
+        Action::Ask(Request::SetServerMute {
+            user,
+            muted: !u.server_muted,
+        })
+    });
+    if me.can_over(Permission::UserKick, u.role) {
+        add(ui, "Отключить…", &|| {
+            Action::OpenAdmin(AdminDialog::Kick {
+                user,
+                name: name(),
+                reason: String::new(),
+            })
+        });
+    }
+    if me.can_over(Permission::UserBan, u.role) {
+        add(ui, "Забанить…", &|| {
+            Action::OpenAdmin(AdminDialog::Ban {
+                user,
+                name: name(),
+                reason: String::new(),
+                minutes: BAN_MINUTES[0].0,
+            })
+        });
+    }
+    for (role, label) in [
+        (Role::Admin, "Сделать администратором"),
+        (Role::Moderator, "Сделать модератором"),
+        (Role::Member, "Сделать участником"),
+    ] {
+        if role != u.role && me.can_assign(u.role, role) {
+            add(ui, label, &|| Action::Ask(Request::SetRole { user, role }));
+        }
+    }
+    if me.can_assign(u.role, Role::Owner) {
+        add(ui, "Передать сервер…", &|| {
+            Action::OpenAdmin(AdminDialog::Transfer { user, name: name() })
+        });
+    }
+}
+
+fn role_name(r: Role) -> &'static str {
+    match r {
+        Role::Member => "участник",
+        Role::Moderator => "модератор",
+        Role::Admin => "администратор",
+        Role::Owner => "владелец",
+    }
+}
+
+fn role_icon(r: Role) -> Option<(&'static str, egui::Color32)> {
+    match r {
+        Role::Member => None,
+        Role::Moderator => Some((icon::SHIELD, c::BLUE)),
+        Role::Admin => Some((icon::SHIELD_STAR, c::ORANGE)),
+        Role::Owner => Some((icon::CROWN_SIMPLE, c::ORANGE)),
+    }
+}
+
+/// Draws the loaded rows; returns the last one if the user asks for more.
+fn pages<'a, T>(
+    ui: &mut Ui,
+    p: &'a Pages<T>,
+    empty: &str,
+    mut row: impl FnMut(&mut Ui, &T),
+) -> Option<&'a T> {
+    let Some(items) = &p.items else {
+        ui.label(secondary("Загрузка…"));
+        return None;
+    };
+    if items.is_empty() {
+        ui.label(secondary(empty));
+    }
+    for i in items {
+        row(ui, i);
+    }
+    if p.more && ui.button("Показать ещё").clicked() {
+        items.last()
+    } else {
+        None
+    }
+}
+
+fn ban_row(ui: &mut Ui, b: &Ban, act: &mut Vec<Action>) {
+    ui.horizontal(|ui| {
+        ui.vertical(|ui| {
+            ui.set_width((ui.available_width() - 130.0).max(100.0));
+            ui.label(title(&b.nickname));
+            let term = match b.until {
+                0 => "навсегда".to_owned(),
+                t => format!("осталось {}", time_left(t)),
+            };
+            let mut text = format!("{term} · забанил {}", b.by);
+            if !b.reason.is_empty() {
+                text += &format!(" · {}", b.reason);
+            }
+            ui.label(secondary(&text));
+        });
+        if ui.button("Снять бан").clicked() {
+            act.push(Action::Ask(Request::Unban { user: b.user }));
+            act.push(Action::Ask(Request::ListBans { before: 0 }));
+        }
+    });
+}
+
+fn audit_row(ui: &mut Ui, e: &AuditEntry) {
+    let actor = match e.actor {
+        0 => "Консоль сервера",
+        _ => &e.actor_name,
+    };
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().interact_size.y = 18.0;
+        ui.label(secondary(&time_ago(e.time)));
+        ui.label(
+            RichText::new(actor)
+                .font(semibold(14.0))
+                .color(c::ACCENT_TEXT),
+        );
+        ui.label(
+            RichText::new(audit_text(e))
+                .font(regular(14.0))
+                .color(c::TEXT),
+        );
+    });
+}
+
+fn audit_text(e: &AuditEntry) -> String {
+    let (target, detail) = (&e.target_name, &e.detail);
+    let because = if detail.is_empty() {
+        String::new()
+    } else {
+        format!(", причина: {detail}")
+    };
+    match e.action {
+        AuditAction::ChannelCreated => format!("создание канала «{target}»"),
+        AuditAction::ChannelRenamed => format!("переименование канала «{target}» в «{detail}»"),
+        AuditAction::ChannelDeleted => format!("удаление канала «{target}»"),
+        AuditAction::RoleChanged => {
+            let role = Role::from_name(detail).map_or(detail.as_str(), |r| role_name(r));
+            format!("роль для {target}: {role}")
+        }
+        AuditAction::OwnerClaimed => "получение прав владельца по токену".into(),
+        AuditAction::Muted => format!("заглушение {target}"),
+        AuditAction::Unmuted => format!("возврат голоса {target}"),
+        AuditAction::Kicked => format!("отключение {target}{because}"),
+        AuditAction::Banned => {
+            let term = match e.minutes {
+                0 => "навсегда".to_owned(),
+                m => format!("на {}", duration(u64::from(m) * 60)),
+            };
+            format!("бан {target} {term}{because}")
+        }
+        AuditAction::Unbanned => format!("снятие бана с {target}"),
+    }
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// Until a Unix time. By this computer's clock, so only roughly.
+fn time_left(until: u64) -> String {
+    duration(until.saturating_sub(unix_now()))
+}
+
+fn time_ago(time: u64) -> String {
+    match unix_now().saturating_sub(time) {
+        0..60 => "только что".into(),
+        s => format!("{} назад", duration(s)),
+    }
+}
+
+/// In the largest whole unit, at least a minute.
+fn duration(seconds: u64) -> String {
+    match seconds / 60 {
+        0 => "1 мин".into(),
+        m @ 1..60 => format!("{m} мин"),
+        m @ 60..1440 => format!("{} ч", m / 60),
+        m => format!("{} дн.", m / 1440),
     }
 }
 
@@ -2015,4 +2518,43 @@ fn device_combo(ui: &mut Ui, label: &str, value: &mut String, names: &[String]) 
             }
         });
     ui.add_space(4.0);
+}
+
+#[cfg(test)]
+#[path = "ui_tests.rs"]
+mod ui_tests;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn durations_use_the_largest_whole_unit() {
+        let got = [0, 59, 60, 3599, 3600, 86_399, 86_400, 30 * 86_400].map(duration);
+        let want = [
+            "1 мин",
+            "1 мин",
+            "1 мин",
+            "59 мин",
+            "1 ч",
+            "23 ч",
+            "1 дн.",
+            "30 дн.",
+        ];
+        assert_eq!(got, want);
+    }
+
+    #[test]
+    fn pages_are_appended_and_the_first_one_starts_anew() {
+        let mut p = Pages::default();
+        p.add(0, vec![1; PAGE_SIZE]);
+        assert!(p.more);
+        p.add(7, vec![2]);
+        assert_eq!(
+            (p.items.as_ref().unwrap().len(), p.more),
+            (PAGE_SIZE + 1, false)
+        );
+        p.add(0, vec![3]);
+        assert_eq!(p.items, Some(vec![3]));
+    }
 }
