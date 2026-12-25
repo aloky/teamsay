@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>TeamSay: voice chat on your own server</title>
-<meta name="description" content="Voice chat for your team. Run the server yourself, connect from Windows or macOS. Free and open source.">
+<meta name="description" content="Voice chat for your team, written in Rust. Run the server yourself, connect from Windows or macOS. Free and open source.">
 <link rel="canonical" href="https://teamsay.novo.kg/">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://teamsay.novo.kg/">
@@ -24,6 +24,7 @@
     <nav aria-label="Sections">
       <a href="#features">Features</a>
       <a href="#memory">Memory</a>
+      <a href="#rust">Rust</a>
       <a href="#client">Client</a>
       <a href="#server">Your server</a>
       <a href="#questions">FAQ</a>
@@ -39,6 +40,7 @@
   <section class="hero wrap">
     <svg class="doodle cord" viewBox="0 0 260 200" aria-hidden="true"><path d="M-10 30C60 22 112 60 100 108 90 148 26 146 26 106 26 62 108 50 142 92 176 134 150 178 122 164 92 148 128 92 214 104"/><path d="M214 92l22 3q9 2 8 10t-10 8l-22-3zM243 101l14 2M243 108l13 2"/></svg>
     <svg class="doodle waves" viewBox="0 0 200 200" aria-hidden="true"><path d="M52 118q14-20 0-42M80 138q28-42 0-84M108 158q44-64 0-126"/><path d="M168 18q3 22 22 25-20 3-23 25-3-22-22-25 20-3 23-25z"/></svg>
+    <p class="made"><a href="#rust"><img src="assets/rust.svg" alt="" width="22" height="22">Written in Rust, open source</a></p>
     <h1>Voice chat that runs on your server</h1>
     <p class="lead">Set up the server on your own machine, share the address with friends and talk. No accounts, no ads, nobody else's servers in between.</p>
     <div class="buttons">
@@ -134,6 +136,22 @@
       </table>
       <p><strong>These numbers are preliminary.</strong> A few short measurements on one computer, not yet during a conversation. Discord also does much more than voice.</p>
       <p>Check it yourself: <a href="https://github.com/aloky/teamsay/blob/main/docs/BENCHMARK.md#check-it-yourself">a small script</a> measures the programs running on your computer in a minute. The <a href="https://github.com/aloky/teamsay/blob/main/docs/BENCHMARK.md">method and all the numbers</a> are on GitHub.</p>
+    </div>
+  </section>
+
+  <section class="wrap" id="rust" aria-labelledby="rust-h">
+    <div class="rust">
+      <div class="rust-top">
+        <img src="assets/rust.svg" alt="" width="120" height="120">
+        <div><h2 id="rust-h">The app and the server, in Rust</h2>
+        <p>No Electron, no browser inside, no graphics driver: TeamSay draws its own window.</p></div>
+      </div>
+      <ul>
+        <li><strong>One small file</strong>The Windows app is 11 MB. Nothing to install next to it, no runtime to update.</li>
+        <li><strong>Memory safe</strong>Rust rules out whole classes of bugs. The server has no unsafe code of its own, the app keeps it in one file, for talking to the system.</li>
+        <li><strong>Built for voice</strong>QUIC with TLS 1.3 carries it, Opus encodes it. A lost packet does not hold up the next one.</li>
+        <li><strong>Open source</strong>MIT or Apache 2.0. <a href="https://github.com/aloky/teamsay">Read the code</a>, build it yourself, send a fix.</li>
+      </ul>
     </div>
   </section>
 
