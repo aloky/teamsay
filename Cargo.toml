@@ -19,3 +19,30 @@ unsafe_code = "forbid"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
+
+# One file to download, so size counts. Panics unwind on purpose: one broken connection
+# must not stop the server.
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
+
+# Runs a few times a second at most; the pixels are filled by teamsay-desktop itself.
+[profile.release.package]
+egui = { opt-level = "s" }
+epaint = { opt-level = "s" }
+egui-winit = { opt-level = "s" }
+winit = { opt-level = "s" }
+skrifa = { opt-level = "s" }
+read-fonts = { opt-level = "s" }
+harfrust = { opt-level = "s" }
+vello_cpu = { opt-level = "s" }
+image = { opt-level = "s" }
+png = { opt-level = "s" }
+tray-icon = { opt-level = "s" }
+muda = { opt-level = "s" }
+arboard = { opt-level = "s" }
+rustls = { opt-level = "s" }
+rustls-webpki = { opt-level = "s" }
+rcgen = { opt-level = "s" }
+x509-parser = { opt-level = "s" }

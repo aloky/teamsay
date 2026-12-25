@@ -21,8 +21,10 @@ CapsLock is reported there as a switch, not as a held key.
 
 ## Language
 
-The interface is in English by default, Russian can be chosen in the settings. Both texts
-stand side by side in the code (`tr`, `tf!` in `lang.rs`), without a translation library.
+The interface is in English by default, the language is chosen in the settings. English and
+Russian stand side by side in the code (`tr`, `tf!` in `lang.rs`), the other languages in
+`texts.txt`, found by the English text; no translation library. Languages with a script that
+the built-in font lacks (Chinese, Arabic) are left out: their fonts are larger than the client.
 
 ## Consequences
 

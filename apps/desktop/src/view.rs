@@ -1,0 +1,1690 @@
+//! Drawing: a phone-like window with one screen at a time (`docs/design.md`).
+//!
+//! Without a connection: the saved servers or the form for a new one. Connected: the
+//! channels with their people or the chat, and the microphone below. Everything else is in
+//! sheets that slide over the lower part.
+
+use std::time::Duration;
+
+use egui::{
+    self, Align, Align2, CentralPanel, Frame, Id, Key, Layout, Margin, Order, Panel, RichText,
+    ScrollArea, TextEdit, Ui, vec2,
+};
+
+use super::*;
+use crate::icon;
+use crate::lang::Lang;
+use crate::theme::{c, regular, semibold, size};
+use crate::widgets::{
+    self, Answer, Mood, Tone, avatar, card, enter_pressed, field, menu_row, primary_button,
+    question, round_button, row, secondary, secondary_button, sheet, title,
+};
+
+/// Keys offered for push-to-talk (any `device_query` key name also works in the file).
+#[cfg(not(target_os = "macos"))]
+const PTT_KEYS: [&str; 12] = [
+    "CapsLock", "LAlt", "RAlt", "LControl", "RControl", "LShift", "Grave", "V", "B", "F13",
+    "Mouse4", "Mouse5",
+];
+#[cfg(target_os = "macos")]
+const PTT_KEYS: [&str; 10] = [
+    "ROption", "LOption", "RCommand", "LControl", "RControl", "LShift", "Grave", "V", "B", "F13",
+];
+/// How long an event stays on the screen.
+const TOAST: Duration = Duration::from_secs(4);
+const HEADER_BUTTON: f32 = 34.0;
+/// Width of the window's edge that changes its size.
+const EDGE: f32 = 5.0;
+
+impl App {
+    /// Draws one frame into the window's root `Ui`.
+    pub fn ui(&mut self, ui: &mut Ui) {
+        self.poll();
+        self.frame_bar(ui);
+        let mut act = Vec::new();
+        match &self.conn {
+            Conn::Online(o) => {
+                self.header(ui, o, &mut act);
+                if !self.chat_open {
+                    self.voice_bar(ui, o, &mut act);
+                }
+                self.toasts(ui);
+                if self.chat_open {
+                    self.chat(ui, &mut act);
+                } else {
+                    page(ui, |ui| self.channels(ui, o, &mut act));
+                }
+            }
+            _ => self.start_screen(ui, &mut act),
+        }
+        self.sheet(ui, &mut act);
+        self.actions.extend(act);
+        self.settings_dialog(ui);
+        self.cert_changed_dialog(ui);
+        self.list_dialog(ui);
+        self.admin_dialog(ui);
+        self.run_actions();
+        self.window_edges(ui);
+    }
+
+    // ----- the window itself -----
+
+    /// Our own title bar: moves the window, hides, enlarges and closes it.
+    fn frame_bar(&mut self, ui: &mut Ui) {
+        let mut asked = None;
+        Panel::top("frame")
+            .resizable(false)
+            .exact_size(42.0)
+            .show_separator_line(false)
+            .frame(Frame::new().fill(c::BG))
+            .show(ui, |ui| {
+                let all = ui.max_rect();
+                let grip = ui.interact(
+                    all,
+                    ui.scope_id().with("grip"),
+                    egui::Sense::click_and_drag(),
+                );
+                if grip.drag_started() {
+                    asked = Some(WindowRequest::Move);
+                } else if grip.double_clicked() {
+                    asked = Some(WindowRequest::Enlarge);
+                }
+                let line = all.shrink2(vec2(f32::from(size::PAGE), 0.0));
+                let child = egui::UiBuilder::new()
+                    .max_rect(line)
+                    .layout(Layout::right_to_left(Align::Center));
+                ui.scope_builder(child, |ui| {
+                    ui.spacing_mut().item_spacing.x = 7.0;
+                    // Text must not take the drags meant for the bar.
+                    ui.style_mut().interaction.selectable_labels = false;
+                    let enlarge = if self.enlarged {
+                        tr("Restore", "Вернуть размер")
+                    } else {
+                        tr("Enlarge", "Увеличить")
+                    };
+                    let buttons = [
+                        (icon::MINUS, tr("Hide", "Скрыть")),
+                        (icon::SQUARE, enlarge),
+                        (icon::X, tr("Close", "Закрыть")),
+                    ];
+                    let requests = [
+                        WindowRequest::Hide,
+                        WindowRequest::Enlarge,
+                        WindowRequest::Close,
+                    ];
+                    if let Some(i) = widgets::button_group(ui, &buttons, 2) {
+                        asked = Some(requests[i]);
+                    }
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        ui.add_space(4.0);
+                        widgets::logo(ui, 18.0);
+                        ui.label(RichText::new("TeamSay").font(semibold(12.0)).color(c::GREY));
+                    });
+                });
+            });
+        self.window_requests.extend(asked);
+    }
+
+    /// Without the system's frame the edges change the size here.
+    fn window_edges(&mut self, ui: &Ui) {
+        if self.enlarged || cfg!(target_os = "macos") {
+            return;
+        }
+        let all = ui.ctx().content_rect();
+        let Some(at) = ui.input(|i| i.pointer.hover_pos()) else {
+            return;
+        };
+        let side =
+            |from: f32, to: f32, at: f32| i8::from(at > to - EDGE) - i8::from(at < from + EDGE);
+        let (x, y) = (
+            side(all.left(), all.right(), at.x),
+            side(all.top(), all.bottom(), at.y),
+        );
+        use egui::CursorIcon as C;
+        let cursor = match (x, y) {
+            (0, 0) => return,
+            (0, _) => C::ResizeVertical,
+            (_, 0) => C::ResizeHorizontal,
+            _ if x == y => C::ResizeNwSe,
+            _ => C::ResizeNeSw,
+        };
+        ui.ctx().set_cursor_icon(cursor);
+        if ui.input(|i| i.pointer.primary_pressed()) {
+            // Not a click on, or a drag of, what is under the edge.
+            self.window_requests.clear();
+            self.window_requests.push(WindowRequest::Resize { x, y });
+        }
+    }
+
+    // ----- connected -----
+
+    fn header(&self, ui: &mut Ui, o: &Online, act: &mut Vec<Action>) {
+        let (color, status) = if let Some(attempt) = o.reconnecting {
+            (
+                c::ORANGE,
+                tf!(
+                    "Reconnecting, attempt {attempt}",
+                    "Переподключение, попытка {attempt}"; attempt),
+            )
+        } else {
+            (
+                c::GREEN,
+                tf!(
+                    "{} online · {} ms",
+                    "{} в сети · {} мс",
+                    o.users.len(),
+                    self.live.ping
+                ),
+            )
+        };
+        bar(ui, |ui| {
+            if self.chat_open {
+                if round_button(ui, icon::CARET_LEFT, HEADER_BUTTON, Tone::Bare)
+                    .on_hover_text(tr("Back to channels", "К каналам"))
+                    .clicked()
+                    || (self.no_sheet() && ui.input(|i| i.key_pressed(Key::Escape)))
+                {
+                    act.push(Action::ShowChat(false));
+                }
+            } else {
+                ui.add_space(4.0);
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if round_button(ui, icon::DOTS_THREE, HEADER_BUTTON, Tone::Bare)
+                    .on_hover_text(tr("Menu", "Меню"))
+                    .clicked()
+                {
+                    act.push(Action::Open(Sheet::Main));
+                }
+                if round_button(ui, icon::SIGN_OUT, HEADER_BUTTON, Tone::Bare)
+                    .on_hover_text(tr("Disconnect", "Отключиться"))
+                    .clicked()
+                {
+                    act.push(Action::Disconnect);
+                }
+                ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                    ui.spacing_mut().item_spacing.y = 1.0;
+                    ui.spacing_mut().interact_size.y = 0.0;
+                    ui.add_space(2.0);
+                    ui.add(
+                        egui::Label::new(RichText::new(&o.server_name).font(semibold(17.0)))
+                            .truncate(),
+                    );
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        let (dot, _) =
+                            ui.allocate_exact_size(vec2(7.0, 16.0), egui::Sense::hover());
+                        ui.painter().circle_filled(dot.center(), 3.5, color);
+                        ui.add(egui::Label::new(secondary(&status)).truncate());
+                    });
+                });
+            });
+        });
+    }
+
+    /// The rooms: the one we are in is open, the others are doors to it.
+    fn channels(&self, ui: &mut Ui, o: &Online, act: &mut Vec<Action>) {
+        for ch in &o.channels {
+            let users: Vec<&User> = o.users.values().filter(|u| u.channel == ch.id).collect();
+            if ch.id == o.my_channel() {
+                card(ui, |ui| self.room(ui, o, ch, &users, act));
+                continue;
+            }
+            let faces: Vec<_> = users.iter().map(|u| (u.id, self.mood(o, u))).collect();
+            let r = widgets::door(ui, &faces, |ui| {
+                widgets::tile(ui, icon::SPEAKER_HIGH, 32.0, false);
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 1.0;
+                    ui.add_space(11.0);
+                    ui.add(egui::Label::new(title(&ch.name)).truncate());
+                    let who = if users.is_empty() {
+                        tr("Nobody here", "Никого нет").to_owned()
+                    } else {
+                        let names: Vec<&str> = users.iter().map(|u| u.nickname.as_str()).collect();
+                        names.join(", ")
+                    };
+                    ui.add(egui::Label::new(secondary(&who)).truncate());
+                });
+            })
+            .on_hover_text(tr(
+                "Join. Right-click for more",
+                "Войти. Правая кнопка — ещё",
+            ));
+            if r.clicked() {
+                act.push(Action::Join(ch.id));
+            } else if r.secondary_clicked() {
+                act.push(Action::Open(Sheet::Channel(ch.id)));
+            }
+        }
+    }
+
+    fn room(&self, ui: &mut Ui, o: &Online, ch: &Channel, users: &[&User], act: &mut Vec<Action>) {
+        let r = row(ui, size::ROW_HEIGHT, |ui| {
+            widgets::tile(ui, icon::SPEAKER_HIGH, 28.0, true);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if round_button(ui, icon::DOTS_THREE, 28.0, Tone::Bare).clicked() {
+                    act.push(Action::Open(Sheet::Channel(ch.id)));
+                }
+                ui.label(secondary(&users.len().to_string()));
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    let name = RichText::new(&ch.name).font(semibold(16.0));
+                    ui.add(egui::Label::new(name).truncate());
+                });
+            });
+        });
+        if r.clicked() || r.secondary_clicked() {
+            act.push(Action::Open(Sheet::Channel(ch.id)));
+        }
+        ui.add_space(2.0);
+        let columns = ((ui.available_width() / 80.0) as usize).max(3);
+        for line in users.chunks(columns) {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            ui.columns(columns, |ui| {
+                for (ui, u) in ui.iter_mut().zip(line) {
+                    let corner = if u.server_muted {
+                        Some((icon::PROHIBIT, c::RED))
+                    } else if u.deafened {
+                        Some((icon::SPEAKER_SLASH, c::TEXT))
+                    } else if u.muted {
+                        Some((icon::MICROPHONE_SLASH, c::TEXT))
+                    } else {
+                        None
+                    };
+                    let (mood, rank) = (self.mood(o, u), role_icon(u.role));
+                    let r =
+                        widgets::person(ui, u.id, &u.nickname, u.id == o.me, mood, corner, rank);
+                    if r.clicked() || r.secondary_clicked() {
+                        act.push(Action::Open(Sheet::User(u.id)));
+                    }
+                }
+            });
+        }
+    }
+
+    fn mood(&self, o: &Online, u: &User) -> Mood {
+        Mood {
+            talking: self.speaking(o, u),
+            muted: u.muted || u.server_muted,
+        }
+    }
+
+    /// The look of the microphone's button and what pressing it does.
+    fn microphone(&self, o: &Online) -> (&'static str, Tone, &'static str) {
+        let muted = self.cfg.muted;
+        let glyph = match () {
+            () if o.server_muted() => icon::PROHIBIT,
+            () if muted => icon::MICROPHONE_SLASH,
+            () => icon::MICROPHONE,
+        };
+        let tone = if muted || o.server_muted() {
+            Tone::Off
+        } else if self.shared.stats.transmitting.load(Ordering::Relaxed) {
+            Tone::Live
+        } else {
+            Tone::Plain
+        };
+        let tip = if muted {
+            tr("Unmute microphone", "Включить микрофон")
+        } else {
+            tr("Mute microphone", "Выключить микрофон")
+        };
+        (glyph, tone, tip)
+    }
+
+    /// Chat, microphone and sound: always at hand.
+    fn voice_bar(&self, ui: &mut Ui, o: &Online, act: &mut Vec<Action>) {
+        let muted = self.cfg.muted;
+        let talking = self.shared.stats.transmitting.load(Ordering::Relaxed);
+        let grey = c::TEXT_SECONDARY;
+        let (glyph, tone, tip) = self.microphone(o);
+        let (color, text) = if o.audio.is_none() {
+            (
+                c::ORANGE,
+                tr("Audio is not running", "Звук не запущен").to_owned(),
+            )
+        } else if o.server_muted() {
+            (
+                c::RED,
+                tr("Muted by a moderator", "Вас заглушил модератор").to_owned(),
+            )
+        } else if muted {
+            (grey, tr("Microphone off", "Микрофон выключен").to_owned())
+        } else if o.reconnecting.is_some() {
+            (
+                c::ORANGE,
+                tr("Voice is not sent", "Голос не передаётся").to_owned(),
+            )
+        } else if talking {
+            (c::ACCENT, tr("Talking", "Вы говорите").to_owned())
+        } else if self.cfg.ptt.is_empty() {
+            (grey, tr("Microphone on", "Микрофон включён").to_owned())
+        } else {
+            (
+                grey,
+                tf!(
+                    "Hold {} to talk",
+                    "Удерживайте {}, чтобы говорить",
+                    self.cfg.ptt
+                ),
+            )
+        };
+        Panel::bottom("voice")
+            .resizable(false)
+            .exact_size(112.0)
+            .show_separator_line(false)
+            .frame(Frame::new().fill(c::BG))
+            .show(ui, |ui| {
+                let all = ui.max_rect();
+                let mut at = |x: f32, d: f32, glyph: &str, tone: Tone, tip: &str| {
+                    let centre = egui::pos2(all.center().x + x, all.top() + 42.0);
+                    let rect =
+                        egui::Rect::from_center_size(centre, vec2(d, d + widgets::round_depth(d)));
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+                        round_button(ui, glyph, d, tone).on_hover_text(tip)
+                    })
+                    .inner
+                };
+                let chat = at(
+                    -88.0,
+                    46.0,
+                    icon::CHAT_CIRCLE_TEXT,
+                    Tone::Plain,
+                    tr("Chat", "Чат"),
+                );
+                if chat.clicked() {
+                    act.push(Action::ShowChat(!self.chat_open));
+                }
+                if at(0.0, 64.0, glyph, tone, tip).clicked() {
+                    act.push(Action::ToggleMute);
+                }
+                let (glyph, tone, tip) = if self.cfg.deafened {
+                    (
+                        icon::SPEAKER_SLASH,
+                        Tone::Off,
+                        tr("Turn sound on", "Включить звук"),
+                    )
+                } else {
+                    (
+                        icon::HEADPHONES,
+                        Tone::Plain,
+                        tr("Turn sound off", "Выключить звук"),
+                    )
+                };
+                if at(88.0, 46.0, glyph, tone, tip).clicked() {
+                    act.push(Action::ToggleDeafen);
+                }
+                if self.unread.contains(&true) && !self.chat_open {
+                    widgets::news_dot(ui, chat.rect.right_top() + vec2(-5.0, 6.0));
+                }
+                ui.painter().text(
+                    egui::pos2(all.center().x, all.top() + 92.0),
+                    Align2::CENTER_CENTER,
+                    text,
+                    regular(12.0),
+                    color,
+                );
+            });
+    }
+
+    fn toasts(&self, ui: &Ui) {
+        let fresh = |t: &&Toast| t.since.elapsed() < TOAST;
+        let Some(first) = self.toasts.iter().find(fresh) else {
+            return;
+        };
+        ui.ctx()
+            .request_repaint_after(TOAST.saturating_sub(first.since.elapsed()));
+        // Above the buttons or the message.
+        let above = if self.chat_open { 72.0 } else { 116.0 };
+        egui::Area::new(Id::unique("toasts"))
+            .order(Order::Middle)
+            .anchor(Align2::CENTER_BOTTOM, vec2(0.0, -above))
+            .interactable(false)
+            .show(ui.ctx(), |ui| {
+                ui.set_max_width(ui.ctx().content_rect().width() - 32.0);
+                ui.spacing_mut().item_spacing.y = 4.0;
+                ui.vertical_centered(|ui| {
+                    for t in self.toasts.iter().filter(fresh) {
+                        Frame::new()
+                            .fill(c::RAISED)
+                            .corner_radius(size::ROW_RADIUS)
+                            .inner_margin(Margin::symmetric(12, 8))
+                            .show(ui, |ui| {
+                                let color = if t.error { c::RED } else { c::TEXT };
+                                ui.label(RichText::new(&t.text).font(regular(13.0)).color(color));
+                            });
+                    }
+                });
+            });
+    }
+
+    fn chat(&mut self, ui: &mut Ui, act: &mut Vec<Action>) {
+        let Some(o) = self.online() else {
+            return;
+        };
+        let online = o.reconnecting.is_none();
+        let channel = o.channel_name(o.my_channel()).to_owned();
+        let (glyph, tone, tip) = self.microphone(o);
+        let focused = self.no_sheet();
+        self.unread[self.tab as usize] = false;
+        Panel::bottom("message")
+            .resizable(false)
+            .exact_size(60.0)
+            .show_separator_line(false)
+            .frame(
+                Frame::new()
+                    .fill(c::BG)
+                    .inner_margin(Margin::symmetric(size::PAGE, 2)),
+            )
+            .show(ui, |ui| {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    // Lights up when there is something to send.
+                    let ready = if online && !self.chat_input.trim().is_empty() {
+                        Tone::Main
+                    } else {
+                        Tone::Plain
+                    };
+                    let send = round_button(ui, icon::PAPER_PLANE_RIGHT, 40.0, ready)
+                        .on_hover_text(tr("Send", "Отправить"));
+                    let hint = match self.tab {
+                        Tab::Server => tr("Message to everyone", "Сообщение всем"),
+                        Tab::Channel => tr("Message to the channel", "Сообщение в канал"),
+                    };
+                    let edit = TextEdit::singleline(&mut self.chat_input)
+                        .hint_text(hint)
+                        .char_limit(teamsay_protocol::control::MAX_CHAT_CHARS);
+                    let edit = ui
+                        .with_layout(Layout::left_to_right(Align::Center), |ui| {
+                            if round_button(ui, glyph, 40.0, tone)
+                                .on_hover_text(tip)
+                                .clicked()
+                            {
+                                act.push(Action::ToggleMute);
+                            }
+                            widgets::input(ui, edit, f32::INFINITY, online)
+                        })
+                        .inner;
+                    if online && ((edit.lost_focus() && enter_pressed(ui)) || send.clicked()) {
+                        act.push(Action::SendChat);
+                        edit.request_focus();
+                    }
+                    // Ready to type, but the push-to-talk key must not type into it later.
+                    if focused && ui.memory(|m| m.focused().is_none()) && ui.input(|i| i.focused) {
+                        edit.request_focus();
+                    }
+                });
+            });
+        CentralPanel::no_frame()
+            .frame(
+                Frame::new()
+                    .fill(c::BG)
+                    .inner_margin(Margin::symmetric(size::PAGE, 0)),
+            )
+            .show(ui, |ui| {
+                let names = [
+                    (tr("Everyone", "Все"), self.unread[Tab::Server as usize]),
+                    (channel.as_str(), self.unread[Tab::Channel as usize]),
+                ];
+                if let Some(i) = widgets::segments(ui, &names, self.tab as usize) {
+                    self.tab = [Tab::Server, Tab::Channel][i];
+                    self.chat_end = Some(0.0);
+                }
+                ui.add_space(4.0);
+                let lines: Vec<&Line> = self.log.iter().filter(|l| l.tab == self.tab).collect();
+                if lines.is_empty() {
+                    no_messages(ui);
+                    return;
+                }
+                // egui's own `stick_to_bottom` lets go when many lines come at once.
+                let mut area = ScrollArea::vertical().auto_shrink(false);
+                if let Some(end) = self.chat_end {
+                    area = area.vertical_scroll_offset(end);
+                }
+                let r = area.show(ui, |ui| {
+                    ui.add_space(8.0);
+                    let more = messages(ui, &lines, self.all_events);
+                    ui.add_space(8.0);
+                    more
+                });
+                let (at, end) = (
+                    r.state.clamped_offset().y,
+                    (r.content_size.y - r.inner_rect.height()).max(0.0),
+                );
+                self.chat_end = match self.chat_end {
+                    // Scrolled up by hand: stays there.
+                    Some(asked) if at < asked - 1.0 => None,
+                    Some(asked) => {
+                        if asked != end {
+                            ui.ctx().request_repaint();
+                        }
+                        Some(end)
+                    }
+                    None => (at >= end - 1.0).then_some(end),
+                };
+                if r.inner {
+                    self.all_events = true;
+                    // Stays where it is while the text above grows.
+                    self.chat_end = None;
+                }
+                if self.chat_end.is_none() {
+                    let corner = r.inner_rect.right_bottom() - vec2(38.0, 46.0);
+                    let place = egui::Rect::from_min_size(corner, vec2(34.0, 39.0));
+                    let down = ui.scope_builder(egui::UiBuilder::new().max_rect(place), |ui| {
+                        round_button(ui, icon::CARET_DOWN, 34.0, Tone::Plain)
+                            .on_hover_text(tr("To the last message", "К последнему сообщению"))
+                    });
+                    if down.inner.clicked() {
+                        self.chat_end = Some(0.0);
+                    }
+                }
+            });
+    }
+
+    // ----- not connected -----
+
+    fn start_screen(&mut self, ui: &mut Ui, act: &mut Vec<Action>) {
+        let form = self.connect.open || self.cfg.bookmarks.is_empty();
+        bar(ui, |ui| {
+            if self.connect.open
+                && !self.cfg.bookmarks.is_empty()
+                && round_button(ui, icon::CARET_LEFT, HEADER_BUTTON, Tone::Bare)
+                    .on_hover_text(tr("Back to the servers", "К списку серверов"))
+                    .clicked()
+            {
+                self.connect.open = false;
+                self.connect.error = None;
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if round_button(ui, icon::DOTS_THREE, HEADER_BUTTON, Tone::Bare)
+                    .on_hover_text(tr("Menu", "Меню"))
+                    .clicked()
+                {
+                    act.push(Action::Open(Sheet::Main));
+                }
+            });
+        });
+        page(ui, |ui| {
+            ui.vertical_centered(|ui| {
+                ui.add_space(8.0);
+                widgets::logo(ui, 76.0);
+                ui.add_space(4.0);
+                ui.label(RichText::new("TeamSay").font(semibold(22.0)));
+            });
+            ui.add_space(14.0);
+            if let Conn::Connecting { address, .. } = &self.conn {
+                ui.vertical_centered(|ui| {
+                    ui.label(secondary(&tf!(
+                        "Connecting to {address}…",
+                        "Подключение к {address}…"; address)));
+                });
+                ui.add_space(14.0);
+                if secondary_button(ui, tr("Cancel", "Отмена")).clicked() {
+                    act.push(Action::Disconnect);
+                }
+                return;
+            }
+            if let Some(e) = &self.connect.error {
+                ui.label(RichText::new(e).font(regular(13.0)).color(c::RED));
+                ui.add_space(8.0);
+            }
+            if form {
+                self.connect_form(ui, act);
+            } else {
+                self.saved_servers(ui, act);
+            }
+        });
+    }
+
+    fn saved_servers(&self, ui: &mut Ui, act: &mut Vec<Action>) {
+        for b in &self.cfg.bookmarks {
+            let mut dots = false;
+            let r = widgets::plate(ui, |ui| {
+                widgets::tile(ui, icon::HARD_DRIVES, 34.0, true);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    dots = round_button(ui, icon::DOTS_THREE, 28.0, Tone::Bare).clicked();
+                    ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                        ui.spacing_mut().item_spacing.y = 1.0;
+                        ui.add_space(11.0);
+                        ui.add(egui::Label::new(title(&b.name)).truncate());
+                        ui.add(egui::Label::new(secondary(&b.address)).truncate());
+                    });
+                });
+            });
+            if dots || r.secondary_clicked() {
+                act.push(Action::Open(Sheet::Saved(b.address.clone())));
+            } else if r.clicked() {
+                act.push(Action::Connect(b.clone()));
+            }
+        }
+        ui.add_space(6.0);
+        if secondary_button(ui, tr("New server", "Новый сервер")).clicked() {
+            act.push(Action::OpenConnect);
+        }
+    }
+
+    fn connect_form(&mut self, ui: &mut Ui, act: &mut Vec<Action>) {
+        let f = &mut self.connect;
+        field(
+            ui,
+            tr("Server address", "Адрес сервера"),
+            &mut f.address,
+            tr("example.org", "example.org"),
+        );
+        field(
+            ui,
+            tr("Nickname", "Ник"),
+            &mut f.nickname,
+            tr("how others see you", "как вас будут видеть"),
+        );
+        if f.advanced || !f.fingerprint.is_empty() {
+            f.advanced = true;
+            field(
+                ui,
+                tr("Certificate fingerprint", "Отпечаток сертификата"),
+                &mut f.fingerprint,
+                tr("may stay empty", "можно не заполнять"),
+            );
+        } else if widgets::link(ui, tr("I have a fingerprint", "У меня есть отпечаток"))
+            .on_hover_text(tr(
+                "The server's administrator can give you its certificate fingerprint to check on the first connection",
+                "Администратор сервера может дать отпечаток сертификата для проверки при первом подключении",
+            ))
+            .clicked()
+        {
+            f.advanced = true;
+        }
+        ui.add_space(8.0);
+        let go = primary_button(ui, tr("Connect", "Подключиться")).clicked();
+        if !(go || (enter_pressed(ui) && self.no_sheet())) {
+            return;
+        }
+        let f = &mut self.connect;
+        let Some(nick) = validate_nickname(&f.nickname) else {
+            f.error = Some(nickname_rule().into());
+            return;
+        };
+        if f.address.trim().is_empty() {
+            f.error = Some(tr("Enter the server address", "Укажите адрес сервера").into());
+            return;
+        }
+        if !f.fingerprint.trim().is_empty() && f.fingerprint.trim().parse::<Fingerprint>().is_err()
+        {
+            f.error = Some(
+                tr(
+                    "The fingerprint does not look like SHA-256 (64 hex characters)",
+                    "Отпечаток не похож на SHA-256 (64 hex-символа)",
+                )
+                .into(),
+            );
+            return;
+        }
+        let b = Bookmark {
+            name: f.address.trim().to_owned(),
+            address: f.address.trim().to_owned(),
+            fingerprint: f.fingerprint.trim().to_owned(),
+        };
+        self.cfg.nickname = nick;
+        self.save_config();
+        act.push(Action::Connect(b));
+    }
+
+    // ----- sheets -----
+
+    /// Nothing covers the screen.
+    pub(super) fn no_sheet(&self) -> bool {
+        self.sheet.is_none()
+            && self.settings.is_none()
+            && self.admin_dialog.is_none()
+            && self.list_window.is_none()
+            && self.cert_changed.is_none()
+    }
+
+    fn sheet(&mut self, ui: &Ui, act: &mut Vec<Action>) {
+        let Some(s) = self.sheet.clone() else {
+            return;
+        };
+        let online = self.online();
+        let chosen = act.len();
+        let dismissed = match (&s, online) {
+            (Sheet::Main, _) => {
+                let heading = online.map_or("TeamSay", |o| &o.server_name);
+                sheet(ui, "main", heading, |ui| self.main_menu(ui, act)).1
+            }
+            (Sheet::Saved(address), _) => {
+                let b = self.cfg.bookmarks.iter().find(|b| b.address == *address);
+                sheet(ui, "saved", b.map_or("", |b| &b.name), |ui| {
+                    if let Some(b) = b {
+                        if menu_row(ui, icon::SIGN_OUT, tr("Connect", "Подключиться"), false)
+                            .clicked()
+                        {
+                            act.push(Action::Connect(b.clone()));
+                        }
+                    }
+                    if menu_row(ui, icon::TRASH, tr("Remove", "Удалить"), true).clicked() {
+                        act.push(Action::Forget(address.clone()));
+                    }
+                })
+                .1
+            }
+            (Sheet::Channel(id), Some(o)) => {
+                sheet(ui, "channel", o.channel_name(*id), |ui| {
+                    channel_menu(ui, o, *id, act);
+                    // People in the other rooms are reached from here.
+                    for u in o.users.values().filter(|u| u.channel == *id) {
+                        let r = row(ui, size::ROW_HEIGHT, |ui| {
+                            avatar(ui, u.id, 26.0, self.mood(o, u));
+                            let name = RichText::new(&u.nickname).font(regular(15.0));
+                            ui.add(egui::Label::new(name).truncate());
+                        });
+                        if r.clicked() {
+                            act.push(Action::Open(Sheet::User(u.id)));
+                        }
+                    }
+                })
+                .1
+            }
+            (Sheet::User(id), Some(o)) => match o.users.get(id) {
+                Some(u) => sheet(ui, "user", &u.nickname, |ui| self.user_menu(ui, o, u, act)).1,
+                None => true,
+            },
+            (_, None) => true,
+        };
+        if dismissed && act.len() == chosen {
+            self.sheet = None;
+        }
+    }
+
+    fn main_menu(&self, ui: &mut Ui, act: &mut Vec<Action>) {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        if let Some(o) = self.online() {
+            let s = o.link.conn().stats();
+            let loss = if s.path.sent_packets > 0 {
+                s.path.lost_packets as f64 * 100.0 / s.path.sent_packets as f64
+            } else {
+                0.0
+            };
+            let loss = format!("{loss:.1}");
+            ui.label(secondary(&tf!(
+                "{} · loss {loss}%",
+                "{} · потери {loss} %",
+                o.address; loss)));
+            ui.add_space(6.0);
+            if o.can(Permission::ChannelCreate)
+                && menu_row(
+                    ui,
+                    icon::PLUS,
+                    tr("Create channel…", "Создать канал…"),
+                    false,
+                )
+                .clicked()
+            {
+                act.push(Action::OpenAdmin(AdminDialog::Create {
+                    name: String::new(),
+                }));
+            }
+            if o.can(Permission::UserBan)
+                && menu_row(ui, icon::PROHIBIT, tr("Bans…", "Баны…"), false).clicked()
+            {
+                act.push(Action::OpenBans);
+            }
+            if o.can(Permission::AuditRead)
+                && menu_row(ui, icon::CLIPBOARD_TEXT, tr("Audit log…", "Журнал…"), false).clicked()
+            {
+                act.push(Action::OpenAudit);
+            }
+            if o.reconnecting.is_none()
+                && o.role() != Role::Owner
+                && menu_row(
+                    ui,
+                    icon::CROWN_SIMPLE,
+                    tr("Become owner…", "Стать владельцем…"),
+                    false,
+                )
+                .clicked()
+            {
+                act.push(Action::OpenAdmin(AdminDialog::Claim {
+                    token: String::new(),
+                }));
+            }
+        }
+        if menu_row(ui, icon::GEAR_SIX, tr("Settings", "Настройки"), false).clicked() {
+            act.push(Action::OpenSettings);
+        }
+        if menu_row(ui, icon::POWER, tr("Quit", "Выход"), false).clicked() {
+            act.push(Action::Quit);
+        }
+        ui.add_space(6.0);
+        ui.label(secondary(&format!("TeamSay {}", env!("CARGO_PKG_VERSION"))));
+    }
+
+    fn user_menu(&self, ui: &mut Ui, o: &Online, u: &User, act: &mut Vec<Action>) {
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            avatar(ui, u.id, 44.0, self.mood(o, u));
+            ui.add_space(4.0);
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.add_space(4.0);
+                if u.id == o.me {
+                    ui.label(secondary(tr("This is you", "Это вы")));
+                }
+                let mut about = format!("{} · {}", role_name(u.role), o.channel_name(u.channel));
+                if u.server_muted {
+                    about += tr(" · muted by a moderator", " · заглушён модератором");
+                } else if u.muted {
+                    about += tr(" · microphone off", " · микрофон выключен");
+                }
+                if u.deafened {
+                    about += tr(" · sound off", " · звук выключен");
+                }
+                ui.add(egui::Label::new(secondary(&about)).wrap());
+            });
+        });
+        ui.add_space(4.0);
+        ui.spacing_mut().item_spacing.y = 0.0;
+        user_menu(ui, o, u, act);
+    }
+
+    fn admin_dialog(&mut self, ui: &Ui) {
+        let Some(d) = &mut self.admin_dialog else {
+            return;
+        };
+        let (heading, button) = match &*d {
+            AdminDialog::Create { .. } => {
+                (tr("New channel", "Новый канал"), tr("Create", "Создать"))
+            }
+            AdminDialog::Rename { .. } => (
+                tr("Rename channel", "Переименовать канал"),
+                tr("Save", "Сохранить"),
+            ),
+            AdminDialog::Delete { .. } => (
+                tr("Delete channel", "Удалить канал"),
+                tr("Delete", "Удалить"),
+            ),
+            AdminDialog::Claim { .. } => (
+                tr("Become owner", "Стать владельцем"),
+                tr("Confirm", "Подтвердить"),
+            ),
+            AdminDialog::Kick { .. } => (
+                tr("Kick from the server", "Отключить от сервера"),
+                tr("Kick", "Отключить"),
+            ),
+            AdminDialog::Ban { .. } => (tr("Ban", "Забанить"), tr("Ban", "Забанить")),
+            AdminDialog::Transfer { .. } => (
+                tr("Transfer the server", "Передать сервер"),
+                tr("Transfer", "Передать"),
+            ),
+        };
+        // What cannot be undone needs a click.
+        let final_step = matches!(d, AdminDialog::Delete { .. } | AdminDialog::Transfer { .. });
+        let danger = matches!(
+            d,
+            AdminDialog::Delete { .. } | AdminDialog::Kick { .. } | AdminDialog::Ban { .. }
+        );
+        let ((), mut chosen) = question(ui, "admin", heading, (button, danger), |ui| match d {
+            AdminDialog::Create { name } | AdminDialog::Rename { name, .. } => {
+                field(
+                    ui,
+                    tr("Name", "Название"),
+                    name,
+                    tr("up to 40 characters", "до 40 символов"),
+                );
+            }
+            AdminDialog::Delete { name, .. } => {
+                ui.label(tf!(
+                    "Delete channel “{name}”? Its people move to the first channel.",
+                    "Удалить канал «{name}»? Его участники перейдут в первый канал."; name));
+            }
+            AdminDialog::Claim { token } => {
+                field(
+                    ui,
+                    tr("One-time token", "Одноразовый токен"),
+                    token,
+                    tr("32 characters", "32 символа"),
+                );
+                ui.label(secondary(
+                        tr("This command on the server prints the token: teamsay-server owner-token. The previous owner becomes an administrator.", "Токен печатает команда на сервере: teamsay-server owner-token. \
+                         Прежний владелец станет администратором."),
+                    ));
+            }
+            AdminDialog::Kick { name, reason, .. } => {
+                ui.label(tf!(
+                    "“{name}” will be able to connect again.",
+                    "«{name}» сможет подключиться снова."; name));
+                ui.add_space(6.0);
+                field(
+                    ui,
+                    tr("Reason (optional)", "Причина (необязательно)"),
+                    reason,
+                    tr("the user will see it", "её увидит участник"),
+                );
+            }
+            AdminDialog::Ban {
+                name,
+                reason,
+                minutes,
+                ..
+            } => {
+                ui.label(tf!(
+                    "“{name}” will not be able to connect.",
+                    "«{name}» не сможет подключиться."; name));
+                ui.add_space(6.0);
+                ui.label(secondary(tr("Duration", "Срок")));
+                ui.horizontal_wrapped(|ui| {
+                    for (m, label) in ban_terms() {
+                        if widgets::tab(ui, label, *minutes == m, false).clicked() {
+                            *minutes = m;
+                        }
+                    }
+                });
+                ui.add_space(4.0);
+                field(
+                    ui,
+                    tr("Reason (optional)", "Причина (необязательно)"),
+                    reason,
+                    tr("the user will see it", "её увидит участник"),
+                );
+            }
+            AdminDialog::Transfer { name, .. } => {
+                ui.label(tf!(
+                        "“{name}” becomes the owner and you become an administrator. Only the new owner or a command on the server can give it back.", "Владельцем станет «{name}», а вы — администратором. Вернуть сервер \
+                         сможет только новый владелец или команда на сервере."; name));
+            }
+        });
+        if chosen.is_none() && !final_step && enter_pressed(ui) {
+            chosen = Some(Answer::Yes);
+        }
+        match chosen {
+            Some(Answer::Yes) => {}
+            Some(Answer::No) => {
+                self.admin_dialog = None;
+                return;
+            }
+            None => return,
+        }
+        let request = match d.clone() {
+            AdminDialog::Create { name } => validate_name(&name, MAX_CHANNEL_NAME_CHARS)
+                .map(|name| Request::CreateChannel { name }),
+            AdminDialog::Rename { channel, name } => validate_name(&name, MAX_CHANNEL_NAME_CHARS)
+                .map(|name| Request::RenameChannel { channel, name }),
+            AdminDialog::Delete { channel, .. } => Some(Request::DeleteChannel { channel }),
+            AdminDialog::Claim { token } => {
+                let token = token.trim().to_owned();
+                (!token.is_empty()).then_some(Request::ClaimOwner {
+                    token: OwnerToken(token),
+                })
+            }
+            AdminDialog::Kick { user, reason, .. } => {
+                validate_reason(&reason).map(|reason| Request::Kick { user, reason })
+            }
+            AdminDialog::Ban {
+                user,
+                reason,
+                minutes,
+                ..
+            } => validate_reason(&reason).map(|reason| Request::Ban {
+                user,
+                minutes,
+                reason,
+            }),
+            AdminDialog::Transfer { user, .. } => Some(Request::SetRole {
+                user,
+                role: Role::Owner,
+            }),
+        };
+        // Not valid yet: the window stays open.
+        let Some(request) = request else {
+            return;
+        };
+        self.admin_dialog = None;
+        if let Some(o) = self.online() {
+            o.link.send(request);
+        }
+    }
+
+    /// Bans or the audit log.
+    fn list_dialog(&mut self, ui: &Ui) {
+        let Some(w) = &self.list_window else {
+            return;
+        };
+        let mut act = Vec::new();
+        let heading = match w {
+            ListWindow::Bans(_) => tr("Bans", "Баны"),
+            ListWindow::Audit(_) => tr("Audit log", "Журнал действий"),
+        };
+        let ((), dismissed) = sheet(ui, "list", heading, |ui| {
+            ui.spacing_mut().item_spacing.y = 6.0;
+            let next = match w {
+                ListWindow::Bans(p) => pages(ui, p, tr("No bans", "Банов нет"), |ui, b| {
+                    ban_row(ui, b, &mut act);
+                })
+                .map(|b| Request::ListBans { before: b.id }),
+                ListWindow::Audit(p) => pages(
+                    ui,
+                    p,
+                    tr("Nothing here yet", "Действий пока не было"),
+                    audit_row,
+                )
+                .map(|e| Request::ListAudit { before: e.id }),
+            };
+            act.extend(next.map(Action::Ask));
+        });
+        if dismissed {
+            self.list_window = None;
+        }
+        self.actions.extend(act);
+    }
+
+    /// Blocks the connection and explains; only an explicit choice trusts the new
+    /// certificate (PRD §10).
+    fn cert_changed_dialog(&mut self, ui: &Ui) {
+        let Some(ch) = &self.cert_changed else {
+            return;
+        };
+        let heading = tr(
+            "The server's certificate has changed",
+            "Сертификат сервера изменился",
+        );
+        let trust = (tr("Trust it", "Доверять"), true);
+        let ((), chosen) = question(ui, "cert-changed", heading, trust, |ui| {
+            ui.label(
+                RichText::new(tf!(
+                    "Server {} presented a different certificate than before. This happens when an administrator reinstalled the server, or when someone is intercepting the connection. The connection was stopped.", "Сервер {} предъявил не тот сертификат, что при прошлых подключениях. \
+                     Так бывает, если администратор переустановил сервер, — или если \
+                     кто-то перехватывает соединение. Подключение остановлено.",
+                    ch.bookmark.address.trim()
+                ))
+                .font(regular(14.0))
+                .color(c::TEXT),
+            );
+            ui.add_space(8.0);
+            ui.label(secondary(tr("Before", "Был")));
+            ui.label(RichText::new(ch.expected.to_string()).font(regular(11.0)));
+            ui.label(secondary(tr("Now", "Сейчас")));
+            ui.label(RichText::new(ch.presented.to_string()).font(regular(11.0)));
+            ui.add_space(8.0);
+            ui.label(secondary(
+                tr("Compare the new fingerprint with the administrator (command teamsay-server fingerprint).", "Сверьте новый отпечаток с администратором (команда teamsay-server fingerprint)."),
+            ));
+        });
+        if chosen == Some(Answer::Yes) {
+            let ch = self.cert_changed.take().expect("shown above");
+            let key = server_key(&ch.bookmark.address);
+            if let Err(e) = self.known.remember(&key, ch.presented) {
+                self.error(tf!(
+                    "Could not save the server's fingerprint: {e}",
+                    "Не удалось сохранить отпечаток сервера: {e}"; e));
+            }
+            // A fingerprint pinned in a bookmark is replaced too.
+            let mut b = ch.bookmark;
+            if !b.fingerprint.trim().is_empty() {
+                b.fingerprint = ch.presented.to_string();
+                for x in &mut self.cfg.bookmarks {
+                    if x.address == b.address {
+                        x.fingerprint = b.fingerprint.clone();
+                    }
+                }
+                self.save_config();
+            }
+            self.info(tf!(
+                "The server's new certificate is accepted ({})",
+                "Новый сертификат сервера принят ({})",
+                short_fp(&ch.presented)
+            ));
+            self.actions.push(Action::Connect(b));
+        } else if chosen.is_some() {
+            self.cert_changed = None;
+        }
+    }
+
+    fn settings_dialog(&mut self, ui: &Ui) {
+        let Some(form) = &mut self.settings else {
+            return;
+        };
+        let heading = tr("Settings", "Настройки");
+        let save = (tr("Save", "Сохранить"), false);
+        let (nick_ok, chosen) = question(ui, "settings", heading, save, |ui| {
+            field(
+                ui,
+                tr(
+                    "Nickname, from the next connection",
+                    "Ник, со следующего подключения",
+                ),
+                &mut form.draft.nickname,
+                tr("how others see you", "как вас будут видеть"),
+            );
+            let nick = &form.draft.nickname;
+            let nick_ok = nick.is_empty() || validate_nickname(nick).is_some();
+            if !nick_ok {
+                ui.label(
+                    RichText::new(nickname_rule())
+                        .font(regular(13.0))
+                        .color(c::RED),
+                );
+            }
+            ui.label(secondary(tr("Language", "Язык")));
+            widgets::choice(ui, form.draft.language.name(), |ui| {
+                for l in Lang::ALL {
+                    if widgets::option(ui, l.name(), form.draft.language == l).clicked() {
+                        form.draft.language = l;
+                    }
+                }
+            });
+            ui.add_space(6.0);
+            device_combo(
+                ui,
+                tr("Microphone", "Микрофон"),
+                &mut form.draft.input,
+                &form.inputs,
+            );
+            device_combo(
+                ui,
+                tr("Speakers or headphones", "Динамики или наушники"),
+                &mut form.draft.output,
+                &form.outputs,
+            );
+            ui.add_space(6.0);
+            ui.label(secondary(tr("Voice transmission", "Передача голоса")));
+            let mut ptt = !form.draft.ptt.is_empty();
+            let names = [
+                ("Push-to-talk", false),
+                (tr("Open microphone", "Открытый микрофон"), false),
+            ];
+            if let Some(i) = widgets::segments(ui, &names, usize::from(!ptt)) {
+                let was = std::mem::replace(&mut ptt, i == 0);
+                if !ptt {
+                    form.draft.ptt.clear();
+                } else if !was {
+                    form.draft.ptt = DEFAULT_PTT.into();
+                }
+            }
+            if ptt {
+                let key = form.draft.ptt.clone();
+                widgets::choice(ui, &key, |ui| {
+                    for k in PTT_KEYS {
+                        if widgets::option(ui, k, form.draft.ptt == k).clicked() {
+                            form.draft.ptt = k.to_owned();
+                        }
+                    }
+                });
+                ui.label(secondary(tr(
+                    "The key also works while the window is in the background or a game is open.",
+                    "Клавиша работает и когда окно в фоне или открыта игра.",
+                )));
+                if cfg!(target_os = "macos") {
+                    ui.label(secondary(
+                        tr("Allow this for TeamSay: System Settings → Privacy & Security → Accessibility.", "Разрешите это TeamSay: Системные настройки → Конфиденциальность \
+                         и безопасность → Универсальный доступ."),
+                    ));
+                }
+            }
+            ui.add_space(10.0);
+            ui.label(secondary(tr("Window", "Окно")));
+            widgets::switch(
+                ui,
+                &mut form.draft.close_to_tray,
+                tr("Keep running when closed", "Работать после закрытия"),
+            );
+            widgets::switch(
+                ui,
+                &mut form.draft.minimize_to_tray,
+                tr("Minimize to the tray", "Сворачивать в трей"),
+            );
+            nick_ok
+        });
+        if chosen == Some(Answer::No) {
+            self.settings = None;
+            return;
+        }
+        if chosen.is_some() && nick_ok {
+            let draft = self.settings.take().expect("open").draft;
+            let audio_changed = (&draft.input, &draft.output, &draft.ptt)
+                != (&self.cfg.input, &self.cfg.output, &self.cfg.ptt);
+            if let Some(nick) = validate_nickname(&draft.nickname) {
+                self.connect.nickname.clone_from(&nick);
+                self.cfg.nickname = nick;
+            }
+            self.cfg.language = draft.language;
+            lang::set(draft.language);
+            self.cfg.input = draft.input;
+            self.cfg.output = draft.output;
+            self.cfg.ptt = draft.ptt;
+            self.cfg.close_to_tray = draft.close_to_tray;
+            self.cfg.minimize_to_tray = draft.minimize_to_tray;
+            self.save_config();
+            if audio_changed {
+                self.restart_audio();
+            }
+        }
+    }
+}
+
+/// Top line of a screen.
+fn bar(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+    Panel::top("header")
+        .resizable(false)
+        .exact_size(54.0)
+        .show_separator_line(false)
+        .frame(Frame::new().fill(c::BG).inner_margin(Margin {
+            left: size::PAGE,
+            right: size::PAGE,
+            top: 2,
+            bottom: 8,
+        }))
+        .show(ui, |ui| {
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                add(ui);
+            });
+        });
+}
+
+/// What scrolls between the top and the bottom.
+fn page(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+    CentralPanel::no_frame()
+        .frame(
+            Frame::new()
+                .fill(c::BG)
+                .inner_margin(Margin::symmetric(size::PAGE, 0)),
+        )
+        .show(ui, |ui| {
+            ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 8.0;
+                add(ui);
+            });
+        });
+}
+
+fn nickname_rule() -> &'static str {
+    tr(
+        "Nickname: 1 to 32 characters, no control characters",
+        "Ник: от 1 до 32 символов, без управляющих символов",
+    )
+}
+
+fn channel_menu(ui: &mut Ui, o: &Online, channel: u32, act: &mut Vec<Action>) {
+    ui.spacing_mut().item_spacing.y = 0.0;
+    let name = o.channel_name(channel).to_owned();
+    if o.my_channel() == channel {
+        ui.label(secondary(tr("You are in this channel", "Вы в этом канале")));
+    } else if menu_row(
+        ui,
+        icon::SPEAKER_HIGH,
+        tr("Join channel", "Перейти в канал"),
+        false,
+    )
+    .clicked()
+    {
+        act.push(Action::Join(channel));
+    }
+    if o.can(Permission::ChannelEdit)
+        && menu_row(
+            ui,
+            icon::PENCIL_SIMPLE,
+            tr("Rename…", "Переименовать…"),
+            false,
+        )
+        .clicked()
+    {
+        act.push(Action::OpenAdmin(AdminDialog::Rename {
+            channel,
+            name: name.clone(),
+        }));
+    }
+    // The last channel stays.
+    if o.can(Permission::ChannelDelete)
+        && o.channels.len() > 1
+        && menu_row(ui, icon::TRASH, tr("Delete…", "Удалить…"), true).clicked()
+    {
+        act.push(Action::OpenAdmin(AdminDialog::Delete { channel, name }));
+    }
+}
+
+/// What one's role allows to do to `u`; nothing for most people.
+fn user_menu(ui: &mut Ui, o: &Online, u: &User, act: &mut Vec<Action>) {
+    // The least a role can do to others is muting.
+    if !o.role().can_over(Permission::UserMute, u.role) {
+        return;
+    }
+    let (me, user) = (o.role(), u.id);
+    let name = || u.nickname.clone();
+    let mut add =
+        |ui: &mut Ui, glyph: &str, label: &str, danger: bool, action: &dyn Fn() -> Action| {
+            if menu_row(ui, glyph, label, danger).clicked() {
+                act.push(action());
+            }
+        };
+    let (g, mute) = if u.server_muted {
+        (icon::MICROPHONE, tr("Unmute", "Вернуть голос"))
+    } else {
+        (
+            icon::MICROPHONE_SLASH,
+            tr("Mute for everyone", "Заглушить для всех"),
+        )
+    };
+    add(ui, g, mute, false, &|| {
+        Action::Ask(Request::SetServerMute {
+            user,
+            muted: !u.server_muted,
+        })
+    });
+    for (role, label) in [
+        (
+            Role::Admin,
+            tr("Make administrator", "Сделать администратором"),
+        ),
+        (Role::Moderator, tr("Make moderator", "Сделать модератором")),
+        (Role::Member, tr("Make member", "Сделать участником")),
+    ] {
+        if role != u.role && me.can_assign(u.role, role) {
+            let g = role_icon(role).unwrap_or(icon::USER);
+            add(ui, g, label, false, &|| {
+                Action::Ask(Request::SetRole { user, role })
+            });
+        }
+    }
+    if me.can_assign(u.role, Role::Owner) {
+        add(
+            ui,
+            icon::CROWN_SIMPLE,
+            tr("Transfer the server…", "Передать сервер…"),
+            false,
+            &|| Action::OpenAdmin(AdminDialog::Transfer { user, name: name() }),
+        );
+    }
+    if me.can_over(Permission::UserKick, u.role) {
+        add(
+            ui,
+            icon::USER_MINUS,
+            tr("Kick…", "Отключить…"),
+            true,
+            &|| {
+                Action::OpenAdmin(AdminDialog::Kick {
+                    user,
+                    name: name(),
+                    reason: String::new(),
+                })
+            },
+        );
+    }
+    if me.can_over(Permission::UserBan, u.role) {
+        add(
+            ui,
+            icon::PROHIBIT,
+            tr("Ban…", "Забанить…"),
+            true,
+            &|| {
+                Action::OpenAdmin(AdminDialog::Ban {
+                    user,
+                    name: name(),
+                    reason: String::new(),
+                    minutes: ban_terms()[0].0,
+                })
+            },
+        );
+    }
+}
+
+fn role_icon(r: Role) -> Option<&'static str> {
+    match r {
+        Role::Member => None,
+        Role::Moderator => Some(icon::SHIELD),
+        Role::Admin => Some(icon::SHIELD_STAR),
+        Role::Owner => Some(icon::CROWN_SIMPLE),
+    }
+}
+
+/// Draws the loaded rows; returns the last one if the user asks for more.
+fn pages<'a, T>(
+    ui: &mut Ui,
+    p: &'a Pages<T>,
+    empty: &str,
+    mut row: impl FnMut(&mut Ui, &T),
+) -> Option<&'a T> {
+    let Some(items) = &p.items else {
+        ui.label(secondary(tr("Loading…", "Загрузка…")));
+        return None;
+    };
+    if items.is_empty() {
+        ui.label(secondary(empty));
+    }
+    for i in items {
+        row(ui, i);
+    }
+    if p.more && secondary_button(ui, tr("Show more", "Показать ещё")).clicked() {
+        items.last()
+    } else {
+        None
+    }
+}
+
+fn ban_row(ui: &mut Ui, b: &Ban, act: &mut Vec<Action>) {
+    ui.horizontal(|ui| {
+        ui.vertical(|ui| {
+            ui.set_width((ui.available_width() - 100.0).max(100.0));
+            ui.label(title(&b.nickname));
+            let term = match b.until {
+                0 => tr("forever", "навсегда").to_owned(),
+                t => tf!("{} left", "осталось {}", time_left(t)),
+            };
+            let mut text = tf!("{term} · banned by {}", "{term} · забанил {}", b.by; term);
+            if !b.reason.is_empty() {
+                text += &format!(" · {}", b.reason);
+            }
+            ui.label(secondary(&text));
+        });
+        if widgets::tab(ui, tr("Unban", "Снять бан"), false, false).clicked() {
+            act.push(Action::Ask(Request::Unban { user: b.user }));
+            act.push(Action::Ask(Request::ListBans { before: 0 }));
+        }
+    });
+}
+
+fn audit_row(ui: &mut Ui, e: &AuditEntry) {
+    let actor = match e.actor {
+        0 => tr("Server console", "Консоль сервера"),
+        _ => &e.actor_name,
+    };
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().interact_size.y = 18.0;
+        ui.label(secondary(&time_ago(e.time)));
+        ui.label(
+            RichText::new(actor)
+                .font(semibold(14.0))
+                .color(c::ACCENT_TEXT),
+        );
+        ui.label(
+            RichText::new(audit_text(e))
+                .font(regular(14.0))
+                .color(c::TEXT),
+        );
+    });
+}
+
+fn audit_text(e: &AuditEntry) -> String {
+    let (target, detail) = (&e.target_name, &e.detail);
+    let because = if detail.is_empty() {
+        String::new()
+    } else {
+        tf!(", reason: {detail}", ", причина: {detail}"; detail)
+    };
+    match e.action {
+        AuditAction::ChannelCreated => {
+            tf!("created channel “{target}”", "создание канала «{target}»"; target)
+        }
+        AuditAction::ChannelRenamed => tf!(
+            "renamed channel “{target}” to “{detail}”",
+            "переименование канала «{target}» в «{detail}»"; target, detail),
+        AuditAction::ChannelDeleted => {
+            tf!("deleted channel “{target}”", "удаление канала «{target}»"; target)
+        }
+        AuditAction::RoleChanged => {
+            let role = Role::from_name(detail).map_or(detail.as_str(), |r| role_name(r));
+            tf!("role for {target}: {role}", "роль для {target}: {role}"; target, role)
+        }
+        AuditAction::OwnerClaimed => tr(
+            "became the owner with a token",
+            "получение прав владельца по токену",
+        )
+        .into(),
+        AuditAction::Muted => tf!("muted {target}", "заглушение {target}"; target),
+        AuditAction::Unmuted => tf!("unmuted {target}", "возврат голоса {target}"; target),
+        AuditAction::Kicked => {
+            tf!("kicked {target}{because}", "отключение {target}{because}"; target, because)
+        }
+        AuditAction::Banned => {
+            let term = match e.minutes {
+                0 => tr("forever", "навсегда").to_owned(),
+                m => tf!("for {}", "на {}", duration(u64::from(m) * 60)),
+            };
+            tf!(
+                "banned {target} {term}{because}",
+                "бан {target} {term}{because}"; target, term, because)
+        }
+        AuditAction::Unbanned => tf!("unbanned {target}", "снятие бана с {target}"; target),
+    }
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// Until a Unix time. By this computer's clock, so only roughly.
+pub(super) fn time_left(until: u64) -> String {
+    duration(until.saturating_sub(unix_now()))
+}
+
+fn time_ago(time: u64) -> String {
+    match unix_now().saturating_sub(time) {
+        0..60 => tr("just now", "только что").into(),
+        s => tf!("{} ago", "{} назад", duration(s)),
+    }
+}
+
+/// In the largest whole unit, at least a minute.
+pub(super) fn duration(seconds: u64) -> String {
+    match seconds / 60 {
+        0 => tr("1 min", "1 мин").into(),
+        m @ 1..60 => tf!("{m} min", "{m} мин"; m),
+        m @ 60..1440 => tf!("{} h", "{} ч", m / 60),
+        m => tf!("{} d", "{} дн.", m / 1440),
+    }
+}
+
+/// Messages in bubbles and events between them. True if all events were asked for.
+fn messages(ui: &mut Ui, lines: &[&Line], all_events: bool) -> bool {
+    /// Events in a row shown without asking.
+    const EVENTS: usize = 2;
+    /// A later message starts anew, with the name and the character.
+    const PAUSE: Duration = Duration::from_secs(5 * 60);
+    ui.spacing_mut().item_spacing.y = 0.0;
+    let together = |a: &Line, b: &Line| {
+        a.kind == Kind::Chat
+            && b.kind == Kind::Chat
+            && a.from.as_ref().map(|s| s.id) == b.from.as_ref().map(|s| s.id)
+            && b.since.duration_since(a.since) < PAUSE
+    };
+    let (mut asked, mut i) = (false, 0);
+    while let Some(l) = lines.get(i) {
+        let before = i.checked_sub(1).map(|i| lines[i]);
+        let first = before.is_none_or(|b| !together(b, l));
+        if before.is_some() {
+            ui.add_space(if first { 10.0 } else { 3.0 });
+        }
+        if l.kind == Kind::Info {
+            let row = lines[i..].iter().take_while(|l| l.kind == Kind::Info);
+            let row = row.count();
+            let hidden = if all_events {
+                0
+            } else {
+                row.saturating_sub(EVENTS)
+            };
+            if hidden > 0 {
+                ui.vertical_centered(|ui| {
+                    let text = tf!("Earlier events: {hidden}", "Ещё события: {hidden}"; hidden);
+                    asked |= widgets::link(ui, &text).clicked();
+                });
+            }
+            for (n, l) in lines[i + hidden..i + row].iter().enumerate() {
+                if n > 0 {
+                    ui.add_space(4.0);
+                }
+                widgets::event(ui, &l.text, false);
+            }
+            i += row;
+            continue;
+        }
+        match &l.from {
+            Some(from) if l.kind == Kind::Chat => {
+                let last = lines.get(i + 1).is_none_or(|n| !together(l, n));
+                widgets::bubble(
+                    ui,
+                    &widgets::Bubble {
+                        user: from.id,
+                        name: &from.name,
+                        text: &l.text,
+                        time: &format!("{:02}:{:02}", l.time.0, l.time.1),
+                        me: from.me,
+                        first,
+                        last,
+                    },
+                );
+            }
+            _ => widgets::event(ui, &l.text, l.kind == Kind::Error),
+        }
+        i += 1;
+    }
+    asked
+}
+
+fn no_messages(ui: &mut Ui) {
+    let centre = ui.max_rect().center();
+    let p = ui.painter();
+    for (x, y, user) in [(-46.0, -34.0, 3), (46.0, -34.0, 5), (0.0, -44.0, 1)] {
+        widgets::face(p, centre + vec2(x, y), 48.0, user, Mood::default());
+    }
+    let text = |y: f32, text: &str, font, color| {
+        p.text(
+            centre + vec2(0.0, y),
+            Align2::CENTER_CENTER,
+            text,
+            font,
+            color,
+        );
+    };
+    text(
+        16.0,
+        tr("No messages yet", "Сообщений пока нет"),
+        semibold(16.0),
+        c::TEXT,
+    );
+    text(
+        38.0,
+        tr("Write the first one", "Напишите первое"),
+        regular(13.0),
+        c::TEXT_SECONDARY,
+    );
+}
+
+fn device_combo(ui: &mut Ui, label: &str, value: &mut String, names: &[String]) {
+    ui.label(secondary(label));
+    let shown = if value.is_empty() {
+        tr("Default", "По умолчанию").to_owned()
+    } else {
+        value.clone()
+    };
+    widgets::choice(ui, &shown, |ui| {
+        let default = tr("Default", "По умолчанию");
+        if widgets::option(ui, default, value.is_empty()).clicked() {
+            value.clear();
+        }
+        for n in names {
+            if widgets::option(ui, n, value == n).clicked() {
+                value.clone_from(n);
+            }
+        }
+    });
+    ui.add_space(4.0);
+}

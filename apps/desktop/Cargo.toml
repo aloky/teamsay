@@ -13,20 +13,15 @@ name = "teamsay"
 path = "src/main.rs"
 
 [dependencies]
-# Native GUI without WebView (PRD §7). Own winit loop with egui-winit + egui_glow
-# instead of eframe: the window and its GL context are destroyed while TeamSay is
-# in the tray (ADR-0006). The same crates eframe used, minus eframe itself.
-# glow, not wgpu: ~4× less memory (ADR-0006).
+# Native GUI without WebView (PRD §7). Own winit loop with egui-winit instead of eframe:
+# the window is destroyed while TeamSay is in the tray (ADR-0006). Drawn by src/raster.rs
+# and shown by softbuffer: a graphics driver takes more memory than TeamSay (ADR-0016).
 egui = { version = "0.38", default-features = false }
-egui_glow = { version = "0.38", default-features = false, features = ["winit", "clipboard"] }
+egui-winit = { version = "0.38", default-features = false, features = ["clipboard", "wayland", "x11"] }
 winit = "0.30"
-glutin = "0.32"
-glutin-winit = "0.5"
-glow = "0.17"
+softbuffer = { version = "0.4.8", default-features = false, features = ["x11", "x11-dlopen", "wayland", "wayland-dlopen"] }
 # Tray icon and its menu (Windows: Shell_NotifyIcon). Linux appindicator off for now.
 tray-icon = { version = "0.24", default-features = false }
-# Filled Phosphor icons (MIT), closest open match to the SF Symbols in novo-auto.
-egui-phosphor = { version = "0.15", default-features = false, features = ["fill", "bold"] }
 
 teamsay-protocol = { path = "../../crates/protocol" }
 teamsay-transport = { path = "../../crates/transport" }
@@ -46,12 +41,21 @@ winresource = "0.1"
 teamsay-server = { path = "../server" }
 
 [target.'cfg(windows)'.dependencies]
-# EmptyWorkingSet after closing the window; already in the tree through arboard.
-windows-sys = { version = "0.61", features = ["Win32_System_ProcessStatus", "Win32_System_Threading"] }
+# EmptyWorkingSet after closing the window, the local time; already in the tree through
+# arboard.
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_ProcessStatus",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+] }
+
+[target.'cfg(unix)'.dependencies]
+# The local time.
+libc = "0.2"
 
 # The workspace forbids unsafe code. Here it is denied and allowed only in
-# src/gl.rs (OpenGL context creation) and src/platform.rs (EmptyWorkingSet),
-# both FFI, see ADR-0006.
+# src/platform.rs, see ADR-0006.
 [lints.rust]
 unsafe_code = "deny"
 

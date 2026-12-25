@@ -1,193 +1,1075 @@
-//! Components of the novo-auto look (`docs/design.md` → Components).
+//! Components of the interface (`docs/design.md` → Components).
 
 use egui::{
-    Align, Align2, Color32, CornerRadius, CursorIcon, Layout, Response, RichText, Sense, Stroke,
-    Ui, UiBuilder, Vec2, vec2,
+    Align, Align2, Color32, CornerRadius, CursorIcon, Frame, Id, Key, Layout, Margin, Modal, Rect,
+    Response, RichText, ScrollArea, Sense, Stroke, TextEdit, Ui, UiBuilder, Vec2, vec2,
 };
 
-use crate::theme::{c, icon, regular, semibold};
+use crate::lang::tr;
+use crate::theme::{c, icon, regular, semibold, size};
 
-const FULL: CornerRadius = CornerRadius::same(255);
+fn clickable(r: Response) -> Response {
+    r.on_hover_cursor(CursorIcon::PointingHand)
+}
 
-/// Coloured glyph in a tinted circle.
-pub fn icon_circle(ui: &mut Ui, glyph: &str, glyph_color: Color32, circle: Color32, d: f32) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::splat(d), Sense::hover());
+/// Colours of a raised button: its face, the face under the pointer, the side below and
+/// what is written on it.
+#[derive(Clone, Copy)]
+struct Paint {
+    face: Color32,
+    hover: Color32,
+    side: Color32,
+    text: Color32,
+}
+
+const ORANGE: Paint = Paint {
+    face: c::ACCENT,
+    hover: c::ACCENT_LIGHT,
+    side: c::ACCENT_DEEP,
+    text: c::ON_ACCENT,
+};
+const DARK: Paint = Paint {
+    face: c::BUTTON,
+    hover: c::BUTTON_LIGHT,
+    side: c::BUTTON_SIDE,
+    text: c::TEXT,
+};
+const RED: Paint = Paint {
+    face: c::RED_BUTTON,
+    hover: c::RED_BUTTON_LIGHT,
+    side: c::RED_BUTTON_SIDE,
+    text: c::TEXT,
+};
+
+/// Pressed right now. egui's own answer ends when a press gets too long for a click; here
+/// it lasts until the button is let go or the pointer leaves.
+fn held(ui: &Ui, resp: &Response) -> bool {
+    let id = resp.id.with("held");
+    let before = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or_default();
+    let down = ui.input(|i| i.pointer.primary_down());
+    let now = resp.is_pointer_button_down_on() || (before && down);
+    if now != before {
+        ui.data_mut(|d| d.insert_temp(id, now));
+    }
+    now && resp.contains_pointer()
+}
+
+/// A button with thickness: a face on top of a darker side. The face sinks while it is
+/// pressed, and stays low when `down`. `resp` covers both; returns the face to write on.
+fn raised(
+    ui: &Ui,
+    resp: &Response,
+    radius: impl Into<CornerRadius>,
+    depth: f32,
+    paint: Paint,
+    down: bool,
+) -> Rect {
+    let pressed = down || held(ui, resp);
+    let sunk = ui.ctx().animate_bool_with_time(resp.id, pressed, 0.06);
+    let base = resp.rect;
+    let radius = radius.into();
+    let top = base.top() + (sunk * (depth - 1.0)).round();
+    let face = Rect::from_min_size(
+        egui::pos2(base.left(), top),
+        vec2(base.width(), base.height() - depth),
+    );
+    let side = Rect::from_min_max(egui::pos2(base.left(), top), base.max);
     let p = ui.painter();
-    p.circle_filled(rect.center(), d / 2.0, circle);
+    p.rect_filled(side, radius, paint.side);
+    let hovered = resp.hovered() && !pressed;
+    p.rect_filled(face, radius, if hovered { paint.hover } else { paint.face });
+    if resp.has_focus() {
+        p.rect_stroke(
+            face,
+            radius,
+            Stroke::new(2.0, c::TEXT),
+            egui::StrokeKind::Inside,
+        );
+    }
+    face
+}
+
+/// How a round button looks.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Tone {
+    /// Only the glyph, a circle on hover.
+    Bare,
+    Plain,
+    /// Something is switched off: red and pressed in.
+    Off,
+    /// The voice is being sent: orange and pressed in.
+    Live,
+    /// Orange and raised: the thing to press now.
+    Main,
+}
+
+/// Height of the side of a round button, which adds to its width `d`.
+pub fn round_depth(d: f32) -> f32 {
+    if d < 32.0 { 3.0 } else { 5.0 }
+}
+
+/// `d`: width; all but the bare ones are [`round_depth`] taller.
+pub fn round_button(ui: &mut Ui, glyph: &str, d: f32, tone: Tone) -> Response {
+    let paint = match tone {
+        Tone::Bare => return bare_button(ui, glyph, d),
+        Tone::Plain => DARK,
+        Tone::Off => RED,
+        Tone::Live | Tone::Main => ORANGE,
+    };
+    let (_, resp) = ui.allocate_exact_size(vec2(d, d + round_depth(d)), Sense::click());
+    let down = matches!(tone, Tone::Off | Tone::Live);
+    let face = raised(ui, &resp, d / 2.0, round_depth(d), paint, down);
+    ui.painter().text(
+        face.center(),
+        Align2::CENTER_CENTER,
+        glyph,
+        icon(glyph, (d * 0.44).round()),
+        paint.text,
+    );
+    clickable(resp)
+}
+
+/// Raised buttons joined in one piece. Returns the number of the clicked one; the one that
+/// is `danger` turns red under the pointer.
+pub fn button_group(ui: &mut Ui, buttons: &[(&str, &str)], danger: usize) -> Option<usize> {
+    let (size, depth, round) = (vec2(30.0, 25.0), 3.0, 9);
+    let last = buttons.len().saturating_sub(1);
+    let mut clicked = None;
+    let all = vec2(size.x * buttons.len() as f32 + last as f32, size.y);
+    ui.allocate_ui_with_layout(all, Layout::left_to_right(Align::Center), |ui| {
+        // The gap is the line between them.
+        ui.spacing_mut().item_spacing.x = 1.0;
+        for (i, (glyph, tip)) in buttons.iter().enumerate() {
+            let (_, resp) = ui.allocate_exact_size(size, Sense::click());
+            let paint = if i == danger && resp.hovered() {
+                RED
+            } else {
+                DARK
+            };
+            let end = |at: usize| if i == at { round } else { 0 };
+            let corners = CornerRadius {
+                nw: end(0),
+                sw: end(0),
+                ne: end(last),
+                se: end(last),
+            };
+            let face = raised(ui, &resp, corners, depth, paint, false);
+            ui.painter().text(
+                face.center(),
+                Align2::CENTER_CENTER,
+                glyph,
+                icon(glyph, 11.0),
+                paint.text,
+            );
+            if clickable(resp).on_hover_text(*tip).clicked() {
+                clicked = Some(i);
+            }
+        }
+    });
+    clicked
+}
+
+fn bare_button(ui: &mut Ui, glyph: &str, d: f32) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(d), Sense::click());
+    let (fill, color, zoom) = if held(ui, &resp) {
+        (c::CONTROL, c::ACCENT, 0.88)
+    } else if resp.hovered() {
+        (c::RAISED, c::TEXT, 1.0)
+    } else {
+        (Color32::TRANSPARENT, c::TEXT_SECONDARY, 1.0)
+    };
+    let p = ui.painter();
+    p.circle_filled(rect.center(), d / 2.0 * zoom, fill);
     p.text(
         rect.center(),
         Align2::CENTER_CENTER,
         glyph,
-        icon(glyph, d * 0.5),
-        glyph_color,
-    );
-}
-
-/// Letter avatar; a green ring while the user speaks.
-pub fn avatar(ui: &mut Ui, name: &str, color: Color32, circle: Color32, d: f32, speaking: bool) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::splat(d + 4.0), Sense::hover());
-    let p = ui.painter();
-    p.circle_filled(rect.center(), d / 2.0, circle);
-    let letter: String = name
-        .chars()
-        .next()
-        .map(|ch| ch.to_uppercase().collect())
-        .unwrap_or_default();
-    p.text(
-        rect.center(),
-        Align2::CENTER_CENTER,
-        letter,
-        semibold(d * 0.45),
+        icon(glyph, (d * 0.5 * zoom).round()),
         color,
     );
-    if speaking {
-        p.circle_stroke(rect.center(), d / 2.0 + 1.5, Stroke::new(2.0, c::GREEN));
+    clickable(resp)
+}
+
+/// Words to click.
+pub fn link(ui: &mut Ui, text: &str) -> Response {
+    let font = regular(13.0);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text.to_owned(), font, Color32::PLACEHOLDER);
+    let (rect, resp) = ui.allocate_exact_size(galley.size() + vec2(0.0, 12.0), Sense::click());
+    let color = if held(ui, &resp) {
+        c::ACCENT
+    } else if resp.hovered() {
+        c::TEXT
+    } else {
+        c::TEXT_SECONDARY
+    };
+    let at = rect.left_center() - vec2(0.0, galley.size().y / 2.0);
+    ui.painter().galley(at, galley, color);
+    clickable(resp)
+}
+
+/// How a person's character looks right now.
+#[derive(Clone, Copy, Default)]
+pub struct Mood {
+    pub talking: bool,
+    /// The microphone is off: the eyes are closed.
+    pub muted: bool,
+}
+
+/// Colour behind a person's character. Made of the server's permanent number of the user,
+/// so it survives a change of the nickname; the golden ratio puts neighbours far apart.
+fn backdrop(user: u32) -> Color32 {
+    let hue = (f64::from(user) * 0.618_033_988_749_895).fract() as f32;
+    // Numbers that land on a similar hue still differ in depth.
+    let (s, v) = [(0.62, 1.0), (0.78, 0.86), (0.45, 0.96)][user as usize % 3];
+    egui::ecolor::HsvaGamma {
+        h: hue,
+        s,
+        v,
+        a: 1.0,
+    }
+    .into()
+}
+
+const SHAPES: u32 = 10;
+
+/// Outline of a character within a circle of radius `r`. Made of discs and rounded polygons
+/// of one colour, so any of them may overlap.
+fn body(p: &egui::Painter, centre: egui::Pos2, r: f32, shape: u32, color: Color32) {
+    let disc = |x: f32, y: f32, radius: f32| {
+        p.circle_filled(centre + vec2(x, y) * r, radius * r, color);
+    };
+    let ring = |count: u32, distance: f32, radius: f32| {
+        for i in 0..count {
+            let a = i as f32 / count as f32 * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
+            disc(a.cos() * distance, a.sin() * distance, radius);
+        }
+    };
+    // Corners clockwise, rounded by `round`.
+    let polygon = |corners: &[(f32, f32)], round: f32| {
+        let n = corners.len();
+        let at = |i: usize| vec2(corners[i % n].0, corners[i % n].1);
+        let mut points = Vec::with_capacity(n * 9);
+        for i in 0..n {
+            // Outward direction of the side between two corners.
+            let out = |from: Vec2, to: Vec2| vec2((to - from).y, (from - to).x).angle();
+            let from = out(at(i + n - 1), at(i));
+            let turn = (out(at(i), at(i + 1)) - from).rem_euclid(std::f32::consts::TAU);
+            for k in 0..=8 {
+                let a = from + turn * k as f32 / 8.0;
+                points.push(centre + (at(i) + Vec2::angled(a) * round) * r);
+            }
+        }
+        p.add(egui::Shape::convex_polygon(points, color, Stroke::NONE));
+    };
+    match shape {
+        // The logo itself.
+        0 => {
+            let points = (0..48)
+                .map(|i| {
+                    let a = i as f32 / 48.0 * std::f32::consts::TAU;
+                    let edge = 45.0 + 1.5 * (2.0 * a - 0.4).cos() + 2.2 * (3.0 * a - 1.2).cos();
+                    centre + Vec2::angled(a) * edge / 47.0 * r
+                })
+                .collect();
+            p.add(egui::Shape::convex_polygon(points, color, Stroke::NONE));
+        }
+        // Square.
+        1 => polygon(
+            &[(-0.52, -0.52), (0.52, -0.52), (0.52, 0.52), (-0.52, 0.52)],
+            0.34,
+        ),
+        // Flower.
+        2 => {
+            disc(0.0, 0.0, 0.7);
+            ring(6, 0.6, 0.38);
+        }
+        // Hexagon.
+        3 => polygon(
+            &[
+                (-0.4, -0.7),
+                (0.4, -0.7),
+                (0.8, 0.0),
+                (0.4, 0.7),
+                (-0.4, 0.7),
+                (-0.8, 0.0),
+            ],
+            0.18,
+        ),
+        // Cat.
+        4 => {
+            disc(0.0, 0.12, 0.86);
+            polygon(&[(-0.68, -0.8), (-0.12, -0.5), (-0.66, 0.0)], 0.12);
+            polygon(&[(0.68, -0.8), (0.66, 0.0), (0.12, -0.5)], 0.12);
+        }
+        // Drop.
+        5 => {
+            disc(0.0, 0.2, 0.78);
+            polygon(&[(0.0, -0.82), (0.56, -0.12), (-0.56, -0.12)], 0.16);
+        }
+        // Ghost.
+        6 => {
+            disc(0.0, -0.14, 0.82);
+            polygon(
+                &[(-0.7, -0.14), (0.7, -0.14), (0.7, 0.6), (-0.7, 0.6)],
+                0.12,
+            );
+            for x in [-0.55, 0.0, 0.55] {
+                disc(x, 0.68, 0.27);
+            }
+        }
+        // Clover.
+        7 => {
+            for (x, y) in [(-0.42, -0.42), (0.42, -0.42), (0.42, 0.42), (-0.42, 0.42)] {
+                disc(x, y, 0.5);
+            }
+        }
+        // Bear.
+        8 => {
+            disc(0.0, 0.1, 0.86);
+            disc(-0.62, -0.6, 0.32);
+            disc(0.62, -0.6, 0.32);
+        }
+        // Sun.
+        _ => {
+            disc(0.0, 0.0, 0.8);
+            ring(11, 0.78, 0.2);
+        }
     }
 }
 
-/// Round toolbar button (`nav` fill, lighter on hover). `alert` = red, for an
-/// active mute; `enabled = false` dims it and ignores clicks.
-pub fn tool_button(ui: &mut Ui, glyph: &str, d: f32, alert: bool, enabled: bool) -> Response {
-    let sense = if enabled {
-        Sense::click()
-    } else {
-        Sense::hover()
-    };
-    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(d), sense);
-    let (fill, fg) = match (alert, enabled, resp.hovered()) {
-        (true, _, _) => (c::RED_CIRCLE, c::RED),
-        (false, false, _) => (c::SECTION, c::TEXT_SECONDARY),
-        (false, true, true) => (c::RAISED, c::TEXT_STRONG),
-        (false, true, false) => (c::NAV, c::TEXT_STRONG),
-    };
+/// A person as the logo's character: outline and colour are of their own.
+pub fn face(p: &egui::Painter, centre: egui::Pos2, d: f32, user: u32, mood: Mood) {
+    if mood.talking {
+        p.circle_stroke(centre, d * 0.5 + 3.0, Stroke::new(2.5, c::ACCENT));
+    }
+    // 7 and the number of shapes have no common divisor: neighbours differ, all are used.
+    let shape = user.wrapping_mul(7) % SHAPES;
+    body(p, centre, d * 0.5, shape, backdrop(user));
+    let front = centre + vec2(-d * 0.01, d * 0.01);
+    body(p, front, d * 0.34, shape, c::BG);
+    for side in [-1.0, 1.0] {
+        // Tilted by 6°, as in the logo.
+        let eye = front + vec2(side * d * 0.09, side * d * 0.009);
+        let half = if mood.muted {
+            vec2(d * 0.055, 0.0)
+        } else {
+            vec2(-d * 0.009, d * 0.075)
+        };
+        let width = if mood.muted { d * 0.05 } else { d * 0.085 };
+        p.line_segment([eye - half, eye + half], Stroke::new(width, c::TEXT));
+        for end in [eye - half, eye + half] {
+            p.circle_filled(end, width / 2.0, c::TEXT);
+        }
+    }
+}
+
+/// [`face`] as a part of a line.
+pub fn avatar(ui: &mut Ui, user: u32, d: f32, mood: Mood) {
+    // With room for the ring around someone who talks.
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(d + 12.0), Sense::hover());
+    face(ui.painter(), rect.center(), d, user, mood);
+}
+
+/// A person in the room: the character, the name below and signs on the corners.
+pub fn person(
+    ui: &mut Ui,
+    user: u32,
+    name: &str,
+    me: bool,
+    mood: Mood,
+    corner: Option<(&str, Color32)>,
+    rank: Option<&str>,
+) -> Response {
+    const D: f32 = 42.0;
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 74.0), Sense::click());
+    let held = held(ui, &resp);
+    if held || resp.hovered() || resp.has_focus() {
+        let fill = if held { c::CONTROL } else { c::RAISED };
+        ui.painter().rect_filled(rect, size::ROW_RADIUS, fill);
+    }
+    let centre = egui::pos2(rect.center().x, rect.top() + 28.0);
     let p = ui.painter();
-    p.circle_filled(rect.center(), d / 2.0, fill);
-    p.text(
+    face(p, centre, if held { D * 0.9 } else { D }, user, mood);
+    let sign = |at: Vec2, glyph: &str, color: Color32| {
+        p.circle_filled(centre + at, 9.5, c::SECTION);
+        p.circle_filled(centre + at, 8.0, c::CONTROL);
+        p.text(
+            centre + at,
+            Align2::CENTER_CENTER,
+            glyph,
+            icon(glyph, 10.0),
+            color,
+        );
+    };
+    if let Some((glyph, color)) = corner {
+        sign(vec2(16.0, 15.0), glyph, color);
+    }
+    if let Some(glyph) = rank {
+        sign(vec2(16.0, -15.0), glyph, c::YELLOW);
+    }
+    let (font, color) = match (me, mood.muted) {
+        (true, _) => (semibold(13.0), c::ACCENT),
+        (false, true) => (regular(13.0), c::TEXT_SECONDARY),
+        (false, false) => (regular(13.0), c::TEXT),
+    };
+    let mut job = egui::text::LayoutJob::simple_singleline(name.to_owned(), font, color);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width() - 4.0);
+    let galley = p.layout_job(job);
+    let at = egui::pos2(rect.center().x - galley.size().x / 2.0, rect.top() + 54.0);
+    p.galley(at, galley, color);
+    clickable(resp)
+}
+
+/// A raised card to press; `add` draws on its face.
+pub fn plate(ui: &mut Ui, add: impl FnOnce(&mut Ui)) -> Response {
+    let (_, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 62.0), Sense::click());
+    let paint = Paint {
+        face: c::SECTION,
+        hover: c::NAV,
+        side: c::BLACK,
+        text: c::TEXT,
+    };
+    let radius = f32::from(size::CARD_RADIUS);
+    let face = raised(ui, &resp, radius, 5.0, paint, false);
+    let mut child = ui.new_child(
+        UiBuilder::new()
+            .max_rect(face.shrink2(vec2(12.0, 0.0)))
+            .layout(Layout::left_to_right(Align::Center)),
+    );
+    child.spacing_mut().item_spacing.x = 10.0;
+    child.style_mut().interaction.selectable_labels = false;
+    add(&mut child);
+    clickable(resp)
+}
+
+/// Another room: `add` gets the space left of `faces`.
+pub fn door(ui: &mut Ui, faces: &[(u32, Mood)], add: impl FnOnce(&mut Ui)) -> Response {
+    const D: f32 = 28.0;
+    const STEP: f32 = 19.0;
+    const MOST: usize = 4;
+    plate(ui, |ui| {
+        let mut inner = ui.max_rect();
+        let extra = faces.len().saturating_sub(MOST);
+        if extra > 0 {
+            let at = inner.right_center();
+            let r = ui.painter().text(
+                at,
+                Align2::RIGHT_CENTER,
+                format!("+{extra}"),
+                semibold(12.0),
+                c::TEXT_SECONDARY,
+            );
+            inner.max.x = r.left() - 4.0;
+        }
+        let shown = &faces[..faces.len().min(MOST)];
+        if !shown.is_empty() {
+            let width = D + STEP * (shown.len() - 1) as f32;
+            let left = inner.right() - width + D / 2.0;
+            for (i, (user, mood)) in shown.iter().enumerate() {
+                let at = egui::pos2(left + STEP * i as f32, inner.center().y);
+                ui.painter().circle_filled(at, D / 2.0 + 1.0, c::SECTION);
+                face(ui.painter(), at, D, *user, *mood);
+            }
+            inner.max.x -= width + 8.0;
+        }
+        ui.set_max_width(inner.width());
+        add(ui);
+    })
+}
+
+/// Glyph in a rounded square: servers and channels.
+pub fn tile(ui: &mut Ui, glyph: &str, d: f32, active: bool) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(d), Sense::hover());
+    let (fill, color) = if active {
+        (c::ACCENT_CIRCLE, c::ACCENT)
+    } else {
+        (c::RAISED, c::TEXT_SECONDARY)
+    };
+    ui.painter().rect_filled(rect, d * 0.3, fill);
+    ui.painter().text(
         rect.center(),
         Align2::CENTER_CENTER,
         glyph,
-        icon(glyph, d * 0.46),
-        fg,
+        icon(glyph, (d * 0.5).round()),
+        color,
     );
-    if enabled {
-        resp.on_hover_cursor(CursorIcon::PointingHand)
-    } else {
-        resp
+}
+
+/// A full-width line that can be clicked; lighter under the pointer.
+pub fn row(ui: &mut Ui, height: f32, add: impl FnOnce(&mut Ui)) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
+    let held = held(ui, &resp);
+    let sunk = if held { 2.0 } else { 0.0 };
+    if held || resp.hovered() || resp.has_focus() {
+        let fill = if held { c::CONTROL } else { c::RAISED };
+        ui.painter()
+            .rect_filled(rect.shrink(sunk), size::ROW_RADIUS, fill);
     }
-}
-
-/// Pill with a glyph and text, as novo-auto's period selector.
-pub fn pill(ui: &mut Ui, glyph: &str, glyph_color: Color32, text: &str) {
-    egui::Frame::new()
-        .fill(c::PILL)
-        .corner_radius(FULL)
-        .inner_margin(egui::Margin::symmetric(12, 7))
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
-                ui.label(
-                    RichText::new(glyph)
-                        .font(icon(glyph, 11.0))
-                        .color(glyph_color),
-                );
-                ui.label(
-                    RichText::new(text)
-                        .font(regular(13.0))
-                        .color(c::TEXT_SECONDARY),
-                );
-            });
-        });
-}
-
-/// Pill-shaped tab: `accent` fill when selected, as novo-auto's segmented control.
-pub fn tab(ui: &mut Ui, text: &str, selected: bool) -> Response {
-    let galley = ui.painter().layout_no_wrap(
-        text.to_owned(),
-        semibold(13.0),
-        if selected { c::ON_ACCENT } else { c::TEXT },
-    );
-    let size = galley.size() + vec2(28.0, 12.0);
-    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
-    let fill = if selected {
-        c::ACCENT
-    } else if resp.hovered() {
-        c::RAISED
-    } else {
-        c::PILL
-    };
-    ui.painter().rect_filled(rect, FULL, fill);
-    ui.painter()
-        .galley(rect.center() - galley.size() / 2.0, galley, c::TEXT);
-    resp.on_hover_cursor(CursorIcon::PointingHand)
-}
-
-/// White button with dark text and a glyph, filling the available width.
-pub fn primary_button(ui: &mut Ui, glyph: &str, text: &str) -> Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 42.0), Sense::click());
-    let fill = if resp.hovered() {
-        c::ACCENT
-    } else {
-        c::TEXT_STRONG
-    };
-    let p = ui.painter();
-    p.rect_filled(rect, FULL, fill);
-    let galley = p.layout_no_wrap(text.to_owned(), semibold(15.0), c::ON_ACCENT);
-    let glyph_w = 22.0;
-    let left = rect.center().x - (galley.size().x + glyph_w) / 2.0;
-    p.text(
-        egui::pos2(left + 8.0, rect.center().y),
-        Align2::CENTER_CENTER,
-        glyph,
-        icon(glyph, 16.0),
-        c::ON_ACCENT,
-    );
-    p.galley(
-        egui::pos2(left + glyph_w, rect.center().y - galley.size().y / 2.0),
-        galley,
-        c::ON_ACCENT,
-    );
-    resp.on_hover_cursor(CursorIcon::PointingHand)
-}
-
-/// Full-width tree row (server, channel, user): highlighted on hover, `accent_tint`
-/// when selected. `indent` shifts the content right.
-pub fn tree_row(ui: &mut Ui, indent: f32, selected: bool, add: impl FnOnce(&mut Ui)) -> Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::click());
-    let fill = if selected {
-        c::ACCENT_TINT
-    } else if resp.hovered() {
-        c::RAISED
-    } else {
-        Color32::TRANSPARENT
-    };
-    ui.painter().rect_filled(rect, 12, fill);
-    let mut inner = rect.shrink2(vec2(10.0, 0.0));
-    inner.min.x += indent;
     let mut child = ui.new_child(
         UiBuilder::new()
-            .max_rect(inner)
+            .max_rect(rect.shrink2(vec2(8.0 + sunk, 0.0)))
             .layout(Layout::left_to_right(Align::Center)),
     );
     child.spacing_mut().item_spacing.x = 8.0;
     // Selectable text would take the clicks meant for the row.
     child.style_mut().interaction.selectable_labels = false;
     add(&mut child);
-    resp
+    clickable(resp)
 }
 
-/// Small round indicator before a nickname: green while speaking.
-pub fn status_dot(ui: &mut Ui, speaking: bool) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::splat(12.0), Sense::hover());
-    let p = ui.painter();
-    if speaking {
-        p.circle_filled(rect.center(), 6.0, c::GREEN.gamma_multiply(0.3));
-        p.circle_filled(rect.center(), 4.0, c::GREEN);
+/// A line of a menu.
+pub fn menu_row(ui: &mut Ui, glyph: &str, text: &str, danger: bool) -> Response {
+    row(ui, size::ROW_HEIGHT, |ui| {
+        let color = if danger { c::RED } else { c::TEXT_SECONDARY };
+        ui.label(self::glyph(glyph, 18.0, color));
+        ui.add_space(2.0);
+        let color = if danger { c::RED } else { c::TEXT };
+        ui.label(RichText::new(text).font(regular(15.0)).color(color));
+    })
+}
+
+pub fn card(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+    Frame::new()
+        .fill(c::SECTION)
+        .corner_radius(size::CARD_RADIUS)
+        .inner_margin(Margin::same(4))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 0.0;
+            add(ui);
+        });
+}
+
+/// Tab, pressed in when selected, with a dot when there is something new behind it.
+pub fn tab(ui: &mut Ui, text: &str, selected: bool, news: bool) -> Response {
+    let color = if selected { c::ON_ACCENT } else { c::TEXT };
+    let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), semibold(13.0), color);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(110.0);
+    let galley = ui.painter().layout_job(job);
+    let depth = 3.0;
+    let size = galley.size() + vec2(26.0, 13.0 + depth);
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    let paint = if selected { ORANGE } else { DARK };
+    let face = raised(ui, &resp, 12.0, depth, paint, false);
+    ui.painter()
+        .galley(face.center() - galley.size() / 2.0, galley, color);
+    if news {
+        news_dot(ui, rect.right_top() + vec2(-5.0, 5.0));
+    }
+    clickable(resp)
+}
+
+/// Joined buttons of equal width, one of them chosen: name and whether it has news.
+/// Returns the number of the clicked one.
+pub fn segments(ui: &mut Ui, names: &[(&str, bool)], chosen: usize) -> Option<usize> {
+    const DEPTH: f32 = 4.0;
+    let last = names.len().saturating_sub(1);
+    let width = (ui.available_width() - last as f32) / names.len() as f32;
+    let mut clicked = None;
+    let all = vec2(ui.available_width(), 34.0 + DEPTH);
+    ui.allocate_ui_with_layout(all, Layout::left_to_right(Align::Min), |ui| {
+        ui.spacing_mut().item_spacing.x = 1.0;
+        for (i, (name, news)) in names.iter().enumerate() {
+            let (rect, resp) = ui.allocate_exact_size(vec2(width, all.y), Sense::click());
+            let paint = if i == chosen { ORANGE } else { DARK };
+            let end = |at: usize| if i == at { size::FIELD_RADIUS } else { 0 };
+            let corners = CornerRadius {
+                nw: end(0),
+                sw: end(0),
+                ne: end(last),
+                se: end(last),
+            };
+            let face = raised(ui, &resp, corners, DEPTH, paint, false);
+            let mut job = egui::text::LayoutJob::simple_singleline(
+                (*name).to_owned(),
+                semibold(13.0),
+                paint.text,
+            );
+            job.wrap = egui::text::TextWrapping::truncate_at_width(width - 28.0);
+            let galley = ui.painter().layout_job(job);
+            ui.painter()
+                .galley(face.center() - galley.size() / 2.0, galley, paint.text);
+            if *news {
+                news_dot(ui, rect.right_top() + vec2(-10.0, 10.0));
+            }
+            if clickable(resp).clicked() {
+                clicked = Some(i);
+            }
+        }
+    });
+    clicked
+}
+
+/// A message to draw with [`bubble`].
+pub struct Bubble<'a> {
+    pub user: u32,
+    pub name: &'a str,
+    pub text: &'a str,
+    pub time: &'a str,
+    /// Ours are orange and on the right.
+    pub me: bool,
+    /// The first and the last of several messages in a row from one person.
+    pub first: bool,
+    pub last: bool,
+}
+
+pub fn bubble(ui: &mut Ui, b: &Bubble<'_>) {
+    const FACE: f32 = 30.0;
+    const PAD: Vec2 = vec2(12.0, 7.0);
+    const DEPTH: f32 = 2.0;
+    let (fill, side, color, faint) = if b.me {
+        (c::ACCENT, c::ACCENT_DEEP, c::ON_ACCENT, c::ACCENT_TINT)
     } else {
-        p.circle_filled(rect.center(), 4.0, c::CONTROL);
+        (c::PILL, c::SECTION, c::TEXT, c::GREY)
+    };
+    let beside = if b.me { 0.0 } else { FACE + 8.0 };
+    let widest = (ui.available_width() * 0.84 - beside - 2.0 * PAD.x).max(80.0);
+    let p = ui.painter();
+    let text = p.layout(b.text.to_owned(), regular(14.0), color, widest);
+    let time = p.layout_no_wrap(b.time.to_owned(), regular(10.0), faint);
+    let name = (b.first && !b.me).then(|| {
+        let color = backdrop(b.user).lerp_to_gamma(Color32::WHITE, 0.3);
+        let mut job =
+            egui::text::LayoutJob::simple_singleline(b.name.to_owned(), semibold(12.0), color);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(widest);
+        p.layout_job(job)
+    });
+
+    // The time goes into the last line of the text if there is room.
+    let end = text.rows.last().map_or(0.0, |r| r.rect().right()) + 8.0 + time.size().x;
+    let below = if end > widest { 12.0 } else { 0.0 };
+    let above = name.as_ref().map_or(0.0, |n| n.size().y + 2.0);
+    let mut width = text.size().x.max(name.as_ref().map_or(0.0, |n| n.size().x));
+    width = width.max(if below > 0.0 { time.size().x } else { end });
+    let inside = vec2(width, above + text.size().y + below);
+
+    let size = inside + 2.0 * PAD + vec2(0.0, DEPTH);
+    let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), size.y), Sense::hover());
+    if !ui.is_rect_visible(line) {
+        return;
+    }
+    let left = if b.me {
+        line.right() - size.x
+    } else {
+        line.left() + beside
+    };
+    let rect = Rect::from_min_size(egui::pos2(left, line.top()), size);
+    // Corners towards the speaker are tight where messages follow each other.
+    let (round, tight) = (16, 5);
+    let near_top = if b.first { round } else { tight };
+    let corners = if b.me {
+        CornerRadius {
+            nw: round,
+            sw: round,
+            ne: near_top,
+            se: tight,
+        }
+    } else {
+        CornerRadius {
+            nw: near_top,
+            sw: tight,
+            ne: round,
+            se: round,
+        }
+    };
+    let p = ui.painter();
+    let front = rect.with_max_y(rect.bottom() - DEPTH);
+    p.rect_filled(front.translate(vec2(0.0, DEPTH)), corners, side);
+    p.rect_filled(front, corners, fill);
+    if b.last && !b.me {
+        let centre = egui::pos2(line.left() + FACE / 2.0, rect.bottom() - FACE / 2.0);
+        face(p, centre, FACE, b.user, Mood::default());
+    }
+    let at = front.min + PAD;
+    if let Some(name) = name {
+        p.galley(at, name, c::TEXT);
+    }
+    let corner = front.max - vec2(PAD.x, PAD.y - 1.0) - time.size();
+    p.galley(corner, time, faint);
+    // A label, so that the text can be selected and copied.
+    let place = Rect::from_min_size(at + vec2(0.0, above), text.size());
+    // In a place of its own: it must not move the end of the bubble.
+    ui.new_child(UiBuilder::new().max_rect(place))
+        .add(egui::Label::new(text).selectable(true));
+}
+
+/// Something that happened, between the messages.
+pub fn event(ui: &mut Ui, text: &str, error: bool) {
+    let (fill, color) = if error {
+        (c::RED_CIRCLE, c::RED)
+    } else {
+        (c::SECTION, c::GREY)
+    };
+    let widest = ui.available_width() - 40.0;
+    let mut job = egui::text::LayoutJob::simple(text.to_owned(), regular(12.0), color, widest);
+    job.halign = Align::Center;
+    let galley = ui.painter().layout_job(job);
+    let size = galley.size() + vec2(20.0, 8.0);
+    let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), size.y), Sense::hover());
+    let rect = Rect::from_center_size(line.center(), size);
+    ui.painter().rect_filled(rect, 12.0, fill);
+    let top = egui::pos2(rect.center().x, rect.top() + 4.0);
+    ui.painter().galley(top, galley, color);
+}
+
+pub fn news_dot(ui: &Ui, at: egui::Pos2) {
+    ui.painter().circle_filled(at, 5.0, c::ACCENT);
+}
+
+/// The main action of a screen.
+pub fn primary_button(ui: &mut Ui, text: &str) -> Response {
+    wide_button(ui, text, ORANGE)
+}
+
+pub fn secondary_button(ui: &mut Ui, text: &str) -> Response {
+    wide_button(ui, text, DARK)
+}
+
+fn wide_button(ui: &mut Ui, text: &str, paint: Paint) -> Response {
+    let size = vec2(ui.available_width(), size::BUTTON_HEIGHT);
+    let (_, resp) = ui.allocate_exact_size(size, Sense::click());
+    let face = raised(ui, &resp, f32::from(size::ROW_RADIUS), 5.0, paint, false);
+    ui.painter().text(
+        face.center(),
+        Align2::CENTER_CENTER,
+        text,
+        semibold(15.0),
+        paint.text,
+    );
+    clickable(resp)
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Answer {
+    Yes,
+    No,
+}
+
+/// "Cancel" and the action of a sheet, side by side.
+fn answer(ui: &mut Ui, yes: &str, danger: bool) -> Option<Answer> {
+    ui.add_space(12.0);
+    ui.columns(2, |ui| {
+        let no = secondary_button(&mut ui[0], tr("Cancel", "Отмена")).clicked();
+        let yes = if danger {
+            wide_button(&mut ui[1], yes, RED)
+        } else {
+            primary_button(&mut ui[1], yes)
+        }
+        .clicked();
+        match (yes, no) {
+            (true, _) => Some(Answer::Yes),
+            (_, true) => Some(Answer::No),
+            _ => None,
+        }
+    })
+}
+
+/// A sheet slides up from the bottom. Returns what `add` does and whether the sheet has
+/// gone: dismissed with its cross, a swipe down, a click outside or Esc.
+pub fn sheet<R>(ui: &Ui, id: &str, heading: &str, add: impl FnOnce(&mut Ui) -> R) -> (R, bool) {
+    let (r, _, gone) = sheet_with(ui, id, heading, 90.0, add, |_| None);
+    (r, gone)
+}
+
+/// A sheet that ends with a question: "Cancel" or `yes`. They stay visible however long
+/// the rest is. Dismissing the sheet is a "no".
+pub fn question<R>(
+    ui: &Ui,
+    id: &str,
+    heading: &str,
+    (yes, danger): (&str, bool),
+    add: impl FnOnce(&mut Ui) -> R,
+) -> (R, Option<Answer>) {
+    let (r, chosen, gone) = sheet_with(ui, id, heading, 156.0, add, |ui| answer(ui, yes, danger));
+    let yes = chosen.filter(|a| *a == Answer::Yes);
+    (r, if gone { Some(Answer::No) } else { yes })
+}
+
+/// Where a sheet is between frames.
+#[derive(Clone, Copy)]
+struct Slide {
+    /// The frame it was last drawn in: after a pause it slides in anew.
+    frame: u64,
+    /// How far below its place.
+    offset: f32,
+    height: f32,
+    leaving: bool,
+}
+
+/// `margin`: height of everything but the part that scrolls.
+fn sheet_with<R>(
+    ui: &Ui,
+    id: &str,
+    heading: &str,
+    margin: f32,
+    add: impl FnOnce(&mut Ui) -> R,
+    foot: impl FnOnce(&mut Ui) -> Option<Answer>,
+) -> (R, Option<Answer>, bool) {
+    let (id, ctx) = (Id::unique(("sheet", id)), ui.ctx());
+    let screen = ctx.content_rect();
+    let frame = ctx.cumulative_frame_nr();
+    let mut slide = ctx
+        .data(|d| d.get_temp::<Slide>(id))
+        .filter(|s| s.frame + 1 >= frame)
+        .unwrap_or(Slide {
+            frame,
+            // Out of sight until its height is known.
+            offset: screen.height(),
+            height: 0.0,
+            leaving: false,
+        });
+    slide.frame = frame;
+
+    let tallest = (screen.height() - margin - 40.0).max(120.0);
+    let width = screen.width().min(460.0);
+    let there = (1.0 - slide.offset / slide.height.max(1.0)).clamp(0.0, 1.0);
+    let area = Modal::default_area(id)
+        .anchor(Align2::CENTER_BOTTOM, vec2(0.0, slide.offset))
+        .constrain(false)
+        .fade_in(false);
+    let r = Modal::new(id)
+        .area(area)
+        .backdrop_color(Color32::from_black_alpha((there * 150.0) as u8))
+        .frame(
+            Frame::new()
+                .fill(c::SECTION)
+                .corner_radius(CornerRadius {
+                    nw: size::SHEET_RADIUS,
+                    ne: size::SHEET_RADIUS,
+                    sw: 0,
+                    se: 0,
+                })
+                .inner_margin(Margin {
+                    left: 14,
+                    right: 14,
+                    top: 8,
+                    bottom: 16,
+                }),
+        )
+        .show(ctx, |ui| {
+            ui.set_width(width - 28.0);
+            // Under everything else: a swipe may start anywhere, clicks still get through.
+            let whole = Rect::from_min_size(
+                ui.max_rect().min - vec2(14.0, 8.0),
+                vec2(width, slide.height),
+            );
+            let swipe = ui.interact(whole, id.with("swipe"), Sense::drag());
+            let (handle, _) =
+                ui.allocate_exact_size(vec2(ui.available_width(), 6.0), Sense::hover());
+            ui.painter().rect_filled(
+                Rect::from_center_size(handle.center(), vec2(38.0, 4.0)),
+                2.0,
+                c::CONTROL,
+            );
+            let mut cross = false;
+            ui.horizontal(|ui| {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    cross = round_button(ui, crate::icon::X, 28.0, Tone::Plain)
+                        .on_hover_text(tr("Close", "Закрыть"))
+                        .clicked();
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        let heading = RichText::new(heading).font(semibold(18.0));
+                        ui.add(egui::Label::new(heading).selectable(false).truncate());
+                    });
+                });
+            });
+            ui.add_space(4.0);
+            let r = ScrollArea::vertical()
+                .max_height(tallest)
+                // The area offers the height it had before; the content decides instead.
+                .min_scrolled_height(tallest)
+                .auto_shrink([false, true])
+                .show(ui, add)
+                .inner;
+            (r, foot(ui), swipe, cross)
+        });
+    let dismissed = r.should_close();
+    let (inner, answer, swipe, cross) = r.inner;
+
+    let height = r.response.rect.height();
+    if slide.height == 0.0 {
+        slide.offset = height;
+    }
+    slide.height = height;
+    slide.leaving |= dismissed || cross || answer == Some(Answer::No);
+    if swipe.dragged() && !slide.leaving {
+        slide.offset = (slide.offset + swipe.drag_delta().y).max(0.0);
+    } else {
+        let fast = ctx.input(|i| i.pointer.velocity().y) > 600.0;
+        if swipe.drag_stopped() && (slide.offset > height * 0.3 || (fast && slide.offset > 12.0)) {
+            slide.leaving = true;
+        }
+        let target = if slide.leaving { height } else { 0.0 };
+        let dt = ctx.input(|i| i.stable_dt).min(0.05);
+        slide.offset += (target - slide.offset) * (1.0 - (-18.0 * dt).exp());
+        if (target - slide.offset).abs() < 1.0 {
+            slide.offset = target;
+        } else {
+            ctx.request_repaint();
+        }
+    }
+    let gone = slide.leaving && slide.offset >= height;
+    if gone {
+        ctx.data_mut(|d| d.remove::<Slide>(id));
+        ctx.request_repaint();
+    } else {
+        ctx.data_mut(|d| d.insert_temp(id, slide));
+    }
+    (inner, answer.filter(|_| !slide.leaving), gone)
+}
+
+/// Gives a field the same thickness as the buttons have; the side is orange while the
+/// field is being typed into.
+fn thick(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> Response) -> Response {
+    const DEPTH: f32 = 4.0;
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let below = ui.painter().add(egui::Shape::Noop);
+        // The orange side shows the focus instead of an outline.
+        ui.visuals_mut().selection.stroke.width = 0.0;
+        let r = add(ui);
+        let side = Rect::from_min_max(
+            r.rect.min + vec2(0.0, f32::from(size::FIELD_RADIUS)),
+            r.rect.max + vec2(0.0, DEPTH),
+        );
+        let color = if r.has_focus() {
+            c::ACCENT
+        } else {
+            c::BUTTON_SIDE
+        };
+        let shape = egui::epaint::RectShape::filled(side, size::FIELD_RADIUS, color);
+        ui.painter().set(below, shape);
+        ui.add_space(DEPTH);
+        r
+    })
+    .inner
+}
+
+/// One line to type into, `width` wide.
+pub fn input(ui: &mut Ui, edit: TextEdit<'_>, width: f32, enabled: bool) -> Response {
+    thick(ui, |ui| {
+        ui.add_enabled(
+            enabled,
+            edit.margin(Margin::symmetric(13, 11)).desired_width(width),
+        )
+    })
+}
+
+pub fn field(ui: &mut Ui, label: &str, value: &mut String, hint: &str) {
+    ui.label(secondary(label));
+    let edit = TextEdit::singleline(value).hint_text(hint);
+    input(ui, edit, f32::INFINITY, true);
+    ui.add_space(4.0);
+}
+
+/// A list to choose from, looking like the other fields.
+pub fn choice(ui: &mut Ui, shown: &str, add: impl FnOnce(&mut Ui)) {
+    let size = vec2(ui.available_width(), size::BUTTON_HEIGHT);
+    let (_, resp) = ui.allocate_exact_size(size, Sense::click());
+    let paint = Paint {
+        face: c::RAISED,
+        ..DARK
+    };
+    let radius = f32::from(size::FIELD_RADIUS);
+    let face = raised(
+        ui,
+        &resp,
+        radius,
+        4.0,
+        paint,
+        egui::Popup::is_id_open(ui.ctx(), resp.id.with("list")),
+    );
+    let mut job =
+        egui::text::LayoutJob::simple_singleline(shown.to_owned(), regular(14.0), c::TEXT);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(face.width() - 48.0);
+    let galley = ui.painter().layout_job(job);
+    let at = face.left_center() + vec2(13.0, -galley.size().y / 2.0);
+    ui.painter().galley(at, galley, c::TEXT);
+    ui.painter().text(
+        face.right_center() - vec2(18.0, 0.0),
+        Align2::CENTER_CENTER,
+        crate::icon::CARET_DOWN,
+        icon(crate::icon::CARET_DOWN, 13.0),
+        c::TEXT_SECONDARY,
+    );
+    egui::Popup::menu(&clickable(resp.clone()))
+        .id(resp.id.with("list"))
+        .width(face.width() - 16.0)
+        .show(|ui| {
+            ui.set_width(face.width() - 16.0);
+            ScrollArea::vertical().max_height(220.0).show(ui, add);
+        });
+}
+
+/// One line of a list in [`choice`].
+pub fn option(ui: &mut Ui, text: &str, chosen: bool) -> Response {
+    row(ui, 34.0, |ui| {
+        let color = if chosen { c::ACCENT } else { c::TEXT };
+        let text = RichText::new(text).font(regular(14.0)).color(color);
+        ui.add(egui::Label::new(text).truncate());
+    })
+}
+
+/// A setting that is on or off.
+pub fn switch(ui: &mut Ui, on: &mut bool, text: &str) {
+    let r = row(ui, size::ROW_HEIGHT, |ui| {
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let (rect, _) = ui.allocate_exact_size(vec2(42.0, 24.0), Sense::hover());
+            let t = ui
+                .ctx()
+                .animate_bool_with_time(ui.scope_id().with(text), *on, 0.1);
+            let p = ui.painter();
+            let (track, side) = if *on {
+                (c::ACCENT, c::ACCENT_DEEP)
+            } else {
+                (c::CONTROL, c::BUTTON_SIDE)
+            };
+            p.rect_filled(rect, 12.0, side);
+            p.rect_filled(rect.with_max_y(rect.bottom() - 2.0), 11.0, track);
+            let x = egui::lerp(rect.left() + 11.0..=rect.right() - 11.0, t);
+            p.circle_filled(egui::pos2(x, rect.center().y - 1.0), 8.0, c::TEXT);
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                let text = RichText::new(text).font(regular(14.0));
+                ui.add(egui::Label::new(text).truncate());
+            });
+        });
+    });
+    if r.clicked() {
+        *on = !*on;
     }
 }
 
-/// Inline text helpers.
+pub fn enter_pressed(ui: &Ui) -> bool {
+    ui.input(|i| i.key_pressed(Key::Enter))
+}
+
+/// The logo's mark, at the exact size of its pixels.
+pub fn logo(ui: &mut Ui, d: f32) {
+    let ppp = ui.pixels_per_point();
+    let side = (d * ppp).round();
+    let id = Id::unique(("logo", side as u32));
+    let texture = ui.data_mut(|m| m.get_temp::<egui::TextureHandle>(id));
+    let texture = texture.unwrap_or_else(|| {
+        let (rgba, n) = crate::tray::icon_rgba(false, side as u32);
+        let image = egui::ColorImage::from_rgba_unmultiplied([n as usize; 2], &rgba);
+        let t = ui
+            .ctx()
+            .load_texture("logo", image, egui::TextureOptions::NEAREST);
+        ui.data_mut(|m| m.insert_temp(id, t.clone()));
+        t
+    });
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(d), Sense::hover());
+    let min = (rect.min.to_vec2() * ppp).round() / ppp;
+    ui.painter().image(
+        texture.id(),
+        Rect::from_min_size(min.to_pos2(), Vec2::splat(side / ppp)),
+        Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+        Color32::WHITE,
+    );
+}
+
 pub fn title(text: &str) -> RichText {
     RichText::new(text).font(semibold(15.0)).color(c::TEXT)
 }

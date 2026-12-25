@@ -66,6 +66,10 @@ pub fn dir() -> Option<PathBuf> {
 }
 
 fn path() -> Option<PathBuf> {
+    // Tests press "Save" too and must not touch the settings of whoever runs them.
+    if cfg!(test) {
+        return None;
+    }
     Some(dir()?.join("client.cfg"))
 }
 

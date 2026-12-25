@@ -19,17 +19,17 @@
   <a href="https://teamsay.novo.kg">Website</a> · <a href="#download">Download</a> · <a href="#run-a-server">Run a server</a> · <a href="docs/DEVELOPMENT.md">Development</a>
 </p>
 
-![The TeamSay window: channels, people and chat](site/assets/app.png)
+![TeamSay: the chat, the channels with their people, a person's menu](site/assets/app.png)
 
 ## Features
 
 - **Channels and chat.** Only people in the same channel hear you. Write to the channel or to the whole server.
 - **Push-to-talk in the background.** It works while a game is open. An open microphone works too.
-- **Little memory.** Closing the window on Windows unloads it: about 2.5 MB stay in the tray while you keep talking.
+- **Little memory.** About 5 MB on Windows, 1.5 MB in the tray while you keep talking. One 11 MB file, no installer, no graphics driver.
 - **Reconnects by itself** and returns to the same channel.
 - **Roles and moderation.** Owner, administrators, moderators; server mute, kick, timed bans, audit log.
 - **A key instead of a password**, kept in the system's credential store. QUIC with TLS 1.3; the client remembers the server's certificate.
-- **English and Russian** interface.
+- **Ten languages:** English, Russian, German, Spanish, French, Portuguese, Turkish, Ukrainian, Kazakh, Kyrgyz.
 
 ## Download
 
@@ -61,7 +61,7 @@ sudo useradd --system --home-dir /var/lib/teamsay --shell /usr/sbin/nologin team
 sudo systemctl daemon-reload
 sudo systemctl enable --now teamsay
 
-# One-time owner token: enter it in the client, Me → Become owner…
+# One-time owner token: enter it in the client, ⋯ → Become owner…
 sudo -u teamsay teamsay-server owner-token --data-dir /var/lib/teamsay
 ```
 

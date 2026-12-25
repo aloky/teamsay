@@ -17,6 +17,8 @@ pub mod c {
         Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
     }
 
+    pub const BLACK: Color32 = hex(0x000000);
+    pub const YELLOW: Color32 = hex(0xFFCF5C);
     pub const BG: Color32 = hex(0x0E0E0E);
     pub const SECTION: Color32 = hex(0x1A1919);
     pub const NAV: Color32 = hex(0x242323);
@@ -30,8 +32,17 @@ pub mod c {
     pub const ON_ACCENT: Color32 = hex(0x0E0E0E);
     pub const ACCENT_TEXT: Color32 = hex(0xFFFFFF);
     pub const ACCENT_DEEP: Color32 = hex(0xC74600);
+    pub const ACCENT_LIGHT: Color32 = hex(0xFF8126);
     pub const ACCENT_TINT: Color32 = hex(0x45200A);
     pub const ACCENT_CIRCLE: Color32 = hex(0x4A2204);
+
+    // Raised buttons: face, face under the pointer, side.
+    pub const BUTTON: Color32 = hex(0x3F3E3E);
+    pub const BUTTON_LIGHT: Color32 = hex(0x4B4A4A);
+    pub const BUTTON_SIDE: Color32 = hex(0x272626);
+    pub const RED_BUTTON: Color32 = hex(0xD63A3A);
+    pub const RED_BUTTON_LIGHT: Color32 = hex(0xE24B4B);
+    pub const RED_BUTTON_SIDE: Color32 = hex(0x8A2020);
 
     pub const GREEN: Color32 = hex(0x10B866);
     pub const GREEN_CIRCLE: Color32 = hex(0x153A28);
@@ -54,34 +65,23 @@ pub mod c {
     pub const TEXT_SECTION: Color32 = hex(0x99A0AD);
 }
 
-/// Spacing and shape (desktop px).
-#[allow(dead_code)]
+/// Spacing and shape, in points.
 pub mod size {
-    pub const PAGE: f32 = 16.0;
-    pub const SECTION_GAP: f32 = 12.0;
-    pub const ROW_GAP: f32 = 6.0;
-    pub const SECTION_PAD: i8 = 12;
-    pub const SECTION_RADIUS: u8 = 22;
-    pub const ROW_RADIUS: u8 = 16;
-    pub const ROUND_BUTTON: f32 = 36.0;
-    pub const ICON_CIRCLE: f32 = 36.0;
-    pub const ROW_HEIGHT: f32 = 52.0;
+    pub const PAGE: i8 = 12;
+    /// Cards, buttons and fields are rounded squares; people and the main buttons are
+    /// circles.
+    pub const CARD_RADIUS: u8 = 18;
+    pub const ROW_RADIUS: u8 = 14;
+    pub const FIELD_RADIUS: u8 = 12;
+    pub const SHEET_RADIUS: u8 = 24;
+    pub const ROW_HEIGHT: f32 = 40.0;
+    pub const BUTTON_HEIGHT: f32 = 48.0;
 }
 
 const REGULAR: &str = "inter";
 const SEMIBOLD: &str = "inter-semibold";
-const BOLD: &str = "inter-bold";
 const ICONS_FILL: &str = "phosphor-fill";
 const ICONS_LINE: &str = "phosphor-bold";
-
-/// Glyphs that are drawn as strokes only: Phosphor's Fill weight puts them on a
-/// filled square, so they use the Bold weight instead (SF Symbols does the same).
-const LINE_ICONS: [&str; 4] = [
-    egui_phosphor::fill::PLUS,
-    egui_phosphor::fill::DOTS_THREE,
-    egui_phosphor::fill::CARET_DOWN,
-    egui_phosphor::fill::WAVEFORM,
-];
 
 pub fn regular(size: f32) -> FontId {
     FontId::proportional(size)
@@ -91,14 +91,10 @@ pub fn semibold(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name(SEMIBOLD.into()))
 }
 
-pub fn bold(size: f32) -> FontId {
-    FontId::new(size, FontFamily::Name(BOLD.into()))
-}
-
 /// Font for a Phosphor glyph. Icons get their own families with no text font:
 /// Inter has glyphs of its own in the Private Use Area that would shadow them.
 pub fn icon(glyph: &str, size: f32) -> FontId {
-    let family = if LINE_ICONS.contains(&glyph) {
+    let family = if crate::icon::LINE.contains(&glyph) {
         ICONS_LINE
     } else {
         ICONS_FILL
@@ -121,7 +117,6 @@ pub fn install(ctx: &egui::Context) {
             SEMIBOLD,
             &include_bytes!("../assets/fonts/Inter-SemiBold.ttf")[..],
         ),
-        (BOLD, &include_bytes!("../assets/fonts/Inter-Bold.ttf")[..]),
     ] {
         fonts.font_data.insert(name.into(), font(bytes));
         // Weights fall back to regular Inter for any glyph they lack.
@@ -138,36 +133,45 @@ pub fn install(ctx: &egui::Context) {
     fonts
         .families
         .insert(FontFamily::Monospace, vec![REGULAR.into()]);
-    for (name, variant) in [
-        (ICONS_FILL, egui_phosphor::Variant::Fill),
-        (ICONS_LINE, egui_phosphor::Variant::Bold),
+    for (name, bytes) in [
+        (
+            ICONS_FILL,
+            &include_bytes!("../assets/fonts/Phosphor-Fill.ttf")[..],
+        ),
+        (
+            ICONS_LINE,
+            &include_bytes!("../assets/fonts/Phosphor-Bold.ttf")[..],
+        ),
     ] {
-        fonts
-            .font_data
-            .insert(name.into(), Arc::new(variant.font_data()));
+        fonts.font_data.insert(name.into(), font(bytes));
         fonts
             .families
             .insert(FontFamily::Name(name.into()), vec![name.into()]);
     }
     ctx.set_fonts(fonts);
+    // Discs as triangles: scaled pictures of discs would need smooth texture sampling.
+    ctx.tessellation_options_mut(|o| o.prerasterized_discs = false);
 
     ctx.global_style_mut(|style| {
         style.text_styles = [
             (TextStyle::Small, regular(12.0)),
             (TextStyle::Body, regular(14.0)),
             (TextStyle::Button, semibold(14.0)),
-            (TextStyle::Heading, bold(28.0)),
+            (TextStyle::Heading, semibold(20.0)),
             (TextStyle::Monospace, FontId::monospace(13.0)),
         ]
         .into();
 
         let s = &mut style.spacing;
-        s.item_spacing = Vec2::new(8.0, size::ROW_GAP);
+        s.item_spacing = Vec2::new(8.0, 6.0);
         s.button_padding = Vec2::new(14.0, 8.0);
         s.interact_size.y = 32.0;
-        s.window_margin = Margin::same(size::SECTION_PAD);
+        s.window_margin = Margin::same(12);
         // Thin bars that appear on hover, like iOS.
         s.scroll = egui::style::ScrollStyle::floating();
+        // What scrolls away melts into the background instead of being cut.
+        s.scroll.fade.strength = 1.0;
+        s.scroll.fade.size = 36.0;
 
         let v = &mut style.visuals;
         v.dark_mode = true;
@@ -175,7 +179,7 @@ pub fn install(ctx: &egui::Context) {
         v.panel_fill = c::BG;
         v.window_fill = c::SECTION;
         v.window_stroke = Stroke::NONE;
-        v.window_corner_radius = CornerRadius::same(size::SECTION_RADIUS);
+        v.window_corner_radius = CornerRadius::same(size::SHEET_RADIUS);
         v.menu_corner_radius = CornerRadius::same(size::ROW_RADIUS);
         v.extreme_bg_color = c::RAISED;
         v.faint_bg_color = c::ROW;
@@ -185,7 +189,7 @@ pub fn install(ctx: &egui::Context) {
         v.warn_fg_color = c::ORANGE;
         v.error_fg_color = c::RED;
 
-        let round = CornerRadius::same(255);
+        let round = CornerRadius::same(size::FIELD_RADIUS);
         let w = &mut v.widgets;
         w.noninteractive.bg_fill = c::SECTION;
         w.noninteractive.weak_bg_fill = c::SECTION;
@@ -208,4 +212,37 @@ pub fn install(ctx: &egui::Context) {
         w.hovered.bg_stroke = Stroke::NONE;
         w.active.bg_stroke = Stroke::new(2.0, c::ACCENT);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_cut_fonts_have_what_is_drawn() {
+        let ctx = egui::Context::default();
+        install(&ctx);
+        ctx.run_ui(egui::RawInput::default(), |_| {})
+            .textures_delta
+            .clear();
+        let has = |font: FontId, text: &str| ctx.fonts_mut(|f| f.has_glyphs(&font, text));
+        for line in include_str!("icon.rs").lines() {
+            let Some((_, code)) = line.split_once("\\u{") else {
+                continue;
+            };
+            let code = u32::from_str_radix(code.split('}').next().unwrap(), 16).unwrap();
+            let glyph = char::from_u32(code).unwrap().to_string();
+            assert!(has(icon(&glyph, 16.0), &glyph), "{line}");
+        }
+        for text in [
+            "Hello — “…” · 100 % <",
+            "Привет, ёж «Ы» № 1",
+            "Ñandú Łódź Αθήνα",
+        ] {
+            assert!(
+                has(regular(14.0), text) && has(semibold(14.0), text),
+                "{text}"
+            );
+        }
+    }
 }

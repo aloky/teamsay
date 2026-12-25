@@ -11,9 +11,10 @@ Requirements: [PRD.md](PRD.md). Decisions: [adr/](adr/). What is next: [NEXT.md]
   keys and challenge signatures.
 - `crates/audio` — capture, resampling, Opus, jitter buffer, mixer, playback.
 - `crates/session` — client engine: encoder/playout threads, push-to-talk, network session.
-- `apps/desktop` — the client: TeamSpeak-like layout (server tree, info panel, chat, status
-  bar) in the style of [docs/design.md](design.md); settings and bookmarks in
-  `%APPDATA%\TeamSay\client.cfg`. Memory: [ADR-0006](adr/0006-client-memory.md).
+- `apps/desktop` — the client: a small phone-like window, see [design.md](design.md);
+  settings and saved servers in `%APPDATA%\TeamSay\client.cfg`. Memory and drawing:
+  [ADR-0006](adr/0006-client-memory.md), [ADR-0016](adr/0016-drawing-without-a-graphics-driver.md).
+  Texts: English and Russian in the code, the other languages in `src/texts.txt`.
 - `apps/server` — QUIC voice relay with channels, nicknames, chat and mute/deafen state
   ([ADR-0003](adr/0003-p0-relay.md)). Users sign in with an Ed25519 key kept in the
   Windows credential store and keep their id in the server's SQLite database
@@ -38,8 +39,8 @@ UDP port 7443 must be reachable (firewall/NAT). New users join the first channel
 `--channel` only fills a new server; later, administrators manage channels in the client.
 
 To become the owner, run this next to the server and enter the token in the client
-("Me → Become owner…"). The owner makes administrators and moderators in the client:
-right-click a user.
+("⋯ → Become owner…"). The owner makes administrators and moderators in the client:
+click a person.
 
 ```sh
 cargo run --release -p teamsay-server -- owner-token --data-dir data

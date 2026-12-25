@@ -1,6 +1,6 @@
 # ADR-0006: Client memory — measurements and renderer
 
-Status: accepted — tray mode with own winit loop · Date: 2026-12-19
+Status: accepted — tray mode with own winit loop; OpenGL replaced in [ADR-0016](0016-drawing-without-a-graphics-driver.md) · Date: 2026-12-19
 
 ## Context
 PRD §13 caps client RAM at 150 MiB; the product goal is a client that costs as little

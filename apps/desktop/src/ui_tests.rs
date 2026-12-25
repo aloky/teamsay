@@ -3,6 +3,8 @@
 
 use std::time::Instant;
 
+use std::time::Duration;
+
 use egui::{Event as Input, Modifiers, PointerButton, Pos2, RawInput, Rect, Shape, vec2};
 use teamsay_server::relay::{Relay, RelayConfig};
 use teamsay_server::store::Store;
@@ -10,7 +12,10 @@ use teamsay_session::pipeline::Stats;
 use teamsay_transport::ServerIdentity;
 use teamsay_transport::auth::ClientKey;
 
+use egui::Key;
+
 use super::*;
+use crate::icon;
 
 struct Server {
     rt: tokio::runtime::Runtime,
@@ -95,7 +100,7 @@ impl Screen {
     fn frame(&mut self, events: Vec<Input>) {
         self.time += 0.1;
         let input = RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1100.0, 720.0))),
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(360.0, 640.0))),
             time: Some(self.time),
             events,
             ..RawInput::default()
@@ -130,11 +135,14 @@ impl Screen {
     fn press(&mut self, text: &str, button: PointerButton) {
         self.wait(text);
         // Settled: what has just opened may still move.
-        self.frame(vec![]);
-        self.frame(vec![]);
+        self.settle();
         // The last one is on top.
         let (_, rect) = self.texts.iter().rfind(|(t, _)| t == text).unwrap();
         let pos = rect.center();
+        self.press_at(pos, button);
+    }
+
+    fn press_at(&mut self, pos: Pos2, button: PointerButton) {
         self.frame(vec![Input::PointerMoved(pos)]);
         for pressed in [true, false] {
             self.frame(vec![Input::PointerButton {
@@ -149,6 +157,41 @@ impl Screen {
 
     fn click(&mut self, text: &str) {
         self.press(text, PointerButton::Primary);
+    }
+
+    fn key(&mut self, key: Key) {
+        for pressed in [true, false] {
+            self.frame(vec![Input::Key {
+                key,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }]);
+        }
+    }
+
+    /// With its cross; the last one drawn is on top.
+    fn close_sheet(&mut self) {
+        self.click(icon::X);
+        self.settle();
+        assert!(self.app.no_sheet());
+    }
+
+    /// Sheets have stopped moving.
+    fn settle(&mut self) {
+        for _ in 0..12 {
+            self.frame(vec![]);
+        }
+    }
+
+    /// Opens the menu of the window.
+    fn menu(&mut self) {
+        // The first one, in the header; channels have their own.
+        self.wait(icon::DOTS_THREE);
+        let first = self.texts.iter().find(|(t, _)| t == icon::DOTS_THREE);
+        let pos = first.unwrap().1.center();
+        self.press_at(pos, PointerButton::Primary);
     }
 
     /// Types into the field showing `hint`.
@@ -192,27 +235,34 @@ fn an_owner_moderates_from_the_window() {
     let guest_key = key();
     let guest = server.link("Guest", &guest_key).unwrap();
     s.wait("Guest");
+    s.click("Guest");
+    s.wait("member · Lobby");
+    assert!(!s.shows("Mute for everyone"));
+    s.key(Key::Escape);
+    s.settle();
+    s.menu();
+    s.wait("Become owner…");
     assert!(!s.shows("Bans…") && !s.shows("Create channel…"));
-
-    s.click("Me");
     s.click("Become owner…");
     s.fill("32 characters", &token);
     s.click("Confirm");
     s.wait("Your role is now: owner");
-    s.wait("Bans…");
 
-    // From the context menu, then from the panel on the right.
+    // Both mouse buttons open the menu.
     s.press("Guest", PointerButton::Secondary);
     s.click("Mute for everyone");
     s.wait("Guest was muted by a moderator");
     s.click("Guest");
     s.click("Unmute");
     s.wait("Guest can talk again");
+    s.click("Guest");
     s.click("Make moderator");
     s.wait("Guest: new role, moderator");
+    s.click("Guest");
     s.click("Make administrator");
     s.wait("Guest: new role, administrator");
 
+    s.click("Guest");
     s.click("Kick…");
     s.fill("the user will see it", "noise");
     s.click("Kick");
@@ -233,19 +283,21 @@ fn an_owner_moderates_from_the_window() {
     let refused = server.link("Guest", &guest_key).err().unwrap();
     assert_eq!(connect_error(&refused), "you are banned on this server");
 
+    s.menu();
     s.click("Bans…");
     s.wait("forever · banned by Tester");
     s.click("Unban");
     s.wait("No bans");
-    s.click("Close");
+    s.close_sheet();
     let guest = server.link("Guest", &guest_key).unwrap();
 
+    s.menu();
     s.click("Audit log…");
     s.wait("unbanned Guest");
     s.wait("banned Guest forever");
     s.wait("kicked Guest, reason: noise");
     s.wait("role for Guest: administrator");
-    s.click("Close");
+    s.close_sheet();
 
     s.click("Guest");
     s.click("Transfer the server…");
@@ -253,7 +305,8 @@ fn an_owner_moderates_from_the_window() {
     s.wait("Your role is now: administrator");
     s.wait("Guest: new role, owner");
     // The new owner is out of reach.
-    s.frame(vec![]);
+    s.click("Guest");
+    s.wait("owner · Lobby");
     assert!(!s.shows("Kick…") && !s.shows("Mute for everyone"));
     drop(guest);
 }
@@ -295,22 +348,21 @@ fn channels_are_managed_from_the_window() {
         token: OwnerToken(token),
     });
 
+    s.wait("Your role is now: owner");
+    s.menu();
     s.click("Create channel…");
     s.fill("up to 40 characters", "Raid");
     s.click("Create");
     s.wait("Channel “Raid” created");
 
+    // One click joins.
+    s.click("Raid");
+    s.wait("You joined “Raid”");
     s.press("Raid", PointerButton::Secondary);
     s.click("Rename…");
     s.click("Raid");
-    let end = |pressed| Input::Key {
-        key: Key::End,
-        physical_key: None,
-        pressed,
-        repeat: false,
-        modifiers: Modifiers::NONE,
-    };
-    s.frame(vec![end(true), end(false), Input::Text("2".into())]);
+    s.key(Key::End);
+    s.frame(vec![Input::Text("2".into())]);
     s.click("Save");
     s.wait("Channel “Raid” is now “Raid2”");
 
@@ -326,10 +378,169 @@ fn channels_are_managed_from_the_window() {
 fn the_language_is_chosen_in_the_settings() {
     let server = Server::start(Store::open_in_memory().unwrap());
     let mut s = Screen::online(&server, "Tester");
+    s.menu();
     s.click("Settings");
-    s.click("Audio, push-to-talk, language…");
+    s.settle();
+    s.click("English");
     s.click("Русский");
     s.click("Save");
+    s.menu();
     s.wait("Настройки");
-    assert!(s.shows("Подключения") && !s.shows("Settings"));
+    s.settle();
+    assert!(s.shows("Выход") && !s.shows("Settings"));
+}
+
+#[test]
+fn messages_wait_behind_the_chat_button() {
+    let server = Server::start(Store::open_in_memory().unwrap());
+    let mut s = Screen::online(&server, "Tester");
+    let guest = server.link("Guest", &key()).unwrap();
+    s.wait("Guest");
+    guest.send(Request::Chat {
+        target: ChatTarget::Channel,
+        text: "hello".into(),
+    });
+    let start = Instant::now();
+    while s.app.unread != [false, true] {
+        assert!(start.elapsed() < Duration::from_secs(3));
+        s.frame(vec![]);
+    }
+    assert!(!s.shows("hello"));
+    // Opens where the news is.
+    s.click(icon::CHAT_CIRCLE_TEXT);
+    s.wait("hello");
+    assert_eq!(s.app.unread, [false, false]);
+    s.fill("Message to the channel", "hi there");
+    s.key(Key::Enter);
+    s.wait("hi there");
+    s.click(icon::CARET_LEFT);
+    s.wait("Lobby");
+    assert!(!s.shows("hi there"));
+    // A long chat opens at its end.
+    for i in 0..60 {
+        let from = Sender {
+            id: 9,
+            name: "Guest".into(),
+            me: false,
+        };
+        s.app
+            .push(Tab::Channel, Kind::Chat, Some(from), format!("line {i}"));
+    }
+    s.click(icon::CHAT_CIRCLE_TEXT);
+    s.wait("line 59");
+    assert!(!s.shows("line 0"));
+    // Everything that happened in a row is folded.
+    for i in 0..6 {
+        s.app
+            .push(Tab::Server, Kind::Info, None, format!("event {i}"));
+    }
+    s.click("Everyone");
+    s.wait("event 5");
+    assert!(!s.shows("event 0"));
+}
+
+#[test]
+fn a_server_is_added_kept_and_removed() {
+    let ctx = egui::Context::default();
+    crate::theme::install(&ctx);
+    let app = App::with(Config::default(), KnownServers::default(), Arc::new(|| {}));
+    let mut s = Screen {
+        app,
+        ctx,
+        time: 0.0,
+        texts: Vec::new(),
+    };
+    s.frame(vec![]);
+    s.click("Connect");
+    s.wait("Nickname: 1 to 32 characters, no control characters");
+    s.fill("how others see you", "Tester");
+    s.click("Connect");
+    s.wait("Enter the server address");
+    s.fill("example.org", "voice.test:1");
+    s.app.cfg.bookmarks.push(Bookmark {
+        name: "Friends".into(),
+        address: "voice.test:1".into(),
+        fingerprint: String::new(),
+    });
+    s.wait("Friends");
+    s.click("New server");
+    s.wait("Server address");
+    s.click(icon::CARET_LEFT);
+    s.press("Friends", PointerButton::Secondary);
+    s.click("Remove");
+    s.wait("Server address");
+    assert!(s.app.cfg.bookmarks.is_empty());
+}
+
+#[test]
+fn the_title_bar_controls_the_window() {
+    let server = Server::start(Store::open_in_memory().unwrap());
+    let mut s = Screen::online(&server, "Tester");
+    for (glyph, want) in [
+        (icon::MINUS, WindowRequest::Hide),
+        (icon::SQUARE, WindowRequest::Enlarge),
+        (icon::X, WindowRequest::Close),
+    ] {
+        s.click(glyph);
+        assert_eq!(std::mem::take(&mut s.app.window_requests), [want]);
+    }
+    let press = |s: &mut Screen, from: Pos2, to: Pos2| {
+        let button = |pos, pressed| Input::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        s.frame(vec![Input::PointerMoved(from)]);
+        s.frame(vec![button(from, true)]);
+        s.frame(vec![Input::PointerMoved(to)]);
+        s.frame(vec![Input::PointerMoved(to)]);
+        s.frame(vec![button(to, false)]);
+        std::mem::take(&mut s.app.window_requests)
+    };
+    let bar = Pos2::new(150.0, 18.0);
+    assert_eq!(
+        press(&mut s, bar, Pos2::new(180.0, 60.0)),
+        [WindowRequest::Move]
+    );
+    let corner = Pos2::new(358.0, 638.0);
+    assert_eq!(
+        press(&mut s, corner, Pos2::new(300.0, 600.0)),
+        [WindowRequest::Resize { x: 1, y: 1 }]
+    );
+}
+
+#[test]
+fn a_sheet_is_swiped_away() {
+    let server = Server::start(Store::open_in_memory().unwrap());
+    let mut s = Screen::online(&server, "Tester");
+    let swipe = |s: &mut Screen, by: f32| {
+        s.menu();
+        s.wait("Settings");
+        s.settle();
+        let (_, rect) = s.texts.iter().rfind(|(t, _)| t == "Settings").unwrap();
+        let from = rect.center();
+        let button = |pos, pressed| Input::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        s.frame(vec![Input::PointerMoved(from)]);
+        s.frame(vec![button(from, true)]);
+        for i in 1..=10 {
+            let pos = from + vec2(0.0, by * i as f32 / 10.0);
+            s.frame(vec![Input::PointerMoved(pos)]);
+        }
+        let end = from + vec2(0.0, by);
+        s.settle();
+        s.frame(vec![button(end, false)]);
+        s.settle();
+    };
+    // A short pull springs back, and is not a click on the line under the finger.
+    swipe(&mut s, 20.0);
+    assert!(s.app.sheet == Some(Sheet::Main) && s.app.settings.is_none());
+    s.close_sheet();
+    swipe(&mut s, 160.0);
+    assert!(s.app.no_sheet());
 }

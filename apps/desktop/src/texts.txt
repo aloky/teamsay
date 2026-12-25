@@ -1,0 +1,2304 @@
+# Translations of the texts in the code; English and Russian stand in the code itself.
+# "=" starts the English text exactly as in the code, then one line per language: its code,
+# a space, the text. Placeholders like {} and {name} must be the same, {} in the same order.
+# A missing line is shown in English. A test in lang.rs checks the file.
+
+= 1 hour
+de 1 Stunde
+es 1 hora
+fr 1 heure
+pt 1 hora
+tr 1 saat
+uk 1 година
+kk 1 сағат
+ky 1 саат
+
+= 1 day
+de 1 Tag
+es 1 día
+fr 1 jour
+pt 1 dia
+tr 1 gün
+uk 1 день
+kk 1 күн
+ky 1 күн
+
+= 7 days
+de 7 Tage
+es 7 días
+fr 7 jours
+pt 7 dias
+tr 7 gün
+uk 7 днів
+kk 7 күн
+ky 7 күн
+
+= 30 days
+de 30 Tage
+es 30 días
+fr 30 jours
+pt 30 dias
+tr 30 gün
+uk 30 днів
+kk 30 күн
+ky 30 күн
+
+= forever
+de für immer
+es para siempre
+fr pour toujours
+pt para sempre
+tr süresiz
+uk назавжди
+kk мерзімсіз
+ky мөөнөтсүз
+
+= Could not save the settings: {e}
+de Einstellungen konnten nicht gespeichert werden: {e}
+es No se pudieron guardar los ajustes: {e}
+fr Impossible d'enregistrer les réglages : {e}
+pt Não foi possível salvar as configurações: {e}
+tr Ayarlar kaydedilemedi: {e}
+uk Не вдалося зберегти налаштування: {e}
+kk Баптауларды сақтау мүмкін болмады: {e}
+ky Жөндөөлөрдү сактоо мүмкүн болбоду: {e}
+
+= Invalid certificate fingerprint
+de Ungültiger Zertifikat-Fingerabdruck
+es Huella del certificado no válida
+fr Empreinte du certificat non valide
+pt Impressão digital do certificado inválida
+tr Geçersiz sertifika parmak izi
+uk Неправильний відбиток сертифіката
+kk Сертификат ізі қате
+ky Сертификаттын изи туура эмес
+
+= Enter a nickname: 1 to 32 characters
+de Gib einen Spitznamen ein: 1 bis 32 Zeichen
+es Escribe un apodo: de 1 a 32 caracteres
+fr Entrez un pseudo : de 1 à 32 caractères
+pt Digite um apelido: de 1 a 32 caracteres
+tr Takma ad girin: 1 ile 32 karakter arası
+uk Вкажіть нік: від 1 до 32 символів
+kk Лақап ат енгізіңіз: 1–32 таңба
+ky Ник жазыңыз: 1ден 32ге чейин белги
+
+= Your user key is not saved in the system's credential store ({p}). Servers will see you as a new user after every start.
+de Dein Benutzerschlüssel ist nicht im Anmeldespeicher des Systems gesichert ({p}). Server sehen dich nach jedem Start als neuen Benutzer.
+es Tu clave de usuario no está guardada en el almacén de credenciales del sistema ({p}). Los servidores te verán como un usuario nuevo en cada inicio.
+fr Votre clé d'utilisateur n'est pas enregistrée dans le gestionnaire d'identifiants du système ({p}). Les serveurs vous verront comme un nouvel utilisateur à chaque démarrage.
+pt Sua chave de usuário não está salva no cofre de credenciais do sistema ({p}). Os servidores verão você como um novo usuário a cada início.
+tr Kullanıcı anahtarınız sistemin kimlik bilgisi deposuna kaydedilmedi ({p}). Sunucular sizi her başlatmada yeni kullanıcı olarak görecek.
+uk Ключ користувача не збережено в системному сховищі ({p}). Сервери бачитимуть вас як нового користувача після кожного запуску.
+kk Пайдаланушы кілтіңіз жүйенің құпия қоймасында сақталмады ({p}). Серверлер сізді әр іске қосқанда жаңа пайдаланушы деп көреді.
+ky Колдонуучу ачкычыңыз системанын сырдуу кампасында сакталган жок ({p}). Серверлер сизди ар бир ишке киргизгенде жаңы колдонуучу катары көрөт.
+
+= Connecting to {address}…
+de Verbinde mit {address}…
+es Conectando a {address}…
+fr Connexion à {address}…
+pt Conectando a {address}…
+tr {address} adresine bağlanılıyor…
+uk Підключення до {address}…
+kk {address} серверіне қосылуда…
+ky {address} серверине туташууда…
+
+= Audio did not start: {e}. Check the devices in the settings.
+de Audio wurde nicht gestartet: {e}. Prüfe die Geräte in den Einstellungen.
+es El audio no se inició: {e}. Revisa los dispositivos en los ajustes.
+fr Le son n'a pas démarré : {e}. Vérifiez les appareils dans les réglages.
+pt O áudio não iniciou: {e}. Verifique os dispositivos nas configurações.
+tr Ses başlatılamadı: {e}. Ayarlardan cihazları kontrol edin.
+uk Звук не запущено: {e}. Перевірте пристрої в налаштуваннях.
+kk Дыбыс іске қосылмады: {e}. Баптаулардан құрылғыларды тексеріңіз.
+ky Үн иштеген жок: {e}. Жөндөөлөрдөн түзмөктөрдү текшериңиз.
+
+= Connected to “{}”
+de Verbunden mit „{}“
+es Conectado a «{}»
+fr Connecté à « {} »
+pt Conectado a “{}”
+tr “{}” sunucusuna bağlanıldı
+uk Підключено до «{}»
+kk «{}» серверіне қосылдыңыз
+ky «{}» серверине туташтыңыз
+
+= Disconnected
+de Getrennt
+es Desconectado
+fr Déconnecté
+pt Desconectado
+tr Bağlantı kesildi
+uk Відключено
+kk Ажыратылды
+ky Ажыратылды
+
+= Audio: {} → {}
+de Audio: {} → {}
+es Audio: {} → {}
+fr Son : {} → {}
+pt Áudio: {} → {}
+tr Ses: {} → {}
+uk Звук: {} → {}
+kk Дыбыс: {} → {}
+ky Үн: {} → {}
+
+= Audio did not start: {e}
+de Audio wurde nicht gestartet: {e}
+es El audio no se inició: {e}
+fr Le son n'a pas démarré : {e}
+pt O áudio não iniciou: {e}
+tr Ses başlatılamadı: {e}
+uk Звук не запущено: {e}
+kk Дыбыс іске қосылмады: {e}
+ky Үн иштеген жок: {e}
+
+= Could not save the server's fingerprint: {e}
+de Fingerabdruck des Servers konnte nicht gespeichert werden: {e}
+es No se pudo guardar la huella del servidor: {e}
+fr Impossible d'enregistrer l'empreinte du serveur : {e}
+pt Não foi possível salvar a impressão digital do servidor: {e}
+tr Sunucunun parmak izi kaydedilemedi: {e}
+uk Не вдалося зберегти відбиток сервера: {e}
+kk Сервер ізін сақтау мүмкін болмады: {e}
+ky Сервердин изин сактоо мүмкүн болбоду: {e}
+
+= New server: its certificate is remembered ({})
+de Neuer Server: Sein Zertifikat ist gespeichert ({})
+es Servidor nuevo: su certificado queda guardado ({})
+fr Nouveau serveur : son certificat est mémorisé ({})
+pt Novo servidor: o certificado foi memorizado ({})
+tr Yeni sunucu: sertifikası kaydedildi ({})
+uk Новий сервер: сертифікат запам'ятовано ({})
+kk Жаңа сервер: сертификаты есте сақталды ({})
+ky Жаңы сервер: сертификаты эсте сакталды ({})
+
+= Could not connect: {msg}
+de Verbindung fehlgeschlagen: {msg}
+es No se pudo conectar: {msg}
+fr Connexion impossible : {msg}
+pt Não foi possível conectar: {msg}
+tr Bağlanılamadı: {msg}
+uk Не вдалося підключитися: {msg}
+kk Қосылу мүмкін болмады: {msg}
+ky Туташуу мүмкүн болбоду: {msg}
+
+= Connection lost ({reason}), reconnecting…
+de Verbindung verloren ({reason}), verbinde neu…
+es Conexión perdida ({reason}), reconectando…
+fr Connexion perdue ({reason}), reconnexion…
+pt Conexão perdida ({reason}), reconectando…
+tr Bağlantı koptu ({reason}), yeniden bağlanılıyor…
+uk З'єднання втрачено ({reason}), перепідключення…
+kk Байланыс үзілді ({reason}), қайта қосылуда…
+ky Байланыш үзүлдү ({reason}), кайра туташууда…
+
+= Connection restored
+de Verbindung wiederhergestellt
+es Conexión restablecida
+fr Connexion rétablie
+pt Conexão restabelecida
+tr Bağlantı yeniden kuruldu
+uk З'єднання відновлено
+kk Байланыс қалпына келді
+ky Байланыш калыбына келди
+
+= Connection closed: {}
+de Verbindung geschlossen: {}
+es Conexión cerrada: {}
+fr Connexion fermée : {}
+pt Conexão encerrada: {}
+tr Bağlantı kapandı: {}
+uk З'єднання закрито: {}
+kk Байланыс жабылды: {}
+ky Байланыш жабылды: {}
+
+= The server's certificate has changed, connection stopped
+de Das Zertifikat des Servers hat sich geändert, Verbindung abgebrochen
+es El certificado del servidor ha cambiado, conexión detenida
+fr Le certificat du serveur a changé, connexion arrêtée
+pt O certificado do servidor mudou, conexão interrompida
+tr Sunucunun sertifikası değişti, bağlantı durduruldu
+uk Сертифікат сервера змінився, підключення зупинено
+kk Сервер сертификаты өзгерді, қосылу тоқтатылды
+ky Сервердин сертификаты өзгөрдү, туташуу токтотулду
+
+= Channel “{}” created
+de Kanal „{}“ erstellt
+es Canal «{}» creado
+fr Salon « {} » créé
+pt Canal “{}” criado
+tr “{}” kanalı oluşturuldu
+uk Створено канал «{}»
+kk «{}» арнасы құрылды
+ky «{}» каналы түзүлдү
+
+= Channel “{}” is now “{name}”
+de Kanal „{}“ heißt jetzt „{name}“
+es El canal «{}» ahora es «{name}»
+fr Le salon « {} » s'appelle maintenant « {name} »
+pt O canal “{}” agora é “{name}”
+tr “{}” kanalının yeni adı “{name}”
+uk Канал «{}» тепер «{name}»
+kk «{}» арнасының жаңа атауы: «{name}»
+ky «{}» каналынын жаңы аты: «{name}»
+
+= Channel “{}” deleted
+de Kanal „{}“ gelöscht
+es Canal «{}» eliminado
+fr Salon « {} » supprimé
+pt Canal “{}” excluído
+tr “{}” kanalı silindi
+uk Канал «{}» видалено
+kk «{}» арнасы жойылды
+ky «{}» каналы өчүрүлдү
+
+= Your role is now: {}
+de Deine Rolle ist jetzt: {}
+es Tu rol ahora es: {}
+fr Votre rôle est maintenant : {}
+pt Seu cargo agora é: {}
+tr Yeni rolünüz: {}
+uk Ваша роль тепер: {}
+kk Сіздің жаңа рөліңіз: {}
+ky Сиздин жаңы ролуңуз: {}
+
+= {}: new role, {}
+de {}: neue Rolle, {}
+es {}: nuevo rol, {}
+fr {} : nouveau rôle, {}
+pt {}: novo cargo, {}
+tr {}: yeni rol, {}
+uk {}: нова роль, {}
+kk {}: жаңа рөлі — {}
+ky {}: жаңы ролу — {}
+
+= A moderator muted you: nobody hears you
+de Ein Moderator hat dich stummgeschaltet: Niemand hört dich
+es Un moderador te ha silenciado: nadie te oye
+fr Un modérateur vous a coupé le micro : personne ne vous entend
+pt Um moderador silenciou você: ninguém ouve você
+tr Bir moderatör sizi susturdu: sizi kimse duymuyor
+uk Модератор вимкнув вам голос: вас ніхто не чує
+kk Модератор дыбысыңызды өшірді: сізді ешкім естімейді
+ky Модератор үнүңүздү өчүрдү: сизди эч ким укпайт
+
+= A moderator unmuted you
+de Ein Moderator hat deine Stummschaltung aufgehoben
+es Un moderador te ha devuelto la voz
+fr Un modérateur vous a rendu la parole
+pt Um moderador devolveu sua voz
+tr Bir moderatör sesinizi açtı
+uk Модератор повернув вам голос
+kk Модератор дыбысыңызды қайта қосты
+ky Модератор үнүңүздү кайра күйгүздү
+
+= {} was muted by a moderator
+de {} wurde von einem Moderator stummgeschaltet
+es Un moderador ha silenciado a {}
+fr Un modérateur a coupé le micro de {}
+pt {} foi silenciado por um moderador
+tr {} bir moderatör tarafından susturuldu
+uk Модератор вимкнув голос {}
+kk Модератор өшірген дыбыс: {}
+ky Модератор үнүн өчүрдү: {}
+
+= {} can talk again
+de {} kann wieder sprechen
+es {} puede volver a hablar
+fr {} peut de nouveau parler
+pt {} pode falar de novo
+tr {} yeniden konuşabilir
+uk {} знову може говорити
+kk {} қайта сөйлей алады
+ky {} кайра сүйлөй алат
+
+= {} connected
+de {} ist online
+es {} se ha conectado
+fr {} s'est connecté
+pt {} entrou no servidor
+tr {} bağlandı
+uk {} у мережі
+kk {} қосылды
+ky {} туташты
+
+= disconnected
+de ist offline
+es se ha desconectado
+fr s'est déconnecté
+pt saiu do servidor
+tr ayrıldı
+uk вийшов із мережі
+kk шығып кетті
+ky чыгып кетти
+
+= was kicked by a moderator
+de wurde von einem Moderator entfernt
+es fue expulsado por un moderador
+fr a été expulsé par un modérateur
+pt foi expulso por um moderador
+tr bir moderatör tarafından atıldı
+uk відключений модератором
+kk модератор шығарып жіберді
+ky модератор чыгарып салды
+
+= was banned
+de wurde gesperrt
+es fue vetado
+fr a été banni
+pt foi banido
+tr yasaklandı
+uk заблокований
+kk бұғатталды
+ky бөгөттөлдү
+
+= You joined “{ch}”
+de Du bist jetzt in „{ch}“
+es Has entrado en «{ch}»
+fr Vous avez rejoint « {ch} »
+pt Você entrou em “{ch}”
+tr “{ch}” kanalına katıldınız
+uk Ви перейшли в «{ch}»
+kk Сіз «{ch}» арнасына кірдіңіз
+ky Сиз «{ch}» каналына кирдиңиз
+
+= {} joined “{ch}”
+de {} ist jetzt in „{ch}“
+es {} ha entrado en «{ch}»
+fr {} a rejoint « {ch} »
+pt {} entrou em “{ch}”
+tr {}, “{ch}” kanalına katıldı
+uk {} тепер у «{ch}»
+kk {} «{ch}» арнасына кірді
+ky {} «{ch}» каналына кирди
+
+= TeamSay: reconnecting…
+de TeamSay: verbinde neu…
+es TeamSay: reconectando…
+fr TeamSay : reconnexion…
+pt TeamSay: reconectando…
+tr TeamSay: yeniden bağlanılıyor…
+uk TeamSay: перепідключення…
+kk TeamSay: қайта қосылуда…
+ky TeamSay: кайра туташууда…
+
+= TeamSay: connecting…
+de TeamSay: verbinde…
+es TeamSay: conectando…
+fr TeamSay : connexion…
+pt TeamSay: conectando…
+tr TeamSay: bağlanılıyor…
+uk TeamSay: підключення…
+kk TeamSay: қосылуда…
+ky TeamSay: туташууда…
+
+= TeamSay: not connected
+de TeamSay: nicht verbunden
+es TeamSay: sin conexión
+fr TeamSay : non connecté
+pt TeamSay: sem conexão
+tr TeamSay: bağlı değil
+uk TeamSay: не підключено
+kk TeamSay: қосылмаған
+ky TeamSay: туташкан эмес
+
+=  · microphone off
+de  · Mikrofon aus
+es  · micrófono apagado
+fr  · micro coupé
+pt  · microfone desligado
+tr  · mikrofon kapalı
+uk  · мікрофон вимкнено
+kk  · микрофон өшірулі
+ky  · микрофон өчүк
+
+=  · sound off
+de  · Ton aus
+es  · sonido apagado
+fr  · son coupé
+pt  · som desligado
+tr  · ses kapalı
+uk  · звук вимкнено
+kk  · дыбыс өшірулі
+ky  · үн өчүк
+
+= Window closed, TeamSay keeps running in the tray
+de Fenster geschlossen, TeamSay läuft im Infobereich weiter
+es Ventana cerrada, TeamSay sigue en la bandeja
+fr Fenêtre fermée, TeamSay reste actif dans la zone de notification
+pt Janela fechada, o TeamSay continua na bandeja
+tr Pencere kapandı, TeamSay bildirim alanında çalışmaya devam ediyor
+uk Вікно закрито, TeamSay працює в треї
+kk Терезе жабылды, TeamSay трейде жұмыс істеп тұр
+ky Терезе жабылды, TeamSay трейде иштеп жатат
+
+= Could not join the channel
+de Kanalwechsel fehlgeschlagen
+es No se pudo entrar en el canal
+fr Impossible de rejoindre le salon
+pt Não foi possível entrar no canal
+tr Kanala katılınamadı
+uk Не вдалося перейти в канал
+kk Арнаға кіру мүмкін болмады
+ky Каналга кирүү мүмкүн болбоду
+
+= The server did not accept the microphone and sound state
+de Der Server hat den Zustand von Mikrofon und Ton nicht angenommen
+es El servidor no aceptó el estado del micrófono y el sonido
+fr Le serveur n'a pas accepté l'état du micro et du son
+pt O servidor não aceitou o estado do microfone e do som
+tr Sunucu mikrofon ve ses durumunu kabul etmedi
+uk Сервер не прийняв стан мікрофона і звуку
+kk Сервер микрофон мен дыбыс күйін қабылдамады
+ky Сервер микрофондун жана үндүн абалын кабыл алган жок
+
+= Message not sent
+de Nachricht nicht gesendet
+es Mensaje no enviado
+fr Message non envoyé
+pt Mensagem não enviada
+tr Mesaj gönderilemedi
+uk Повідомлення не надіслано
+kk Хабар жіберілмеді
+ky Билдирүү жөнөтүлгөн жок
+
+= Could not update the user list
+de Benutzerliste konnte nicht aktualisiert werden
+es No se pudo actualizar la lista de usuarios
+fr Impossible d'actualiser la liste des utilisateurs
+pt Não foi possível atualizar a lista de usuários
+tr Kullanıcı listesi güncellenemedi
+uk Не вдалося оновити список користувачів
+kk Пайдаланушылар тізімін жаңарту мүмкін болмады
+ky Колдонуучулардын тизмесин жаңыртуу мүмкүн болбоду
+
+= Channel not created
+de Kanal nicht erstellt
+es Canal no creado
+fr Salon non créé
+pt Canal não criado
+tr Kanal oluşturulamadı
+uk Канал не створено
+kk Арна құрылмады
+ky Канал түзүлгөн жок
+
+= Channel not renamed
+de Kanal nicht umbenannt
+es Canal no renombrado
+fr Salon non renommé
+pt Canal não renomeado
+tr Kanalın adı değiştirilemedi
+uk Канал не перейменовано
+kk Арнаның атауы өзгертілмеді
+ky Каналдын аты өзгөргөн жок
+
+= Channel not deleted
+de Kanal nicht gelöscht
+es Canal no eliminado
+fr Salon non supprimé
+pt Canal não excluído
+tr Kanal silinemedi
+uk Канал не видалено
+kk Арна жойылмады
+ky Канал өчүрүлгөн жок
+
+= You did not become the owner
+de Du bist nicht Eigentümer geworden
+es No te has convertido en propietario
+fr Vous n'êtes pas devenu propriétaire
+pt Você não se tornou o dono
+tr Sahip olamadınız
+uk Ви не стали власником
+kk Сіз иесі бола алмадыңыз
+ky Сиз ээси боло алган жоксуз
+
+= Role not changed
+de Rolle nicht geändert
+es Rol no cambiado
+fr Rôle non modifié
+pt Cargo não alterado
+tr Rol değiştirilemedi
+uk Роль не змінено
+kk Рөл өзгертілмеді
+ky Рол өзгөргөн жок
+
+= Mute not changed
+de Stummschaltung nicht geändert
+es Silencio no cambiado
+fr État du micro non modifié
+pt Silêncio não alterado
+tr Susturma değiştirilemedi
+uk Голос учасника не змінено
+kk Қатысушының дыбысы өзгертілмеді
+ky Катышуучунун үнү өзгөргөн жок
+
+= User not kicked
+de Benutzer nicht entfernt
+es Usuario no expulsado
+fr Utilisateur non expulsé
+pt Usuário não expulso
+tr Kullanıcı atılamadı
+uk Учасника не відключено
+kk Қатысушы шығарылмады
+ky Катышуучу чыгарылган жок
+
+= User not banned
+de Benutzer nicht gesperrt
+es Usuario no vetado
+fr Utilisateur non banni
+pt Usuário não banido
+tr Kullanıcı yasaklanamadı
+uk Учасника не заблоковано
+kk Қатысушы бұғатталмады
+ky Катышуучу бөгөттөлгөн жок
+
+= User not unbanned
+de Sperre nicht aufgehoben
+es Veto no retirado
+fr Bannissement non levé
+pt Banimento não removido
+tr Yasak kaldırılamadı
+uk Блокування не знято
+kk Бұғат алынбады
+ky Бөгөт алынган жок
+
+= Could not load the bans
+de Sperren konnten nicht geladen werden
+es No se pudieron cargar los vetos
+fr Impossible de charger les bannissements
+pt Não foi possível carregar os banimentos
+tr Yasaklar yüklenemedi
+uk Не вдалося отримати список блокувань
+kk Бұғаттар тізімін жүктеу мүмкін болмады
+ky Бөгөттөрдүн тизмесин жүктөө мүмкүн болбоду
+
+= Could not load the audit log
+de Protokoll konnte nicht geladen werden
+es No se pudo cargar el registro
+fr Impossible de charger le journal
+pt Não foi possível carregar o registro
+tr Günlük yüklenemedi
+uk Не вдалося отримати журнал
+kk Журналды жүктеу мүмкін болмады
+ky Журналды жүктөө мүмкүн болбоду
+
+= {what}: no connection to the server
+de {what}: keine Verbindung zum Server
+es {what}: sin conexión con el servidor
+fr {what} : pas de connexion au serveur
+pt {what}: sem conexão com o servidor
+tr {what}: sunucuyla bağlantı yok
+uk {what}: немає зв'язку із сервером
+kk {what}: сервермен байланыс жоқ
+ky {what}: сервер менен байланыш жок
+
+= too many requests, try again in a second
+de zu viele Anfragen, versuche es gleich noch einmal
+es demasiadas solicitudes, prueba en un segundo
+fr trop de requêtes, réessayez dans une seconde
+pt solicitações demais, tente de novo em um segundo
+tr çok fazla istek, bir saniye sonra yeniden deneyin
+uk забагато запитів, повторіть за секунду
+kk сұраныс тым көп, бір секундтан кейін қайталаңыз
+ky суроо-талап өтө көп, бир секунддан кийин кайталаңыз
+
+= there is no such channel
+de diesen Kanal gibt es nicht
+es ese canal no existe
+fr ce salon n'existe pas
+pt esse canal não existe
+tr böyle bir kanal yok
+uk такого каналу немає
+kk мұндай арна жоқ
+ky мындай канал жок
+
+= invalid text
+de ungültiger Text
+es texto no válido
+fr texte non valide
+pt texto inválido
+tr geçersiz metin
+uk неприпустимий текст
+kk мәтін жарамсыз
+ky текст жараксыз
+
+= you do not have the right to do this
+de dazu fehlen dir die Rechte
+es no tienes permiso para hacer esto
+fr vous n'avez pas le droit de faire cela
+pt você não tem permissão para fazer isso
+tr bunu yapma yetkiniz yok
+uk у вас немає на це прав
+kk бұған құқығыңыз жоқ
+ky буга укугуңуз жок
+
+= invalid name
+de ungültiger Name
+es nombre no válido
+fr nom non valide
+pt nome inválido
+tr geçersiz ad
+uk неприпустима назва
+kk атау жарамсыз
+ky аталыш жараксыз
+
+= a channel with this name already exists
+de ein Kanal mit diesem Namen existiert bereits
+es ya existe un canal con ese nombre
+fr un salon porte déjà ce nom
+pt já existe um canal com esse nome
+tr bu adda bir kanal zaten var
+uk канал із такою назвою вже є
+kk мұндай атаулы арна бар
+ky мындай аталыштагы канал бар
+
+= it is the last channel
+de das ist der letzte Kanal
+es es el último canal
+fr c'est le dernier salon
+pt é o último canal
+tr bu son kanal
+uk це останній канал
+kk бұл соңғы арна
+ky бул акыркы канал
+
+= the server has too many channels
+de der Server hat zu viele Kanäle
+es el servidor tiene demasiados canales
+fr le serveur a trop de salons
+pt o servidor tem canais demais
+tr sunucuda çok fazla kanal var
+uk на сервері забагато каналів
+kk серверде арна тым көп
+ky серверде канал өтө көп
+
+= the token is wrong, already used or expired
+de das Token ist falsch, schon benutzt oder abgelaufen
+es el token es incorrecto, ya se usó o ha caducado
+fr le jeton est incorrect, déjà utilisé ou expiré
+pt o token está errado, já foi usado ou expirou
+tr belirteç yanlış, kullanılmış veya süresi dolmuş
+uk токен неправильний, уже використаний або застарів
+kk токен қате, қолданылған немесе мерзімі өткен
+ky токен туура эмес, колдонулган же мөөнөтү өткөн
+
+= internal server error
+de interner Serverfehler
+es error interno del servidor
+fr erreur interne du serveur
+pt erro interno do servidor
+tr sunucu iç hatası
+uk внутрішня помилка сервера
+kk сервердің ішкі қатесі
+ky сервердин ички катасы
+
+= this user is not online
+de dieser Benutzer ist nicht online
+es este usuario no está en línea
+fr cet utilisateur n'est pas en ligne
+pt esse usuário não está online
+tr bu kullanıcı çevrimiçi değil
+uk цього користувача немає в мережі
+kk бұл пайдаланушы желіде жоқ
+ky бул колдонуучу тармакта жок
+
+= you connected to this server from another client
+de du hast dich mit einem anderen Client mit diesem Server verbunden
+es te has conectado a este servidor desde otro cliente
+fr vous vous êtes connecté à ce serveur depuis un autre client
+pt você se conectou a este servidor por outro cliente
+tr bu sunucuya başka bir istemciden bağlandınız
+uk ви підключилися до цього сервера з іншого клієнта
+kk сіз бұл серверге басқа клиенттен қосылдыңыз
+ky сиз бул серверге башка клиенттен туташтыңыз
+
+= you were banned
+de du wurdest gesperrt
+es te han vetado
+fr vous avez été banni
+pt você foi banido
+tr yasaklandınız
+uk вас заблоковано
+kk сіз бұғатталдыңыз
+ky сиз бөгөттөлдүңүз
+
+= a moderator kicked you
+de ein Moderator hat dich entfernt
+es un moderador te ha expulsado
+fr un modérateur vous a expulsé
+pt um moderador expulsou você
+tr bir moderatör sizi attı
+uk модератор відключив вас
+kk модератор сізді шығарып жіберді
+ky модератор сизди чыгарып салды
+
+= {what}, reason: {}
+de {what}, Grund: {}
+es {what}, motivo: {}
+fr {what}, raison : {}
+pt {what}, motivo: {}
+tr {what}, neden: {}
+uk {what}, причина: {}
+kk {what}, себебі: {}
+ky {what}, себеби: {}
+
+= you are banned on this server
+de du bist auf diesem Server gesperrt
+es estás vetado en este servidor
+fr vous êtes banni de ce serveur
+pt você está banido deste servidor
+tr bu sunucuda yasaklısınız
+uk вас заблоковано на цьому сервері
+kk сіз бұл серверде бұғатталғансыз
+ky сиз бул серверде бөгөттөлгөнсүз
+
+= you are banned on this server, {} left
+de du bist auf diesem Server gesperrt, noch {}
+es estás vetado en este servidor, quedan {}
+fr vous êtes banni de ce serveur, encore {}
+pt você está banido deste servidor, restam {}
+tr bu sunucuda yasaklısınız, kalan süre: {}
+uk вас заблоковано на цьому сервері, залишилося {}
+kk сіз бұл серверде бұғатталғансыз, қалғаны: {}
+ky сиз бул серверде бөгөттөлгөнсүз, калганы: {}
+
+= this nickname is taken
+de dieser Spitzname ist vergeben
+es ese apodo ya está en uso
+fr ce pseudo est déjà pris
+pt esse apelido já está em uso
+tr bu takma ad alınmış
+uk цей нік уже зайнятий
+kk бұл лақап ат бос емес
+ky бул ник бош эмес
+
+= invalid nickname
+de ungültiger Spitzname
+es apodo no válido
+fr pseudo non valide
+pt apelido inválido
+tr geçersiz takma ad
+uk неприпустимий нік
+kk лақап ат жарамсыз
+ky ник жараксыз
+
+= the server is full
+de der Server ist voll
+es el servidor está lleno
+fr le serveur est plein
+pt o servidor está cheio
+tr sunucu dolu
+uk сервер заповнений
+kk сервер толы
+ky сервер толук
+
+= the client's version does not match the server
+de die Version des Clients passt nicht zum Server
+es la versión del cliente no coincide con la del servidor
+fr la version du client ne correspond pas à celle du serveur
+pt a versão do cliente não corresponde à do servidor
+tr istemcinin sürümü sunucuyla uyuşmuyor
+uk версія клієнта не підходить до сервера
+kk клиент нұсқасы серверге сәйкес емес
+ky клиенттин версиясы серверге туура келбейт
+
+= the server did not accept the user key
+de der Server hat den Benutzerschlüssel nicht angenommen
+es el servidor no aceptó la clave de usuario
+fr le serveur n'a pas accepté la clé d'utilisateur
+pt o servidor não aceitou a chave de usuário
+tr sunucu kullanıcı anahtarını kabul etmedi
+uk сервер не прийняв ключ користувача
+kk сервер пайдаланушы кілтін қабылдамады
+ky сервер колдонуучунун ачкычын кабыл алган жок
+
+= internal server error, try again later
+de interner Serverfehler, versuche es später noch einmal
+es error interno del servidor, prueba más tarde
+fr erreur interne du serveur, réessayez plus tard
+pt erro interno do servidor, tente mais tarde
+tr sunucu iç hatası, daha sonra yeniden deneyin
+uk внутрішня помилка сервера, спробуйте пізніше
+kk сервердің ішкі қатесі, кейінірек қайталаңыз
+ky сервердин ички катасы, кийинчерээк кайталаңыз
+
+= the server refused the connection
+de der Server hat die Verbindung abgelehnt
+es el servidor rechazó la conexión
+fr le serveur a refusé la connexion
+pt o servidor recusou a conexão
+tr sunucu bağlantıyı reddetti
+uk сервер відхилив підключення
+kk сервер қосылудан бас тартты
+ky сервер туташуудан баш тартты
+
+= the server does not respond
+de der Server antwortet nicht
+es el servidor no responde
+fr le serveur ne répond pas
+pt o servidor não responde
+tr sunucu yanıt vermiyor
+uk сервер не відповідає
+kk сервер жауап бермейді
+ky сервер жооп бербейт
+
+= no connection: check the address and the port (UDP)
+de keine Verbindung: Prüfe Adresse und Port (UDP)
+es sin conexión: revisa la dirección y el puerto (UDP)
+fr pas de connexion : vérifiez l'adresse et le port (UDP)
+pt sem conexão: verifique o endereço e a porta (UDP)
+tr bağlantı yok: adresi ve bağlantı noktasını (UDP) kontrol edin
+uk немає з'єднання: перевірте адресу і порт (UDP)
+kk байланыс жоқ: мекенжай мен портты (UDP) тексеріңіз
+ky байланыш жок: дарек менен портту (UDP) текшериңиз
+
+= member
+de Mitglied
+es miembro
+fr membre
+pt membro
+tr üye
+uk учасник
+kk қатысушы
+ky катышуучу
+
+= moderator
+de Moderator
+es moderador
+fr modérateur
+pt moderador
+tr moderatör
+uk модератор
+kk модератор
+ky модератор
+
+= administrator
+de Administrator
+es administrador
+fr administrateur
+pt administrador
+tr yönetici
+uk адміністратор
+kk әкімші
+ky администратор
+
+= owner
+de Eigentümer
+es propietario
+fr propriétaire
+pt dono
+tr sahip
+uk власник
+kk иесі
+ky ээси
+
+= Open TeamSay
+de TeamSay öffnen
+es Abrir TeamSay
+fr Ouvrir TeamSay
+pt Abrir TeamSay
+tr TeamSay'i aç
+uk Відкрити TeamSay
+kk TeamSay ашу
+ky TeamSay ачуу
+
+= Quit
+de Beenden
+es Salir
+fr Quitter
+pt Sair
+tr Çıkış
+uk Вийти
+kk Шығу
+ky Чыгуу
+
+= Unmute microphone
+de Mikrofon einschalten
+es Activar micrófono
+fr Activer le micro
+pt Ligar microfone
+tr Mikrofonu aç
+uk Увімкнути мікрофон
+kk Микрофонды қосу
+ky Микрофонду күйгүзүү
+
+= Mute microphone
+de Mikrofon ausschalten
+es Silenciar micrófono
+fr Couper le micro
+pt Desligar microfone
+tr Mikrofonu kapat
+uk Вимкнути мікрофон
+kk Микрофонды өшіру
+ky Микрофонду өчүрүү
+
+= Turn sound on
+de Ton einschalten
+es Activar sonido
+fr Activer le son
+pt Ligar som
+tr Sesi aç
+uk Увімкнути звук
+kk Дыбысты қосу
+ky Үндү күйгүзүү
+
+= Turn sound off
+de Ton ausschalten
+es Desactivar sonido
+fr Couper le son
+pt Desligar som
+tr Sesi kapat
+uk Вимкнути звук
+kk Дыбысты өшіру
+ky Үндү өчүрүү
+
+= Restore
+de Wiederherstellen
+es Restaurar
+fr Restaurer
+pt Restaurar
+tr Geri yükle
+uk Повернути розмір
+kk Өлшемін қайтару
+ky Өлчөмүн кайтаруу
+
+= Enlarge
+de Vergrößern
+es Ampliar
+fr Agrandir
+pt Ampliar
+tr Büyüt
+uk Збільшити
+kk Үлкейту
+ky Чоңойтуу
+
+= Hide
+de Ausblenden
+es Ocultar
+fr Masquer
+pt Ocultar
+tr Gizle
+uk Сховати
+kk Жасыру
+ky Жашыруу
+
+= Close
+de Schließen
+es Cerrar
+fr Fermer
+pt Fechar
+tr Kapat
+uk Закрити
+kk Жабу
+ky Жабуу
+
+= Reconnecting, attempt {attempt}
+de Verbinde neu, Versuch {attempt}
+es Reconectando, intento {attempt}
+fr Reconnexion, tentative {attempt}
+pt Reconectando, tentativa {attempt}
+tr Yeniden bağlanılıyor, deneme {attempt}
+uk Перепідключення, спроба {attempt}
+kk Қайта қосылуда, {attempt}-әрекет
+ky Кайра туташууда, {attempt}-аракет
+
+= {} online · {} ms
+de {} online · {} ms
+es {} en línea · {} ms
+fr {} en ligne · {} ms
+pt {} online · {} ms
+tr {} çevrimiçi · {} ms
+uk {} у мережі · {} мс
+kk {} желіде · {} мс
+ky {} тармакта · {} мс
+
+= Back to channels
+de Zurück zu den Kanälen
+es Volver a los canales
+fr Retour aux salons
+pt Voltar aos canais
+tr Kanallara dön
+uk До каналів
+kk Арналарға оралу
+ky Каналдарга кайтуу
+
+= Menu
+de Menü
+es Menú
+fr Menu
+pt Menu
+tr Menü
+uk Меню
+kk Мәзір
+ky Меню
+
+= Disconnect
+de Trennen
+es Desconectar
+fr Se déconnecter
+pt Desconectar
+tr Bağlantıyı kes
+uk Відключитися
+kk Ажырату
+ky Ажыратуу
+
+= Nobody here
+de Niemand hier
+es No hay nadie
+fr Personne ici
+pt Ninguém aqui
+tr Burada kimse yok
+uk Нікого немає
+kk Ешкім жоқ
+ky Эч ким жок
+
+= Join. Right-click for more
+de Beitreten. Rechtsklick für mehr
+es Entrar. Clic derecho para más
+fr Rejoindre. Clic droit pour plus
+pt Entrar. Clique direito para mais
+tr Katıl. Fazlası için sağ tık
+uk Увійти. Права кнопка — більше
+kk Кіру. Оң жақ батырма — қосымша
+ky Кирүү. Оң баскыч — дагы
+
+= Audio is not running
+de Audio läuft nicht
+es El audio no funciona
+fr Le son ne fonctionne pas
+pt O áudio não está funcionando
+tr Ses çalışmıyor
+uk Звук не запущено
+kk Дыбыс іске қосылмаған
+ky Үн иштебей жатат
+
+= Muted by a moderator
+de Von einem Moderator stummgeschaltet
+es Silenciado por un moderador
+fr Micro coupé par un modérateur
+pt Silenciado por um moderador
+tr Bir moderatör susturdu
+uk Модератор вимкнув вам голос
+kk Модератор дыбысыңызды өшірді
+ky Модератор үнүңүздү өчүрдү
+
+= Microphone off
+de Mikrofon aus
+es Micrófono apagado
+fr Micro coupé
+pt Microfone desligado
+tr Mikrofon kapalı
+uk Мікрофон вимкнено
+kk Микрофон өшірулі
+ky Микрофон өчүк
+
+= Voice is not sent
+de Stimme wird nicht gesendet
+es La voz no se envía
+fr La voix n'est pas transmise
+pt A voz não é enviada
+tr Ses gönderilmiyor
+uk Голос не передається
+kk Дауыс жіберілмейді
+ky Үн жөнөтүлбөй жатат
+
+= Talking
+de Du sprichst
+es Estás hablando
+fr Vous parlez
+pt Você está falando
+tr Konuşuyorsunuz
+uk Ви говорите
+kk Сіз сөйлеп тұрсыз
+ky Сиз сүйлөп жатасыз
+
+= Microphone on
+de Mikrofon an
+es Micrófono encendido
+fr Micro activé
+pt Microfone ligado
+tr Mikrofon açık
+uk Мікрофон увімкнено
+kk Микрофон қосулы
+ky Микрофон күйүк
+
+= Hold {} to talk
+de Zum Sprechen {} halten
+es Mantén {} para hablar
+fr Maintenez {} pour parler
+pt Segure {} para falar
+tr Konuşmak için {} basılı tutun
+uk Утримуйте {}, щоб говорити
+kk Сөйлеу үшін {} басып тұрыңыз
+ky Сүйлөө үчүн {} басып туруңуз
+
+= Chat
+de Chat
+es Chat
+fr Discussion
+pt Chat
+tr Sohbet
+uk Чат
+kk Чат
+ky Чат
+
+= Send
+de Senden
+es Enviar
+fr Envoyer
+pt Enviar
+tr Gönder
+uk Надіслати
+kk Жіберу
+ky Жөнөтүү
+
+= Message to everyone
+de Nachricht an alle
+es Mensaje para todos
+fr Message à tous
+pt Mensagem para todos
+tr Herkese mesaj
+uk Повідомлення всім
+kk Барлығына хабар
+ky Баарына билдирүү
+
+= Message to the channel
+de Nachricht an den Kanal
+es Mensaje al canal
+fr Message au salon
+pt Mensagem para o canal
+tr Kanala mesaj
+uk Повідомлення в канал
+kk Арнаға хабар
+ky Каналга билдирүү
+
+= Everyone
+de Alle
+es Todos
+fr Tous
+pt Todos
+tr Herkes
+uk Усі
+kk Барлығы
+ky Баары
+
+= To the last message
+de Zur letzten Nachricht
+es Al último mensaje
+fr Au dernier message
+pt Para a última mensagem
+tr Son mesaja git
+uk До останнього повідомлення
+kk Соңғы хабарға
+ky Акыркы билдирүүгө
+
+= Back to the servers
+de Zurück zu den Servern
+es Volver a los servidores
+fr Retour aux serveurs
+pt Voltar aos servidores
+tr Sunuculara dön
+uk До списку серверів
+kk Серверлерге оралу
+ky Серверлерге кайтуу
+
+= Cancel
+de Abbrechen
+es Cancelar
+fr Annuler
+pt Cancelar
+tr İptal
+uk Скасувати
+kk Бас тарту
+ky Жокко чыгаруу
+
+= New server
+de Neuer Server
+es Nuevo servidor
+fr Nouveau serveur
+pt Novo servidor
+tr Yeni sunucu
+uk Новий сервер
+kk Жаңа сервер
+ky Жаңы сервер
+
+= Server address
+de Serveradresse
+es Dirección del servidor
+fr Adresse du serveur
+pt Endereço do servidor
+tr Sunucu adresi
+uk Адреса сервера
+kk Сервер мекенжайы
+ky Сервердин дареги
+
+= example.org
+de example.org
+es example.org
+fr example.org
+pt example.org
+tr example.org
+uk example.org
+kk example.org
+ky example.org
+
+= Nickname
+de Spitzname
+es Apodo
+fr Pseudo
+pt Apelido
+tr Takma ad
+uk Нік
+kk Лақап ат
+ky Ник
+
+= how others see you
+de so sehen dich andere
+es cómo te verán los demás
+fr comment les autres vous voient
+pt como os outros veem você
+tr başkaları sizi böyle görür
+uk як вас бачитимуть інші
+kk басқаларға осылай көрінесіз
+ky башкаларга ушундай көрүнөсүз
+
+= Certificate fingerprint
+de Zertifikat-Fingerabdruck
+es Huella del certificado
+fr Empreinte du certificat
+pt Impressão digital do certificado
+tr Sertifika parmak izi
+uk Відбиток сертифіката
+kk Сертификат ізі
+ky Сертификаттын изи
+
+= may stay empty
+de kann leer bleiben
+es puede quedar vacío
+fr peut rester vide
+pt pode ficar vazio
+tr boş kalabilir
+uk можна не заповнювати
+kk бос қалдыруға болады
+ky бош калтырса болот
+
+= I have a fingerprint
+de Ich habe einen Fingerabdruck
+es Tengo una huella
+fr J'ai une empreinte
+pt Tenho uma impressão digital
+tr Parmak izim var
+uk У мене є відбиток
+kk Менде сертификат ізі бар
+ky Менде сертификаттын изи бар
+
+= The server's administrator can give you its certificate fingerprint to check on the first connection
+de Der Administrator des Servers kann dir den Fingerabdruck des Zertifikats geben, um ihn bei der ersten Verbindung zu prüfen
+es El administrador del servidor puede darte la huella del certificado para comprobarla en la primera conexión
+fr L'administrateur du serveur peut vous donner l'empreinte du certificat pour la vérifier à la première connexion
+pt O administrador do servidor pode fornecer a impressão digital do certificado para conferir na primeira conexão
+tr Sunucunun yöneticisi, ilk bağlantıda kontrol etmeniz için sertifika parmak izini verebilir
+uk Адміністратор сервера може дати відбиток сертифіката для перевірки під час першого підключення
+kk Алғашқы қосылғанда тексеру үшін сертификат ізін сервер әкімшісі бере алады
+ky Биринчи туташууда текшерүү үчүн сертификаттын изин сервердин администратору бере алат
+
+= Connect
+de Verbinden
+es Conectar
+fr Se connecter
+pt Conectar
+tr Bağlan
+uk Підключитися
+kk Қосылу
+ky Туташуу
+
+= Enter the server address
+de Gib die Serveradresse ein
+es Escribe la dirección del servidor
+fr Entrez l'adresse du serveur
+pt Digite o endereço do servidor
+tr Sunucu adresini girin
+uk Вкажіть адресу сервера
+kk Сервер мекенжайын енгізіңіз
+ky Сервердин дарегин жазыңыз
+
+= The fingerprint does not look like SHA-256 (64 hex characters)
+de Der Fingerabdruck sieht nicht nach SHA-256 aus (64 Hex-Zeichen)
+es La huella no parece SHA-256 (64 caracteres hexadecimales)
+fr L'empreinte ne ressemble pas à du SHA-256 (64 caractères hexadécimaux)
+pt A impressão digital não parece SHA-256 (64 caracteres hexadecimais)
+tr Parmak izi SHA-256'ya benzemiyor (64 onaltılık karakter)
+uk Відбиток не схожий на SHA-256 (64 hex-символи)
+kk Із SHA-256 сияқты емес (64 hex таңба)
+ky Из SHA-256га окшобойт (64 hex белги)
+
+= Remove
+de Entfernen
+es Quitar
+fr Retirer
+pt Remover
+tr Kaldır
+uk Прибрати
+kk Алып тастау
+ky Алып салуу
+
+= {} · loss {loss}%
+de {} · Verlust {loss} %
+es {} · pérdida {loss} %
+fr {} · perte {loss} %
+pt {} · perda {loss}%
+tr {} · kayıp %{loss}
+uk {} · втрати {loss} %
+kk {} · шығын {loss} %
+ky {} · жоготуу {loss} %
+
+= Create channel…
+de Kanal erstellen…
+es Crear canal…
+fr Créer un salon…
+pt Criar canal…
+tr Kanal oluştur…
+uk Створити канал…
+kk Арна құру…
+ky Канал түзүү…
+
+= Bans…
+de Sperren…
+es Vetos…
+fr Bannissements…
+pt Banimentos…
+tr Yasaklar…
+uk Блокування…
+kk Бұғаттар…
+ky Бөгөттөр…
+
+= Audit log…
+de Protokoll…
+es Registro…
+fr Journal…
+pt Registro…
+tr Günlük…
+uk Журнал…
+kk Журнал…
+ky Журнал…
+
+= Become owner…
+de Eigentümer werden…
+es Ser propietario…
+fr Devenir propriétaire…
+pt Tornar-se dono…
+tr Sahip ol…
+uk Стати власником…
+kk Иесі болу…
+ky Ээси болуу…
+
+= Settings
+de Einstellungen
+es Ajustes
+fr Réglages
+pt Configurações
+tr Ayarlar
+uk Налаштування
+kk Баптаулар
+ky Жөндөөлөр
+
+= This is you
+de Das bist du
+es Eres tú
+fr C'est vous
+pt Este é você
+tr Bu sizsiniz
+uk Це ви
+kk Бұл сіз
+ky Бул сиз
+
+=  · muted by a moderator
+de  · von einem Moderator stummgeschaltet
+es  · silenciado por un moderador
+fr  · micro coupé par un modérateur
+pt  · silenciado por um moderador
+tr  · bir moderatör susturdu
+uk  · голос вимкнув модератор
+kk  · дыбысын модератор өшірген
+ky  · үнүн модератор өчүргөн
+
+= New channel
+de Neuer Kanal
+es Nuevo canal
+fr Nouveau salon
+pt Novo canal
+tr Yeni kanal
+uk Новий канал
+kk Жаңа арна
+ky Жаңы канал
+
+= Create
+de Erstellen
+es Crear
+fr Créer
+pt Criar
+tr Oluştur
+uk Створити
+kk Құру
+ky Түзүү
+
+= Rename channel
+de Kanal umbenennen
+es Renombrar canal
+fr Renommer le salon
+pt Renomear canal
+tr Kanalı yeniden adlandır
+uk Перейменувати канал
+kk Арна атауын өзгерту
+ky Каналдын атын өзгөртүү
+
+= Save
+de Speichern
+es Guardar
+fr Enregistrer
+pt Salvar
+tr Kaydet
+uk Зберегти
+kk Сақтау
+ky Сактоо
+
+= Delete channel
+de Kanal löschen
+es Eliminar canal
+fr Supprimer le salon
+pt Excluir canal
+tr Kanalı sil
+uk Видалити канал
+kk Арнаны жою
+ky Каналды өчүрүү
+
+= Delete
+de Löschen
+es Eliminar
+fr Supprimer
+pt Excluir
+tr Sil
+uk Видалити
+kk Жою
+ky Өчүрүү
+
+= Become owner
+de Eigentümer werden
+es Ser propietario
+fr Devenir propriétaire
+pt Tornar-se dono
+tr Sahip ol
+uk Стати власником
+kk Иесі болу
+ky Ээси болуу
+
+= Confirm
+de Bestätigen
+es Confirmar
+fr Confirmer
+pt Confirmar
+tr Onayla
+uk Підтвердити
+kk Растау
+ky Ырастоо
+
+= Kick from the server
+de Vom Server entfernen
+es Expulsar del servidor
+fr Expulser du serveur
+pt Expulsar do servidor
+tr Sunucudan at
+uk Відключити від сервера
+kk Серверден шығару
+ky Серверден чыгаруу
+
+= Kick
+de Entfernen
+es Expulsar
+fr Expulser
+pt Expulsar
+tr At
+uk Відключити
+kk Шығару
+ky Чыгаруу
+
+= Ban
+de Sperren
+es Vetar
+fr Bannir
+pt Banir
+tr Yasakla
+uk Заблокувати
+kk Бұғаттау
+ky Бөгөттөө
+
+= Transfer the server
+de Server übertragen
+es Transferir el servidor
+fr Transférer le serveur
+pt Transferir o servidor
+tr Sunucuyu devret
+uk Передати сервер
+kk Серверді беру
+ky Серверди өткөрүп берүү
+
+= Transfer
+de Übertragen
+es Transferir
+fr Transférer
+pt Transferir
+tr Devret
+uk Передати
+kk Беру
+ky Өткөрүп берүү
+
+= Name
+de Name
+es Nombre
+fr Nom
+pt Nome
+tr Ad
+uk Назва
+kk Атауы
+ky Аталышы
+
+= up to 40 characters
+de bis zu 40 Zeichen
+es hasta 40 caracteres
+fr 40 caractères au plus
+pt até 40 caracteres
+tr en fazla 40 karakter
+uk до 40 символів
+kk 40 таңбаға дейін
+ky 40 белгиге чейин
+
+= Delete channel “{name}”? Its people move to the first channel.
+de Kanal „{name}“ löschen? Die Leute darin kommen in den ersten Kanal.
+es ¿Eliminar el canal «{name}»? Sus usuarios pasarán al primer canal.
+fr Supprimer le salon « {name} » ? Ses membres passeront dans le premier salon.
+pt Excluir o canal “{name}”? As pessoas dele vão para o primeiro canal.
+tr “{name}” kanalı silinsin mi? İçindekiler ilk kanala geçer.
+uk Видалити канал «{name}»? Його учасники перейдуть у перший канал.
+kk «{name}» арнасын жою керек пе? Ондағылар бірінші арнаға өтеді.
+ky «{name}» каналы өчүрүлсүнбү? Андагылар биринчи каналга өтөт.
+
+= One-time token
+de Einmal-Token
+es Token de un solo uso
+fr Jeton à usage unique
+pt Token de uso único
+tr Tek kullanımlık belirteç
+uk Одноразовий токен
+kk Бір реттік токен
+ky Бир жолку токен
+
+= 32 characters
+de 32 Zeichen
+es 32 caracteres
+fr 32 caractères
+pt 32 caracteres
+tr 32 karakter
+uk 32 символи
+kk 32 таңба
+ky 32 белги
+
+= This command on the server prints the token: teamsay-server owner-token. The previous owner becomes an administrator.
+de Dieser Befehl auf dem Server gibt das Token aus: teamsay-server owner-token. Der bisherige Eigentümer wird Administrator.
+es Este comando en el servidor muestra el token: teamsay-server owner-token. El propietario anterior pasa a ser administrador.
+fr Cette commande sur le serveur affiche le jeton : teamsay-server owner-token. L'ancien propriétaire devient administrateur.
+pt Este comando no servidor mostra o token: teamsay-server owner-token. O dono anterior passa a ser administrador.
+tr Sunucudaki bu komut belirteci yazdırır: teamsay-server owner-token. Önceki sahip yönetici olur.
+uk Токен виводить команда на сервері: teamsay-server owner-token. Попередній власник стане адміністратором.
+kk Токенді сервердегі мына команда шығарады: teamsay-server owner-token. Бұрынғы иесі әкімші болады.
+ky Токенди сервердеги бул буйрук чыгарат: teamsay-server owner-token. Мурунку ээси администратор болуп калат.
+
+= “{name}” will be able to connect again.
+de „{name}“ kann sich wieder verbinden.
+es «{name}» podrá volver a conectarse.
+fr « {name} » pourra se reconnecter.
+pt “{name}” poderá se conectar de novo.
+tr “{name}” yeniden bağlanabilecek.
+uk «{name}» зможе підключитися знову.
+kk «{name}» қайта қосыла алады.
+ky «{name}» кайра туташа алат.
+
+= Reason (optional)
+de Grund (optional)
+es Motivo (opcional)
+fr Raison (facultatif)
+pt Motivo (opcional)
+tr Neden (isteğe bağlı)
+uk Причина (необов'язково)
+kk Себебі (міндетті емес)
+ky Себеби (милдеттүү эмес)
+
+= the user will see it
+de der Benutzer sieht ihn
+es el usuario lo verá
+fr l'utilisateur la verra
+pt o usuário vai ver
+tr kullanıcı bunu görür
+uk її побачить учасник
+kk оны қатысушы көреді
+ky аны катышуучу көрөт
+
+= “{name}” will not be able to connect.
+de „{name}“ kann sich nicht mehr verbinden.
+es «{name}» no podrá conectarse.
+fr « {name} » ne pourra plus se connecter.
+pt “{name}” não poderá se conectar.
+tr “{name}” bağlanamayacak.
+uk «{name}» не зможе підключитися.
+kk «{name}» қосыла алмайды.
+ky «{name}» туташа албайт.
+
+= Duration
+de Dauer
+es Duración
+fr Durée
+pt Duração
+tr Süre
+uk Термін
+kk Мерзімі
+ky Мөөнөтү
+
+= “{name}” becomes the owner and you become an administrator. Only the new owner or a command on the server can give it back.
+de „{name}“ wird Eigentümer und du wirst Administrator. Nur der neue Eigentümer oder ein Befehl auf dem Server kann das rückgängig machen.
+es «{name}» será el propietario y tú, administrador. Solo el nuevo propietario o un comando en el servidor puede deshacerlo.
+fr « {name} » devient propriétaire et vous devenez administrateur. Seul le nouveau propriétaire ou une commande sur le serveur peut revenir en arrière.
+pt “{name}” passa a ser o dono e você, administrador. Só o novo dono ou um comando no servidor pode desfazer isso.
+tr “{name}” sahip, siz de yönetici olursunuz. Bunu yalnızca yeni sahip veya sunucudaki bir komut geri alabilir.
+uk Власником стане «{name}», а ви — адміністратором. Повернути сервер зможе лише новий власник або команда на сервері.
+kk «{name}» иесі болады, ал сіз әкімші боласыз. Мұны тек жаңа иесі немесе сервердегі команда қайтара алады.
+ky «{name}» ээси болот, ал эми сиз администратор болосуз. Муну жаңы ээси же сервердеги буйрук гана кайтара алат.
+
+= Bans
+de Sperren
+es Vetos
+fr Bannissements
+pt Banimentos
+tr Yasaklar
+uk Блокування
+kk Бұғаттар
+ky Бөгөттөр
+
+= Audit log
+de Protokoll
+es Registro de acciones
+fr Journal des actions
+pt Registro de ações
+tr İşlem günlüğü
+uk Журнал дій
+kk Әрекеттер журналы
+ky Аракеттер журналы
+
+= No bans
+de Keine Sperren
+es No hay vetos
+fr Aucun bannissement
+pt Nenhum banimento
+tr Yasak yok
+uk Блокувань немає
+kk Бұғат жоқ
+ky Бөгөт жок
+
+= Nothing here yet
+de Noch nichts hier
+es Aún no hay nada
+fr Rien pour l'instant
+pt Nada aqui ainda
+tr Henüz bir şey yok
+uk Поки що нічого немає
+kk Әзірге ештеңе жоқ
+ky Азырынча эч нерсе жок
+
+= The server's certificate has changed
+de Das Zertifikat des Servers hat sich geändert
+es El certificado del servidor ha cambiado
+fr Le certificat du serveur a changé
+pt O certificado do servidor mudou
+tr Sunucunun sertifikası değişti
+uk Сертифікат сервера змінився
+kk Сервер сертификаты өзгерді
+ky Сервердин сертификаты өзгөрдү
+
+= Trust it
+de Vertrauen
+es Confiar
+fr Faire confiance
+pt Confiar
+tr Güven
+uk Довіряти
+kk Сену
+ky Ишенүү
+
+= Server {} presented a different certificate than before. This happens when an administrator reinstalled the server, or when someone is intercepting the connection. The connection was stopped.
+de Der Server {} hat ein anderes Zertifikat gezeigt als zuvor. Das passiert, wenn ein Administrator den Server neu installiert hat oder wenn jemand die Verbindung abfängt. Die Verbindung wurde abgebrochen.
+es El servidor {} presentó un certificado distinto al anterior. Ocurre cuando un administrador reinstala el servidor o cuando alguien intercepta la conexión. La conexión se ha detenido.
+fr Le serveur {} a présenté un autre certificat qu'auparavant. Cela arrive quand un administrateur a réinstallé le serveur ou quand quelqu'un intercepte la connexion. La connexion a été arrêtée.
+pt O servidor {} apresentou um certificado diferente do anterior. Isso acontece quando um administrador reinstalou o servidor ou quando alguém intercepta a conexão. A conexão foi interrompida.
+tr {} sunucusu öncekinden farklı bir sertifika sundu. Bu, bir yönetici sunucuyu yeniden kurduğunda veya biri bağlantıya girdiğinde olur. Bağlantı durduruldu.
+uk Сервер {} показав не той сертифікат, що раніше. Так буває, коли адміністратор перевстановив сервер або коли хтось перехоплює з'єднання. Підключення зупинено.
+kk {} сервері бұрынғыдан басқа сертификат көрсетті. Бұл әкімші серверді қайта орнатқанда немесе біреу байланысты ұстап қалғанда болады. Қосылу тоқтатылды.
+ky {} сервери мурункудан башка сертификат көрсөттү. Бул администратор серверди кайра орноткондо же бирөө байланышты кармап калганда болот. Туташуу токтотулду.
+
+= Before
+de Vorher
+es Antes
+fr Avant
+pt Antes
+tr Önce
+uk Було
+kk Бұрын
+ky Мурун
+
+= Now
+de Jetzt
+es Ahora
+fr Maintenant
+pt Agora
+tr Şimdi
+uk Зараз
+kk Қазір
+ky Азыр
+
+= Compare the new fingerprint with the administrator (command teamsay-server fingerprint).
+de Vergleiche den neuen Fingerabdruck mit dem Administrator (Befehl teamsay-server fingerprint).
+es Compara la nueva huella con el administrador (comando teamsay-server fingerprint).
+fr Comparez la nouvelle empreinte avec l'administrateur (commande teamsay-server fingerprint).
+pt Compare a nova impressão digital com o administrador (comando teamsay-server fingerprint).
+tr Yeni parmak izini yöneticiyle karşılaştırın (komut: teamsay-server fingerprint).
+uk Звірте новий відбиток з адміністратором (команда teamsay-server fingerprint).
+kk Жаңа ізді әкімшімен салыстырыңыз (команда: teamsay-server fingerprint).
+ky Жаңы изди администратор менен салыштырыңыз (буйрук: teamsay-server fingerprint).
+
+= The server's new certificate is accepted ({})
+de Das neue Zertifikat des Servers wurde angenommen ({})
+es Se ha aceptado el nuevo certificado del servidor ({})
+fr Le nouveau certificat du serveur est accepté ({})
+pt O novo certificado do servidor foi aceito ({})
+tr Sunucunun yeni sertifikası kabul edildi ({})
+uk Новий сертифікат сервера прийнято ({})
+kk Сервердің жаңа сертификаты қабылданды ({})
+ky Сервердин жаңы сертификаты кабыл алынды ({})
+
+= Nickname, from the next connection
+de Spitzname, ab der nächsten Verbindung
+es Apodo, desde la próxima conexión
+fr Pseudo, dès la prochaine connexion
+pt Apelido, a partir da próxima conexão
+tr Takma ad, sonraki bağlantıdan itibaren
+uk Нік, з наступного підключення
+kk Лақап ат, келесі қосылудан бастап
+ky Ник, кийинки туташуудан баштап
+
+= Language
+de Sprache
+es Idioma
+fr Langue
+pt Idioma
+tr Dil
+uk Мова
+kk Тіл
+ky Тил
+
+= Microphone
+de Mikrofon
+es Micrófono
+fr Micro
+pt Microfone
+tr Mikrofon
+uk Мікрофон
+kk Микрофон
+ky Микрофон
+
+= Speakers or headphones
+de Lautsprecher oder Kopfhörer
+es Altavoces o auriculares
+fr Haut-parleurs ou casque
+pt Alto-falantes ou fones
+tr Hoparlör veya kulaklık
+uk Динаміки або навушники
+kk Динамик немесе құлаққап
+ky Динамик же кулакчын
+
+= Voice transmission
+de Sprachübertragung
+es Transmisión de voz
+fr Transmission de la voix
+pt Transmissão de voz
+tr Ses iletimi
+uk Передавання голосу
+kk Дауыс жіберу
+ky Үн берүү
+
+= Open microphone
+de Offenes Mikrofon
+es Micrófono abierto
+fr Micro ouvert
+pt Microfone aberto
+tr Açık mikrofon
+uk Відкритий мікрофон
+kk Ашық микрофон
+ky Ачык микрофон
+
+= The key also works while the window is in the background or a game is open.
+de Die Taste funktioniert auch, wenn das Fenster im Hintergrund oder ein Spiel offen ist.
+es La tecla también funciona con la ventana en segundo plano o con un juego abierto.
+fr La touche fonctionne aussi quand la fenêtre est en arrière-plan ou qu'un jeu est ouvert.
+pt A tecla também funciona com a janela em segundo plano ou com um jogo aberto.
+tr Tuş, pencere arka plandayken veya bir oyun açıkken de çalışır.
+uk Клавіша працює і тоді, коли вікно у фоні або відкрита гра.
+kk Перне терезе фонда тұрғанда немесе ойын ашық кезде де жұмыс істейді.
+ky Баскыч терезе фондо турганда же оюн ачык болгондо да иштейт.
+
+= Allow this for TeamSay: System Settings → Privacy & Security → Accessibility.
+de Erlaube das für TeamSay: Systemeinstellungen → Datenschutz & Sicherheit → Bedienungshilfen.
+es Permítelo para TeamSay: Ajustes del Sistema → Privacidad y seguridad → Accesibilidad.
+fr Autorisez-le pour TeamSay : Réglages Système → Confidentialité et sécurité → Accessibilité.
+pt Permita isso para o TeamSay: Ajustes do Sistema → Privacidade e Segurança → Acessibilidade.
+tr TeamSay için buna izin verin: Sistem Ayarları → Gizlilik ve Güvenlik → Erişilebilirlik.
+uk Дозвольте це для TeamSay: Системні параметри → Приватність і безпека → Доступність.
+kk TeamSay үшін рұқсат беріңіз: Жүйе параметрлері → Құпиялылық және қауіпсіздік → Арнайы мүмкіндіктер.
+ky TeamSay үчүн уруксат бериңиз: Системдик жөндөөлөр → Купуялык жана коопсуздук → Атайын мүмкүнчүлүктөр.
+
+= Window
+de Fenster
+es Ventana
+fr Fenêtre
+pt Janela
+tr Pencere
+uk Вікно
+kk Терезе
+ky Терезе
+
+= Keep running when closed
+de Nach dem Schließen weiterlaufen
+es Seguir activo al cerrar
+fr Rester actif après la fermeture
+pt Continuar ativo ao fechar
+tr Kapatınca çalışmaya devam et
+uk Працювати після закриття
+kk Жапқаннан кейін жұмыс істей беру
+ky Жапкандан кийин иштей берүү
+
+= Minimize to the tray
+de In den Infobereich minimieren
+es Minimizar a la bandeja
+fr Réduire dans la zone de notification
+pt Minimizar para a bandeja
+tr Bildirim alanına küçült
+uk Згортати в трей
+kk Трейге жию
+ky Трейге түрүү
+
+= Nickname: 1 to 32 characters, no control characters
+de Spitzname: 1 bis 32 Zeichen, keine Steuerzeichen
+es Apodo: de 1 a 32 caracteres, sin caracteres de control
+fr Pseudo : de 1 à 32 caractères, sans caractères de contrôle
+pt Apelido: de 1 a 32 caracteres, sem caracteres de controle
+tr Takma ad: 1 ile 32 karakter arası, kontrol karakteri olmadan
+uk Нік: від 1 до 32 символів, без керівних символів
+kk Лақап ат: 1–32 таңба, басқару таңбаларынсыз
+ky Ник: 1ден 32ге чейин белги, башкаруу белгилери жок
+
+= You are in this channel
+de Du bist in diesem Kanal
+es Estás en este canal
+fr Vous êtes dans ce salon
+pt Você está neste canal
+tr Bu kanaldasınız
+uk Ви в цьому каналі
+kk Сіз осы арнадасыз
+ky Сиз ушул каналдасыз
+
+= Join channel
+de Kanal beitreten
+es Entrar en el canal
+fr Rejoindre le salon
+pt Entrar no canal
+tr Kanala katıl
+uk Перейти в канал
+kk Арнаға кіру
+ky Каналга кирүү
+
+= Rename…
+de Umbenennen…
+es Renombrar…
+fr Renommer…
+pt Renomear…
+tr Yeniden adlandır…
+uk Перейменувати…
+kk Атауын өзгерту…
+ky Атын өзгөртүү…
+
+= Delete…
+de Löschen…
+es Eliminar…
+fr Supprimer…
+pt Excluir…
+tr Sil…
+uk Видалити…
+kk Жою…
+ky Өчүрүү…
+
+= Unmute
+de Stummschaltung aufheben
+es Devolver la voz
+fr Rendre la parole
+pt Devolver a voz
+tr Sesini aç
+uk Повернути голос
+kk Дыбысын қайтару
+ky Үнүн кайтаруу
+
+= Mute for everyone
+de Für alle stummschalten
+es Silenciar para todos
+fr Couper le micro pour tous
+pt Silenciar para todos
+tr Herkes için sustur
+uk Вимкнути голос для всіх
+kk Барлығы үшін дыбысын өшіру
+ky Баары үчүн үнүн өчүрүү
+
+= Make administrator
+de Zum Administrator machen
+es Hacer administrador
+fr Nommer administrateur
+pt Tornar administrador
+tr Yönetici yap
+uk Зробити адміністратором
+kk Әкімші ету
+ky Администратор кылуу
+
+= Make moderator
+de Zum Moderator machen
+es Hacer moderador
+fr Nommer modérateur
+pt Tornar moderador
+tr Moderatör yap
+uk Зробити модератором
+kk Модератор ету
+ky Модератор кылуу
+
+= Make member
+de Zum Mitglied machen
+es Hacer miembro
+fr Rendre simple membre
+pt Tornar membro
+tr Üye yap
+uk Зробити учасником
+kk Қатысушы ету
+ky Катышуучу кылуу
+
+= Transfer the server…
+de Server übertragen…
+es Transferir el servidor…
+fr Transférer le serveur…
+pt Transferir o servidor…
+tr Sunucuyu devret…
+uk Передати сервер…
+kk Серверді беру…
+ky Серверди өткөрүп берүү…
+
+= Kick…
+de Entfernen…
+es Expulsar…
+fr Expulser…
+pt Expulsar…
+tr At…
+uk Відключити…
+kk Шығару…
+ky Чыгаруу…
+
+= Ban…
+de Sperren…
+es Vetar…
+fr Bannir…
+pt Banir…
+tr Yasakla…
+uk Заблокувати…
+kk Бұғаттау…
+ky Бөгөттөө…
+
+= Loading…
+de Lädt…
+es Cargando…
+fr Chargement…
+pt Carregando…
+tr Yükleniyor…
+uk Завантаження…
+kk Жүктелуде…
+ky Жүктөлүүдө…
+
+= Show more
+de Mehr anzeigen
+es Mostrar más
+fr Afficher plus
+pt Mostrar mais
+tr Daha fazla göster
+uk Показати ще
+kk Тағы көрсету
+ky Дагы көрсөтүү
+
+= {} left
+de noch {}
+es quedan {}
+fr encore {}
+pt restam {}
+tr kalan: {}
+uk залишилося {}
+kk қалғаны: {}
+ky калганы: {}
+
+= {term} · banned by {}
+de {term} · gesperrt von {}
+es {term} · vetado por {}
+fr {term} · banni par {}
+pt {term} · banido por {}
+tr {term} · yasaklayan: {}
+uk {term} · блокування від {}
+kk {term} · бұғаттаған: {}
+ky {term} · бөгөттөгөн: {}
+
+= Unban
+de Entsperren
+es Quitar veto
+fr Débannir
+pt Desbanir
+tr Yasağı kaldır
+uk Розблокувати
+kk Бұғатты алу
+ky Бөгөттү алуу
+
+= Server console
+de Serverkonsole
+es Consola del servidor
+fr Console du serveur
+pt Console do servidor
+tr Sunucu konsolu
+uk Консоль сервера
+kk Сервер консолі
+ky Сервердин консолу
+
+= , reason: {detail}
+de , Grund: {detail}
+es , motivo: {detail}
+fr , raison : {detail}
+pt , motivo: {detail}
+tr , neden: {detail}
+uk , причина: {detail}
+kk , себебі: {detail}
+ky , себеби: {detail}
+
+= created channel “{target}”
+de Kanal „{target}“ erstellt
+es creó el canal «{target}»
+fr a créé le salon « {target} »
+pt criou o canal “{target}”
+tr “{target}” kanalını oluşturdu
+uk створення каналу «{target}»
+kk «{target}» арнасын құрды
+ky «{target}» каналын түздү
+
+= renamed channel “{target}” to “{detail}”
+de Kanal „{target}“ in „{detail}“ umbenannt
+es renombró el canal «{target}» a «{detail}»
+fr a renommé le salon « {target} » en « {detail} »
+pt renomeou o canal “{target}” para “{detail}”
+tr “{target}” kanalının adını “{detail}” yaptı
+uk перейменування каналу «{target}» на «{detail}»
+kk «{target}» арнасын «{detail}» деп атады
+ky «{target}» каналын «{detail}» деп атады
+
+= deleted channel “{target}”
+de Kanal „{target}“ gelöscht
+es eliminó el canal «{target}»
+fr a supprimé le salon « {target} »
+pt excluiu o canal “{target}”
+tr “{target}” kanalını sildi
+uk видалення каналу «{target}»
+kk «{target}» арнасын жойды
+ky «{target}» каналын өчүрдү
+
+= role for {target}: {role}
+de Rolle für {target}: {role}
+es rol de {target}: {role}
+fr rôle de {target} : {role}
+pt cargo de {target}: {role}
+tr {target} için rol: {role}
+uk роль для {target}: {role}
+kk {target} рөлі: {role}
+ky {target} ролу: {role}
+
+= became the owner with a token
+de mit einem Token Eigentümer geworden
+es se hizo propietario con un token
+fr est devenu propriétaire avec un jeton
+pt tornou-se dono com um token
+tr belirteçle sahip oldu
+uk отримання прав власника за токеном
+kk токен арқылы иесі болды
+ky токен менен ээси болду
+
+= muted {target}
+de {target} stummgeschaltet
+es silenció a {target}
+fr a coupé le micro de {target}
+pt silenciou {target}
+tr susturdu: {target}
+uk вимкнення голосу {target}
+kk дыбысын өшірді: {target}
+ky үнүн өчүрдү: {target}
+
+= unmuted {target}
+de Stummschaltung von {target} aufgehoben
+es devolvió la voz a {target}
+fr a rendu la parole à {target}
+pt devolveu a voz a {target}
+tr sesini açtı: {target}
+uk повернення голосу {target}
+kk дыбысын қайтарды: {target}
+ky үнүн кайтарды: {target}
+
+= kicked {target}{because}
+de {target} entfernt{because}
+es expulsó a {target}{because}
+fr a expulsé {target}{because}
+pt expulsou {target}{because}
+tr attı: {target}{because}
+uk відключення {target}{because}
+kk шығарып жіберді: {target}{because}
+ky чыгарып салды: {target}{because}
+
+= for {}
+de für {}
+es por {}
+fr pour {}
+pt por {}
+tr süre: {}
+uk на {}
+kk мерзімі: {}
+ky мөөнөтү: {}
+
+= banned {target} {term}{because}
+de {target} gesperrt, {term}{because}
+es vetó a {target} {term}{because}
+fr a banni {target} {term}{because}
+pt baniu {target} {term}{because}
+tr yasakladı: {target}, {term}{because}
+uk блокування {target} {term}{because}
+kk бұғаттады: {target}, {term}{because}
+ky бөгөттөдү: {target}, {term}{because}
+
+= unbanned {target}
+de {target} entsperrt
+es retiró el veto a {target}
+fr a débanni {target}
+pt desbaniu {target}
+tr yasağını kaldırdı: {target}
+uk розблокування {target}
+kk бұғатын алды: {target}
+ky бөгөтүн алды: {target}
+
+= just now
+de gerade eben
+es ahora mismo
+fr à l'instant
+pt agora mesmo
+tr az önce
+uk щойно
+kk жаңа ғана
+ky азыр эле
+
+= {} ago
+de vor {}
+es hace {}
+fr il y a {}
+pt há {}
+tr {} önce
+uk {} тому
+kk {} бұрын
+ky {} мурун
+
+= 1 min
+de 1 Min.
+es 1 min
+fr 1 min
+pt 1 min
+tr 1 dk
+uk 1 хв
+kk 1 мин
+ky 1 мүн
+
+= {m} min
+de {m} Min.
+es {m} min
+fr {m} min
+pt {m} min
+tr {m} dk
+uk {m} хв
+kk {m} мин
+ky {m} мүн
+
+= {} h
+de {} Std.
+es {} h
+fr {} h
+pt {} h
+tr {} sa
+uk {} год
+kk {} сағ
+ky {} саат
+
+= {} d
+de {} T.
+es {} d
+fr {} j
+pt {} d
+tr {} gün
+uk {} дн.
+kk {} күн
+ky {} күн
+
+= Earlier events: {hidden}
+de Frühere Ereignisse: {hidden}
+es Eventos anteriores: {hidden}
+fr Événements précédents : {hidden}
+pt Eventos anteriores: {hidden}
+tr Önceki olaylar: {hidden}
+uk Попередні події: {hidden}
+kk Бұрынғы оқиғалар: {hidden}
+ky Мурунку окуялар: {hidden}
+
+= No messages yet
+de Noch keine Nachrichten
+es Aún no hay mensajes
+fr Aucun message
+pt Nenhuma mensagem ainda
+tr Henüz mesaj yok
+uk Повідомлень поки немає
+kk Әзірге хабар жоқ
+ky Азырынча билдирүү жок
+
+= Write the first one
+de Schreib die erste
+es Escribe el primero
+fr Écrivez le premier
+pt Escreva a primeira
+tr İlk mesajı siz yazın
+uk Напишіть перше
+kk Біріншісін жазыңыз
+ky Биринчисин жазыңыз
+
+= Default
+de Standard
+es Predeterminado
+fr Par défaut
+pt Padrão
+tr Varsayılan
+uk За замовчуванням
+kk Әдепкі
+ky Демейки

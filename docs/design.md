@@ -1,128 +1,89 @@
-# TeamSay — design system
+# TeamSay: design
 
-The layout follows **novo-auto** (the same author's iOS app): near-black page, nested
-dark cards, coloured icons in tinted circles, generous corner radii, large bold numbers.
-Sizes are converted from its 3× iPhone screenshots to desktop pixels at 100 % scale and
-slightly tightened for a desktop window.
+A small window that works like a phone app: one screen at a time, few functions in sight, the
+main actions at the bottom under the thumb, everything else in sheets. Orange on black, shared
+with the logo and the site. English, one word: **TeamSay**.
 
-The colours are shared by the client, the logo and the site (`site/`): black and neutral
-greys, an orange accent, white main buttons.
+## Screens
+
+- **Start**: saved servers as raised cards, or the form for a new one (address and nickname;
+  the certificate fingerprint only on request).
+- **Channels**: the channel we are in is an open card with its people, four in a row. The
+  others are raised "doors": name, who is inside, their characters. Below, always in the same
+  place: chat, microphone, sound, and one line that says whether we are heard.
+- **Chat**: takes the place of the channels. "Everyone" and the channel are two joined
+  buttons. Messages are bubbles: ours orange on the right, the others' grey on the left with
+  the character and the coloured name; several in a row from one person stay together. Events
+  are small and centred, only the last two of a row until asked. The microphone stands beside
+  the message field.
+- **Sheets**: menu, channel, person, settings, questions. They slide up from the bottom and
+  close with the cross, a swipe down, a click outside or Esc. The buttons that answer a
+  question stay visible however long the rest is.
+
+Research behind it: main actions in the thumb zone, secondary ones in bottom sheets; the state
+of the microphone always visible and never by colour alone; leaving the server one click away.
+
+## Buttons
+
+Everything that can be pressed has thickness: a face and a darker side below. While pressed,
+the face sinks onto the side and stays there until released. Flat things (rows, bare icons,
+people) shrink a little and get lighter instead. Every control reacts to the press.
+
+| Kind | Face / side | Use |
+|---|---|---|
+| orange | `accent` / `accent_deep` | the main action, the chosen one of joined buttons |
+| dark | `BUTTON` / `BUTTON_SIDE` | everything else |
+| red | `RED_BUTTON` / `RED_BUTTON_SIDE` | microphone or sound off, ban, delete |
+
+- The chosen one of several joined buttons differs only in colour; it is not sunk.
+- A switched on or off microphone stays sunk.
+- Fields and lists have the same thickness; the side of a focused field is orange.
+
+## People
+
+A character made of the logo: a coloured body, a black front, two eyes. Colour and shape (ten
+of them) come from the server's permanent number of the user, so they survive a change of
+nickname. Eyes closed: muted. Orange ring: talking. Signs on the corners: role, microphone or
+sound off.
+
+People are characters, things are rounded squares, actions are circles or wide buttons.
 
 ## Colours
 
-### Surfaces (darkest → lightest)
-| Token | Hex | Role | TeamSay use |
-|---|---|---|---|
-| `bg` | `#0E0E0E` | page background | window background |
-| `section` | `#1A1919` | outer section cards, sheets, list rows on sub-pages | panels, section cards |
-| `nav` | `#242323` | round header buttons | round icon buttons, control bar |
-| `row` | `#242323` | tiles and rows inside a section | channel/user rows, tiles |
-| `pill` | `#2B2A2A` | period selector pill | dropdown pills, status pill |
-| `raised` | `#302F2F` | row inside a bottom sheet, secondary button | secondary buttons, inputs |
-| `control` | `#3F3E3E` | "+" buttons, inactive chart bars, progress tracks | small controls, tracks |
-| `line` | `#363535` | chart grid lines | separators (use sparingly) |
+`src/theme.rs` holds all of them.
 
-### Accent
 | Token | Hex | Use |
 |---|---|---|
-| `accent` | `#FF6A00` | selected tab, toggle on, joined channel, focus ring |
-| `on_accent` | `#0E0E0E` | text and icons on `accent` |
-| `accent_text` | `#FFFFFF` | label on a tinted fill |
-| `accent_deep` | `#C74600` | darker orange fills |
-| `accent_tint` | `#45200A` | highlighted card (selected channel) |
-| `accent_circle` | `#4A2204` | orange icon circle |
+| `bg` | `#0E0E0E` | window |
+| `section` | `#1A1919` | cards, sheets, events in the chat |
+| `nav` | `#242323` | a card under the pointer |
+| `pill` | `#2B2A2A` | others' bubbles |
+| `raised` | `#302F2F` | fields, a row under the pointer |
+| `control` | `#3F3E3E` | dark buttons, a pressed row |
+| `accent` | `#FF6A00` | main buttons, our bubbles, talking, news |
+| `accent_deep` | `#C74600` | their sides |
+| `on_accent` | `#0E0E0E` | text on `accent` |
+| `green` | `#10B866` | connected |
+| `red` | `#FF5A59` | errors |
+| `ORANGE` (yellow) | `#F8BD14` | warnings |
+| `text` / `text_secondary` / `grey` | `#FFFFFF` / `#B5B5B5` / `#99A0AD` | text |
 
-### Semantic colours (glyph / circle / card)
-| Meaning | Glyph | Icon circle | Card / chip | TeamSay use |
-|---|---|---|---|---|
-| green | `#10B866` | `#153A28` | card `#14291F`, chip border `#17402B` | speaking, good connection |
-| blue | `#3186FF` | `#0C2458` | card `#101D3D`, track `#1B2C55` | info, voice/codec, progress |
-| orange | `#F8BD14` | `#453813` | — | admin/moderator, warnings |
-| red | `#FF5A59` | `#471D1E` | — | mute, deafen, errors, ban |
-| grey | `#99A0AD` | `#302F2F` | — | offline, neutral |
+## Type and sizes
 
-### Text
-| Token | Hex |
-|---|---|
-| `text` | `#FFFFFF` (titles may use `#FFFFFF`) |
-| `text_secondary` | `#B5B5B5` |
-| `text_section` | `#99A0AD` (section labels like "Overdue") |
+Inter (SIL OFL): SemiBold for names, headings and buttons, Regular for the rest. Headings
+17–22, names and buttons 13–15, text 14, secondary 12–13.
 
-### Toggles
-On: track `accent`, knob `#FFFFFF`. Off: track `#343436`, knob `#8A8A8A`.
+Window 360×640, at least 300×440. Margin 12, cards 18, rows 14, fields 12, sheets 24 px radius.
+Wide buttons 48 px high, the microphone 64 px wide. Scrolled content fades out at the edges.
 
-## Typography
-novo-auto uses SF Pro, which may only be used on Apple platforms. TeamSay ships
-**Inter** (SIL OFL 1.1, Cyrillic included): Regular, SemiBold, Bold.
+## Icons
 
-| Role | Size | Weight | Example |
-|---|---|---|---|
-| Large title | 28 | Bold | server name ("BMW 3 Series") |
-| Hero number | 44 | Bold, decimals 18 | channel population, ping |
-| Section title | 17 | SemiBold | "Channels", "Connection" |
-| Row title | 15 | SemiBold | channel or user name |
-| Body | 14 | Regular | settings text |
-| Secondary | 13 | Regular, `text_secondary` | "4 people", "24 ms" |
-| Tab / small label | 12 | SemiBold | control bar labels |
+Phosphor (MIT): the Fill weight, and Bold for glyphs made of strokes. The fonts contain only
+the glyphs listed in `src/icon.rs`. Icons use font families of their own: Inter has glyphs in
+the Private Use Area that would shadow them.
 
-## Shape and spacing
-| Token | Value |
-|---|---|
-| Page margin | 16 |
-| Gap between sections | 12 |
-| Gap between rows/tiles | 6 |
-| Section padding | 12 (header 14) |
-| Section radius | 22 |
-| Row / tile radius | 16 |
-| Hero card radius | 22 |
-| Pills, buttons, chips, progress bars | fully rounded |
-| Round icon button | 36 |
-| Icon circle in rows | 36 (glyph 18) |
-| Row height | 52–56 |
-| Progress bar height | 4 |
+## Code
 
-## Components
-- **Section card**: `section` fill, radius 22, header = coloured glyph + section title,
-  optional pill or round button on the right. Rows/tiles inside use `row` fill: the
-  nesting (darker frame, lighter content) is the defining look.
-- **Hero card**: `accent` fill, `on_accent` text, big bold number with smaller suffix.
-- **Stat tiles**: three across, `row` fill, value on top (20 SemiBold), coloured glyph +
-  secondary label below.
-- **Tinted cards**: green/blue card fills with matching icon circle, title, big value,
-  chip with coloured border, thin progress bar.
-- **List row**: icon in tinted circle (left), title + secondary line, value right-aligned.
-- **Primary button**: white fill, `on_accent` SemiBold text, fully rounded, full width
-  where it ends a flow. **Secondary button**: `raised` fill, `text`.
-- **Round icon button**: `nav` fill, white glyph.
-- **Pill selector**: `pill` fill, secondary glyph + text + chevron.
-- **Control bar**: floating rounded bar (`nav`), active item highlighted with a lighter
-  pill and `accent_text` label; a separate round button on the right (novo-auto's mic
-  button) — in TeamSay it is push-to-talk.
-
-## TeamSay mapping (PRD §6), TeamSpeak-like layout
-- **Menu bar**: Connections, Bookmarks, Me (mute/deafen), Settings, Help.
-- **Toolbar**: round buttons — connect/disconnect, microphone, headphones (red circle
-  when off), bookmark, settings; status pill on the right (`● Server · 24 ms`).
-- **Centre**: section card with the tree: server → channels → users. Rows highlight on
-  hover (`raised`), selection uses `accent_tint`; the joined channel's glyph is `accent`.
-  Users: green dot while speaking, red microphone/speaker glyphs when muted/deafened.
-- **Right**: info card for the selection (server, channel or user) with key–value rows;
-  primary white button "Join channel".
-- **Bottom**: chat card with pill tabs (server / current channel), log and input;
-  status bar (`nav`) with ping, loss, users and the push-to-talk state.
-
-## Desktop differences from the reference
-- No iOS status bar; blur/translucency of the floating nav is not reproduced (egui has no
-  backdrop blur) — the bar is opaque `nav`.
-- Hover states are added (rows lighten by one step: `row` → `raised`), which a touch app
-  does not have.
-- Keyboard focus is shown with a 2 px `accent` outline (PRD §6 accessibility).
-
-## Implementation
-`apps/desktop`: tokens in `src/theme.rs`, components in `src/widgets.rs`, main window in
-`src/app.rs`. Layout follows TeamSpeak (menu bar, toolbar, server → channel → user tree,
-info panel for the selection, chat/log with server and channel tabs, status bar with ping
-and push-to-talk state); colours, type and shapes follow this document. No TeamSpeak
-assets or branding are used. Fonts: Inter 4.1 (OFL, replaces SF Pro), icons: Phosphor Fill, with the
-Bold weight for stroke-only glyphs (plus, dots, caret, waveform). Icons use their own
-font families: Inter has glyphs in the Private Use Area that would shadow them.
+`apps/desktop/src`: `theme.rs` (colours, sizes, fonts), `widgets.rs` (components), `view.rs`
+(screens and sheets), `app.rs` (state), `raster.rs` (drawing,
+[ADR-0016](adr/0016-drawing-without-a-graphics-driver.md)).

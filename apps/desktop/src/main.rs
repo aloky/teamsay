@@ -1,10 +1,10 @@
 //! TeamSay desktop client.
 //!
-//! TeamSpeak-like layout in the novo-auto style (`docs/design.md`), on top of the
-//! `teamsay-session` engine: QUIC to the server, Opus voice, push-to-talk.
+//! A small phone-like window (`docs/design.md`) on top of the `teamsay-session` engine:
+//! QUIC to the server, Opus voice, push-to-talk.
 //!
-//! Own winit loop instead of eframe, so the window and its OpenGL context can be
-//! destroyed while TeamSay sits in the tray and recreated when opened (ADR-0006).
+//! Own winit loop instead of eframe, so the window can be destroyed while TeamSay sits in
+//! the tray and recreated when opened (ADR-0006).
 //!
 //! ```text
 //! teamsay [--connect ADDRESS [FINGERPRINT] [--nick NICK]] [--tray]
@@ -14,33 +14,39 @@
 
 mod app;
 mod config;
-mod gl;
+mod icon;
 mod identity;
 mod known;
 mod lang;
 mod platform;
+mod raster;
 mod single;
 mod theme;
 mod tray;
 mod widgets;
+mod window;
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use egui_glow::EguiGlow;
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{StartCause, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
-use winit::window::{Window, WindowAttributes, WindowId};
+use winit::window::{WindowAttributes, WindowId};
 
+use crate::app::WindowRequest;
 use crate::tray::{Tray, TrayAction};
+use crate::window::Gui;
 
 /// Delay of the working-set trim after the window opens.
 const TRIM_AFTER_OPEN: Duration = Duration::from_secs(3);
 /// Frame-rate cap (60 fps). egui asks for back-to-back frames while hover and
 /// other animations run; without vsync nothing else would limit them (ADR-0006).
 const MIN_FRAME: Duration = Duration::from_micros(16_667);
+
+/// How often to look who is talking while the window is open.
+const LOOK_EVERY: Duration = Duration::from_millis(100);
 
 enum UserEvent {
     /// egui wants a repaint after this delay.
@@ -53,24 +59,18 @@ enum UserEvent {
     Menu(tray_icon::menu::MenuEvent),
 }
 
-/// Everything that exists only while the window is open.
-struct Gui {
-    egui: EguiGlow,
-    gl: Arc<glow::Context>,
-    // Dropped after `egui` (field order): the painter's GL objects need the context.
-    window: gl::GlWindow,
-    shown: bool,
-    last_frame: Option<Instant>,
-}
-
 struct Shell {
     proxy: EventLoopProxy<UserEvent>,
     app: app::App,
     gui: Option<Gui>,
+    /// The window is hidden until its first frame is ready.
+    shown: bool,
+    last_frame: Option<Instant>,
     tray: Option<Tray>,
     repaint_at: Option<Instant>,
+    look_at: Option<Instant>,
     /// One working-set trim after the window opens: startup touches memory
-    /// (driver init, shader compile, font atlas) that later frames never use.
+    /// (fonts, layout, window styles) that later frames never use.
     trim_at: Option<Instant>,
     open_on_start: bool,
     /// Last window position and size, restored when the window is opened again.
@@ -80,20 +80,22 @@ struct Shell {
 impl Shell {
     fn open_window(&mut self, event_loop: &ActiveEventLoop) {
         if let Some(g) = &self.gui {
-            g.window.window.set_minimized(false);
-            g.window.window.focus_window();
+            g.window.set_minimized(false);
+            g.window.focus_window();
             return;
         }
         let mut attrs = WindowAttributes::default()
             .with_title(self.app.title.clone())
-            .with_min_inner_size(LogicalSize::new(820.0, 560.0))
+            .with_min_inner_size(LogicalSize::new(300.0, 440.0))
             .with_window_icon(window_icon())
+            .with_resizable(true)
             .with_visible(false);
+        attrs = without_system_frame(attrs);
         attrs = match self.geometry {
             Some((pos, size)) => attrs.with_position(pos).with_inner_size(size),
-            None => attrs.with_inner_size(LogicalSize::new(1100.0, 720.0)),
+            None => attrs.with_inner_size(LogicalSize::new(360.0, 640.0)),
         };
-        let (window, gl) = match gl::GlWindow::new(event_loop, attrs) {
+        let gui = match Gui::new(event_loop, attrs) {
             Ok(v) => v,
             Err(e) => {
                 // Without a window the client still works from the tray.
@@ -101,23 +103,15 @@ impl Shell {
                 return;
             }
         };
-        let gl = Arc::new(gl);
-        let scale = window.window.scale_factor() as f32;
-        let egui = EguiGlow::new(event_loop, Arc::clone(&gl), None, Some(scale), true);
-        theme::install(&egui.egui_ctx);
         let proxy = Mutex::new(self.proxy.clone());
-        egui.egui_ctx.set_request_repaint_callback(move |info| {
+        gui.ctx.set_request_repaint_callback(move |info| {
             if let Ok(p) = proxy.lock() {
                 let _ = p.send_event(UserEvent::Repaint(info.delay));
             }
         });
-        self.gui = Some(Gui {
-            egui,
-            gl,
-            window,
-            shown: false,
-            last_frame: None,
-        });
+        self.gui = Some(gui);
+        self.shown = false;
+        self.last_frame = None;
         // Windows sends no redraw to a hidden window: paint the first frame now,
         // then show it (see `redraw`). egui lays out on the first pass; a second
         // one gets the final sizes.
@@ -126,19 +120,17 @@ impl Shell {
         self.trim_at = Instant::now().checked_add(TRIM_AFTER_OPEN);
     }
 
-    /// Destroys the window, its GL context and the egui state; audio and network
-    /// keep running.
+    /// Destroys the window and the egui state; audio and network keep running.
     fn close_window(&mut self) {
-        let Some(mut g) = self.gui.take() else {
+        let Some(g) = self.gui.take() else {
             return;
         };
-        let w = &g.window.window;
+        let w = &g.window;
         if !w.is_minimized().unwrap_or(false)
             && let Ok(pos) = w.outer_position()
         {
             self.geometry = Some((pos, w.inner_size()));
         }
-        g.egui.destroy();
         drop(g);
         self.repaint_at = None;
         self.trim_at = None;
@@ -149,10 +141,7 @@ impl Shell {
     /// Paints a frame now, or schedules it if the last one was less than
     /// [`MIN_FRAME`] ago.
     fn redraw(&mut self, event_loop: &ActiveEventLoop) {
-        let Some(g) = &self.gui else {
-            return;
-        };
-        if let Some(next) = g.last_frame.and_then(|t| t.checked_add(MIN_FRAME))
+        if let Some(next) = self.last_frame.and_then(|t| t.checked_add(MIN_FRAME))
             && Instant::now() < next
         {
             self.repaint_at = Some(self.repaint_at.map_or(next, |t| t.min(next)));
@@ -165,31 +154,59 @@ impl Shell {
         let Some(g) = &mut self.gui else {
             return;
         };
-        g.last_frame = Some(Instant::now());
+        self.last_frame = Some(Instant::now());
         let app = &mut self.app;
-        g.egui.run(&g.window.window, |ui| app.ui(ui));
-        let size: [u32; 2] = g.window.window.inner_size().into();
-        let bg = theme::c::BG;
-        egui_glow::painter::clear(
-            &g.gl,
-            size,
-            [
-                f32::from(bg.r()) / 255.0,
-                f32::from(bg.g()) / 255.0,
-                f32::from(bg.b()) / 255.0,
-                1.0,
-            ],
-        );
-        g.egui.paint(&g.window.window);
-        if let Err(e) = g.window.swap_buffers() {
+        app.enlarged = g.window.is_maximized();
+        if let Err(e) = g.paint(|ui| app.ui(ui)) {
             eprintln!("{e:#}");
         }
-        if !g.shown {
-            g.shown = true;
-            g.window.window.set_visible(true);
-            g.window.window.focus_window();
+        if !self.shown {
+            self.shown = true;
+            g.window.set_visible(true);
+            g.window.focus_window();
+            // What was drawn while it was hidden is lost.
+            g.window.request_redraw();
         }
         self.sync(event_loop);
+    }
+
+    /// What was asked with the window's own buttons and edges.
+    fn window_requests(&mut self, event_loop: &ActiveEventLoop) {
+        for r in std::mem::take(&mut self.app.window_requests) {
+            let Some(w) = self.window() else {
+                return;
+            };
+            // Failures (not supported by the window system) leave the window as it is.
+            match r {
+                WindowRequest::Move => drop(w.drag_window()),
+                WindowRequest::Resize { x, y } => {
+                    use winit::window::ResizeDirection as D;
+                    let direction = match (x, y) {
+                        (-1, -1) => D::NorthWest,
+                        (1, -1) => D::NorthEast,
+                        (-1, 1) => D::SouthWest,
+                        (1, 1) => D::SouthEast,
+                        (-1, _) => D::West,
+                        (1, _) => D::East,
+                        (_, -1) => D::North,
+                        _ => D::South,
+                    };
+                    drop(w.drag_resize_window(direction));
+                }
+                WindowRequest::Hide => w.set_minimized(true),
+                WindowRequest::Enlarge => w.set_maximized(!w.is_maximized()),
+                WindowRequest::Close => self.close_requested(event_loop),
+            }
+        }
+    }
+
+    fn close_requested(&mut self, event_loop: &ActiveEventLoop) {
+        if self.app.close_to_tray() && self.tray.is_some() {
+            self.close_window();
+        } else {
+            self.app.quit = true;
+            self.sync(event_loop);
+        }
     }
 
     /// Applies app state to the window title and the tray; exits on request.
@@ -200,9 +217,9 @@ impl Shell {
             return;
         }
         if let Some(g) = &self.gui
-            && g.window.window.title() != self.app.title
+            && g.window.title() != self.app.title
         {
-            g.window.window.set_title(&self.app.title);
+            g.window.set_title(&self.app.title);
         }
         if let Some(t) = &mut self.tray {
             t.update(
@@ -226,12 +243,12 @@ impl Shell {
 
     fn request_redraw(&self) {
         if let Some(g) = &self.gui {
-            g.window.window.request_redraw();
+            g.window.request_redraw();
         }
     }
 
-    fn window(&self) -> Option<&Window> {
-        self.gui.as_ref().map(|g| &g.window.window)
+    fn window(&self) -> Option<&winit::window::Window> {
+        self.gui.as_ref().map(|g| &*g.window)
     }
 }
 
@@ -259,19 +276,15 @@ impl ApplicationHandler<UserEvent> for Shell {
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         match &event {
             WindowEvent::CloseRequested => {
-                if self.app.close_to_tray() && self.tray.is_some() {
-                    self.close_window();
-                } else {
-                    self.app.quit = true;
-                    self.sync(event_loop);
-                }
+                self.close_requested(event_loop);
                 return;
             }
             WindowEvent::RedrawRequested => {
                 self.redraw(event_loop);
+                self.window_requests(event_loop);
                 return;
             }
-            WindowEvent::Resized(size) => {
+            WindowEvent::Resized(_) => {
                 let minimized = self
                     .window()
                     .is_some_and(|w| w.is_minimized().unwrap_or(false));
@@ -279,16 +292,12 @@ impl ApplicationHandler<UserEvent> for Shell {
                     self.close_window();
                     return;
                 }
-                if let Some(g) = &self.gui {
-                    g.window.resize(*size);
-                }
             }
             _ => {}
         }
         if let Some(g) = &mut self.gui {
-            let r = g.egui.on_window_event(&g.window.window, &event);
-            if r.repaint {
-                g.window.window.request_redraw();
+            if g.on_event(&event) {
+                g.window.request_redraw();
             }
         }
     }
@@ -327,6 +336,12 @@ impl ApplicationHandler<UserEvent> for Shell {
             self.repaint_at = None;
             self.request_redraw();
         }
+        if self.look_at.is_some_and(|at| at <= now) {
+            self.look_at = None;
+            if self.app.stale() {
+                self.request_redraw();
+            }
+        }
         if self.trim_at.is_some_and(|at| at <= now) {
             self.trim_at = None;
             platform::release_memory();
@@ -334,21 +349,43 @@ impl ApplicationHandler<UserEvent> for Shell {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        let next = match (self.repaint_at, self.trim_at) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        };
+        if self.gui.is_none() || !self.app.is_online() {
+            self.look_at = None;
+        } else if self.look_at.is_none() {
+            self.look_at = Instant::now().checked_add(LOOK_EVERY);
+        }
+        let next = [self.repaint_at, self.trim_at, self.look_at]
+            .into_iter()
+            .flatten()
+            .min();
         event_loop.set_control_flow(match (self.gui.is_some(), next) {
             (true, Some(at)) => ControlFlow::WaitUntil(at),
             _ => ControlFlow::Wait,
         });
     }
+}
 
-    fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
-        if let Some(mut g) = self.gui.take() {
-            g.egui.destroy();
-        }
-    }
+/// The title bar is ours (`App::frame_bar`); shadow and resizing stay with the system.
+#[cfg(windows)]
+fn without_system_frame(attrs: WindowAttributes) -> WindowAttributes {
+    use winit::platform::windows::WindowAttributesExtWindows as _;
+    attrs.with_decorations(false).with_undecorated_shadow(true)
+}
+
+/// A Mac window without a frame cannot be minimized, so the frame stays, but invisible.
+#[cfg(target_os = "macos")]
+fn without_system_frame(attrs: WindowAttributes) -> WindowAttributes {
+    use winit::platform::macos::WindowAttributesExtMacOS as _;
+    attrs
+        .with_titlebar_transparent(true)
+        .with_title_hidden(true)
+        .with_titlebar_buttons_hidden(true)
+        .with_fullsize_content_view(true)
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn without_system_frame(attrs: WindowAttributes) -> WindowAttributes {
+    attrs.with_decorations(false)
 }
 
 fn window_icon() -> Option<winit::window::Icon> {
@@ -421,8 +458,11 @@ fn main() -> anyhow::Result<()> {
         proxy,
         app,
         gui: None,
+        shown: false,
+        last_frame: None,
         tray: None,
         repaint_at: None,
+        look_at: None,
         trim_at: None,
         open_on_start: !args.iter().any(|a| a == "--tray"),
         geometry: None,

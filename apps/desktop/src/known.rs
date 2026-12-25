@@ -16,6 +16,9 @@ pub struct KnownServers {
 }
 
 fn path() -> Option<PathBuf> {
+    if cfg!(test) {
+        return None;
+    }
     Some(crate::config::dir()?.join("known_servers"))
 }
 

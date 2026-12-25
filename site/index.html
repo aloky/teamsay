@@ -50,11 +50,15 @@
   <div class="wrap">
     <div class="stage">
       <p class="stage-title">Join a channel and you are heard</p>
-      <img src="assets/app.png" width="1100" height="751" alt="The TeamSay window: channels and people, server details, chat at the bottom">
+      <div class="phones">
+        <img src="assets/chat.png" width="720" height="1280" alt="The chat: messages in bubbles, each person with their own character">
+        <img src="assets/rooms.png" width="720" height="1280" alt="The channels with the people in them, the microphone button below">
+        <img src="assets/person.png" width="720" height="1280" alt="What the owner can do with a person: role, mute, kick, ban">
+      </div>
     </div>
     <ul class="numbers">
       <li class="n1"><strong>$0</strong>and open source</li>
-      <li class="n2"><strong>2.5 MB</strong>of memory in the Windows tray</li>
+      <li class="n2"><strong>5 MB</strong>of memory on Windows, 1.5 MB in the tray</li>
       <li class="n3"><strong>1 port</strong>is all the server needs</li>
       <li class="n4"><strong>TLS 1.3</strong>to the server and back</li>
     </ul>
@@ -109,7 +113,7 @@
         <ol>
           <li>Download <a href="https://github.com/aloky/teamsay/releases/latest/download/TeamSay.exe">TeamSay.exe</a> and put it in any folder. There is no installer.</li>
           <li>Start it. The app is not signed yet, so Windows may show a blue screen: click “More info”, then “Run anyway”.</li>
-          <li>Click “Connect…”, then enter the server address and a nickname.</li>
+          <li>Enter the server address and a nickname, then click “Connect”.</li>
           <li>Hold CapsLock to talk. You can pick another key and a microphone in the settings.</li>
         </ol>
       </div>
@@ -151,7 +155,7 @@ systemctl status teamsay</code></pre>
       <p>If you use ufw. Some hosting providers also need the port opened in their control panel.</p>
       <pre><code>sudo ufw allow 7443/udp</code></pre>
       <h3>4. Become the owner</h3>
-      <p>The command prints a one-time token. Connect with the client and enter it under Me → Become owner.</p>
+      <p>The command prints a one-time token. Connect with the client and enter it under ⋯ → Become owner…</p>
       <pre><code>sudo -u teamsay teamsay-server owner-token --data-dir /var/lib/teamsay</code></pre>
       <h3>Server name</h3>
       <p>Stop the service, start the server once with a name, stop it with Ctrl+C and start the service again. The name is remembered.</p>
@@ -171,7 +175,7 @@ sudo systemctl start teamsay</code></pre>
       <pre><code>cd C:\TeamSay
 .\teamsay-server.exe serve --data-dir data --server-name "Our team"</code></pre>
       <h3>4. Become the owner</h3>
-      <p>In a second PowerShell window. Enter the printed token in the client under Me → Become owner.</p>
+      <p>In a second PowerShell window. Enter the printed token in the client under ⋯ → Become owner…</p>
       <pre><code>cd C:\TeamSay
 .\teamsay-server.exe owner-token --data-dir data</code></pre>
     </div>
@@ -193,7 +197,7 @@ sudo systemctl start teamsay</code></pre>
     <details><summary>I cannot connect</summary><p>Check that the server is running and that port 7443 is open for UDP, not TCP. If the client says the version does not match, update the client and the server to the same version.</p></details>
     <details><summary>The client says the server's certificate has changed</summary><p>The client remembers the server on the first connection. The warning appears if the server was reinstalled without its old data folder, or if someone is interfering with the connection. Ask the owner before you accept.</p></details>
     <details><summary>Are there versions for Linux and phones?</summary><p>Not yet. For Linux there is only the server.</p></details>
-    <details><summary>What languages does the app speak?</summary><p>English and Russian. Choose one in Settings.</p></details>
+    <details><summary>What languages does the app speak?</summary><p>English, Russian, German, Spanish, French, Portuguese, Turkish, Ukrainian, Kazakh and Kyrgyz. Choose one under ⋯ → Settings.</p></details>
   </section>
 
   <div class="wrap"><section class="final" aria-labelledby="end">

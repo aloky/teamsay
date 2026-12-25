@@ -12,6 +12,7 @@ Work status as of 2026-12-26. P0 is done (see ADR-0008 for measurements); the pl
 6. **Roles and moderation** (US-06): owner/admin/moderator/member, server mute, kick, ban, audit log
    (ADR-0014).
 7. **macOS client, releases and the site** (ADR-0015).
+8. **Phone-like interface** drawn without a graphics driver (ADR-0016, design.md), ten languages.
 
 ## Next
 
@@ -24,6 +25,8 @@ Work status as of 2026-12-26. P0 is done (see ADR-0008 for measurements); the pl
 ## Waiting on manual tests
 
 - The macOS client on a real Mac: first start, microphone and Accessibility permissions, push-to-talk, tray.
+- The window by hand: moving, resizing at the edges, snapping, several monitors with different scales.
+- Kazakh, Kyrgyz and the other new translations: read by a native speaker.
 - Server installation with the systemd unit on a clean Linux machine.
 - Acoustic mouth-to-ear latency: `teamsay-spike latency ADDR FP` with speakers next to the mic.
 - PTT inside a game (elevated process, fullscreen).
