@@ -1,5 +1,5 @@
 //! TeamSay server CLI (PRD §14): `serve`, `fingerprint`, `owner-token`, `staff`,
-//! `set-role`, `bans`, `unban`, `audit`, `version`.
+//! `set-role`, `bans`, `unban`, `audit`, `set-password`, `version`.
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use anyhow::Context;
 use clap::{Parser, Subcommand};
+use teamsay_protocol::channel::Password;
 use teamsay_protocol::control::{MAX_CHANNEL_NAME_CHARS, MAX_SERVER_NAME_CHARS, validate_name};
 use teamsay_protocol::moderation::{AuditAction, Role};
 use teamsay_server::relay::{Relay, RelayConfig};
@@ -105,6 +106,12 @@ enum Command {
         #[arg(long, default_value_t = 50)]
         limit: usize,
     },
+    /// Ask for a password when someone new connects. Reads it from the standard input;
+    /// an empty line removes it.
+    SetPassword {
+        #[arg(long, default_value = "data")]
+        data_dir: PathBuf,
+    },
     /// Print the server and protocol version.
     Version,
 }
@@ -160,6 +167,22 @@ async fn main() -> anyhow::Result<()> {
                 .with_context(|| format!("cannot change the role of user {user}"))?;
             let now = if changed { "is now" } else { "already is" };
             println!("user {user} {now} {}", role.name());
+        }
+        Command::SetPassword { data_dir } => {
+            let mut store = existing_store(&data_dir)?;
+            eprintln!("New server password, empty for none:");
+            let mut line = String::new();
+            std::io::stdin().read_line(&mut line)?;
+            let password = Password(line.trim_end_matches(['\r', '\n']).to_owned());
+            store
+                .set_server_password_from_console(&password)
+                .context("the password must be at most 64 characters")?;
+            let now = if password.0.is_empty() {
+                "no longer has a password"
+            } else {
+                "asks everyone but the owner for the password"
+            };
+            println!("The server {now}.");
         }
         Command::Bans { data_dir } => {
             let store = existing_store(&data_dir)?;
@@ -246,10 +269,9 @@ async fn main() -> anyhow::Result<()> {
                 .unwrap_or_else(|| RelayConfig::default().server_name);
             let endpoint = teamsay_transport::server_endpoint(bind, &id)
                 .with_context(|| format!("cannot listen on {bind}"))?;
-            tracing::warn!(
-                "no server password yet: anyone with the address and \
-                 fingerprint can join (users are identified by their keys)"
-            );
+            if !store.has_password()? {
+                tracing::warn!("no server password: anyone with the address can join");
+            }
             tracing::info!(addr = %endpoint.local_addr()?, fingerprint = %id.fingerprint(), "listening");
 
             let relay = Relay::new(

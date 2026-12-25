@@ -16,7 +16,7 @@ use teamsay_server::relay::{Relay, RelayConfig};
 use teamsay_server::store::Store;
 use teamsay_transport::TransportError;
 use teamsay_transport::auth::ClientKey;
-use teamsay_transport::control::{Welcome, hello, read_frame, write_frames};
+use teamsay_transport::control::{Welcome, hello, hello_with, read_frame, write_frames};
 use teamsay_transport::quinn::{Connection, ConnectionError, RecvStream, SendStream};
 use teamsay_transport::{CLOSE_BANNED, CLOSE_KICKED, Fingerprint, ServerIdentity};
 
@@ -476,6 +476,7 @@ async fn invalid_signatures_are_refused() {
             teamsay_transport::auth::exporter(&conn).unwrap()
         };
         let auth = ClientMsg::Authenticate {
+            password: Password::default(),
             signature: signer.sign_challenge(&exporter, &nonce),
         };
         assert_eq!(
@@ -772,6 +773,58 @@ async fn an_afk_channel_is_silent_and_a_full_one_closed() {
 }
 
 #[tokio::test]
+async fn a_server_password_is_asked_once_until_it_changes() {
+    let (s, mut a) = owned().await;
+    let (inside, outside) = (
+        ClientKey::ephemeral().unwrap(),
+        ClientKey::ephemeral().unwrap(),
+    );
+    let b = join_as(&s, "b", &inside).await;
+    let lock = |p: &str| Request::SetServerPassword {
+        password: Password(p.into()),
+    };
+    assert!(!a.welcome.locked);
+    let (events, set) = a.ask(1, lock("one")).await;
+    assert_eq!(set, Ok(()));
+    assert!(matches!(
+        events.last(),
+        Some(ServerMsg::Event {
+            event: StateEvent::ServerLocked { locked: true },
+            ..
+        })
+    ));
+    drop(b);
+    wait_peers(&s, 1).await;
+
+    let try_with = async |key: &ClientKey, p: &str| {
+        let conn = connect(&s).await;
+        let r = hello_with(&conn, "x", key, &Password(p.into())).await;
+        r.map(|v| (v.2, conn))
+    };
+    let refused = |r: Result<_, TransportError>| match r.map(|(w, _): (Welcome, Connection)| w) {
+        Err(TransportError::Refused(r)) => r,
+        r => panic!("expected a refusal, got {r:?}"),
+    };
+    let needed = RefuseReason::PasswordNeeded;
+    // Who was online stays welcome, others need it once.
+    assert!(try_with(&inside, "").await.is_ok());
+    wait_peers(&s, 1).await;
+    assert_eq!(refused(try_with(&outside, "").await), needed);
+    assert_eq!(refused(try_with(&outside, "two").await), needed);
+    let (w, conn) = try_with(&outside, "one").await.unwrap();
+    assert!(w.locked);
+    drop(conn);
+    wait_peers(&s, 1).await;
+    assert!(try_with(&outside, "").await.is_ok());
+    wait_peers(&s, 1).await;
+
+    assert_eq!(a.ask(2, lock("two")).await.1, Ok(()));
+    assert_eq!(refused(try_with(&outside, "one").await), needed);
+    assert_eq!(a.ask(3, lock("")).await.1, Ok(()));
+    assert!(try_with(&outside, "").await.is_ok());
+}
+
+#[tokio::test]
 async fn a_channel_password_is_asked_once_until_it_changes() {
     let (s, mut a) = owned().await;
     let mut b = join(&s, "b").await;
@@ -1003,6 +1056,9 @@ async fn members_see_neither_bans_nor_the_audit_log() {
         Request::ListBans { before: 0 },
         Request::ListAudit { before: 0 },
         Request::Unban { user: 1 },
+        Request::SetServerPassword {
+            password: Password::default(),
+        },
     ] {
         assert_eq!(a.ask(1, r).await, (vec![], Err(ErrorCode::Forbidden)));
     }

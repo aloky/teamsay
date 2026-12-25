@@ -842,6 +842,19 @@ impl App {
                     lock: Lock::default(),
                 }));
             }
+            if o.can(Permission::ServerEdit)
+                && menu_row(
+                    ui,
+                    icon::LOCK_SIMPLE,
+                    tr("Server password…", "Пароль сервера…"),
+                    false,
+                )
+                .clicked()
+            {
+                act.push(Action::OpenAdmin(AdminDialog::ServerPassword(Lock::new(
+                    o.locked,
+                ))));
+            }
             if o.can(Permission::UserBan)
                 && menu_row(ui, icon::PROHIBIT, tr("Bans…", "Баны…"), false).clicked()
             {
@@ -917,6 +930,14 @@ impl App {
                 tr("Channel settings", "Настройки канала"),
                 tr("Save", "Сохранить"),
             ),
+            AdminDialog::ServerPassword(_) => (
+                tr("Server password", "Пароль сервера"),
+                tr("Save", "Сохранить"),
+            ),
+            AdminDialog::Connect { .. } => (
+                tr("Server password", "Пароль сервера"),
+                tr("Connect", "Подключиться"),
+            ),
             AdminDialog::Enter { .. } => (
                 tr("Password of the channel", "Пароль канала"),
                 tr("Join", "Войти"),
@@ -949,11 +970,27 @@ impl App {
             AdminDialog::Channel { settings, lock, .. } => channel_form(ui, settings, lock),
             AdminDialog::Enter { name, password, .. } => {
                 ui.label(secondary(name));
-                let edit = TextEdit::singleline(password).password(true);
-                let r = widgets::input(ui, edit, f32::INFINITY, true);
-                if ui.memory(|m| m.focused().is_none()) {
-                    r.request_focus();
+                password_field(ui, password);
+            }
+            AdminDialog::Connect {
+                bookmark,
+                password,
+                wrong,
+            } => {
+                ui.label(secondary(&bookmark.address));
+                password_field(ui, password);
+                if *wrong {
+                    ui.add_space(4.0);
+                    let text = tr("wrong password", "неверный пароль");
+                    ui.label(RichText::new(text).font(regular(13.0)).color(c::RED));
                 }
+            }
+            AdminDialog::ServerPassword(lock) => {
+                lock_form(ui, lock, tr("Password to connect", "Подключение по паролю"));
+                ui.label(secondary(tr(
+                    "Asked once from each person, until it changes. Those online now are not asked.",
+                    "Каждый вводит его один раз, пока пароль не сменится. Тех, кто сейчас в сети, не спросят.",
+                )));
             }
             AdminDialog::Delete { name, .. } => {
                 ui.label(tf!(
@@ -1027,7 +1064,28 @@ impl App {
             }
             None => return,
         }
+        if let AdminDialog::Connect {
+            bookmark, password, ..
+        } = d
+        {
+            if !password.is_empty() {
+                let password = Password(password.clone());
+                self.actions
+                    .push(Action::ConnectWith(bookmark.clone(), password));
+                self.admin_dialog = None;
+            }
+            return;
+        }
         let request = match d.clone() {
+            AdminDialog::Connect { .. } => return,
+            AdminDialog::ServerPassword(lock) => match lock.change() {
+                Ok(Some(password)) => Some(Request::SetServerPassword { password }),
+                Ok(None) => {
+                    self.admin_dialog = None;
+                    return;
+                }
+                Err(()) => None,
+            },
             AdminDialog::Channel { id, settings, lock } => {
                 match (id, settings.validated(), lock.change()) {
                     (None, Some(settings), Ok(password)) => Some(Request::CreateChannel {
@@ -1448,6 +1506,31 @@ fn channel_icon(i: ChannelIcon) -> &'static str {
     }
 }
 
+/// Whether there is a password, and which.
+fn lock_form(ui: &mut Ui, lock: &mut Lock, label: &str) {
+    widgets::switch(ui, &mut lock.on, label);
+    ui.add_space(4.0);
+    if lock.on {
+        let hint = if lock.was {
+            tr("unchanged, type a new one", "прежний, можно ввести новый")
+        } else {
+            tr("password for everyone", "один пароль для всех")
+        };
+        let edit = TextEdit::singleline(&mut lock.password).hint_text(hint);
+        widgets::input(ui, edit, f32::INFINITY, true);
+        ui.add_space(4.0);
+    }
+}
+
+/// The only field of its sheet, ready to type into.
+fn password_field(ui: &mut Ui, password: &mut String) {
+    let edit = TextEdit::singleline(password).password(true);
+    let r = widgets::input(ui, edit, f32::INFINITY, true);
+    if ui.memory(|m| m.focused().is_none()) {
+        r.request_focus();
+    }
+}
+
 /// Everything about a channel that can be chosen.
 fn channel_form(ui: &mut Ui, s: &mut ChannelSettings, lock: &mut Lock) {
     const LIMITS: [u8; 11] = [0, 2, 3, 4, 5, 6, 8, 10, 15, 20, 50];
@@ -1472,18 +1555,7 @@ fn channel_form(ui: &mut Ui, s: &mut ChannelSettings, lock: &mut Lock) {
     );
     ui.add_space(4.0);
     if !s.afk {
-        widgets::switch(ui, &mut lock.on, tr("Password to join", "Вход по паролю"));
-        ui.add_space(4.0);
-        if lock.on {
-            let hint = if lock.was {
-                tr("unchanged, type a new one", "прежний, можно ввести новый")
-            } else {
-                tr("password for everyone", "один пароль для всех")
-            };
-            let edit = TextEdit::singleline(&mut lock.password).hint_text(hint);
-            widgets::input(ui, edit, f32::INFINITY, true);
-            ui.add_space(4.0);
-        }
+        lock_form(ui, lock, tr("Password to join", "Вход по паролю"));
         ui.label(secondary(tr("Most people at a time", "Лимит участников")));
         let people = |n: u8| match n {
             0 => tr("No limit", "Без лимита").to_owned(),
@@ -1711,6 +1783,12 @@ fn audit_text(e: &AuditEntry) -> String {
         }
         AuditAction::ChannelEdited => {
             tf!("changed channel “{target}”", "изменение канала «{target}»"; target)
+        }
+        AuditAction::ServerLocked => {
+            tr("set the server password", "установка пароля сервера").into()
+        }
+        AuditAction::ServerUnlocked => {
+            tr("removed the server password", "снятие пароля сервера").into()
         }
         AuditAction::RoleChanged => {
             let role = Role::from_name(detail).map_or(detail.as_str(), |r| role_name(r));

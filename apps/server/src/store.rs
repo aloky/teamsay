@@ -85,7 +85,13 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE channels ADD COLUMN afk INTEGER NOT NULL DEFAULT 0 CHECK (afk IN (0, 1));
     ALTER TABLE channels ADD COLUMN idle_minutes INTEGER NOT NULL DEFAULT 0
         CHECK (idle_minutes BETWEEN 0 AND 65535);
-    ALTER TABLE channels ADD COLUMN password BLOB CHECK (length(password) = 48);",
+    ALTER TABLE channels ADD COLUMN password BLOB CHECK (length(password) = 48);
+    CREATE TABLE server_password (
+        id            INTEGER PRIMARY KEY CHECK (id = 1),
+        hash          BLOB    NOT NULL CHECK (length(hash) = 48)
+    ) STRICT;
+    ALTER TABLE users ADD COLUMN admitted INTEGER NOT NULL DEFAULT 0
+        CHECK (admitted IN (0, 1));",
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -104,6 +110,8 @@ pub enum StoreError {
     /// Unix time in seconds, 0: forever.
     #[error("banned until {until}")]
     Banned { until: u64 },
+    #[error("server password missing or wrong")]
+    PasswordNeeded,
 }
 
 /// A known or new user.
@@ -137,9 +145,20 @@ impl Store {
         Ok(Self { db })
     }
 
-    /// Finds or creates the user behind `public_key` and records the visit. A banned
-    /// user gets [`StoreError::Banned`].
+    #[cfg(test)]
     pub fn login(&mut self, public_key: &PublicKey, nickname: &str) -> Result<Login, StoreError> {
+        self.login_with(public_key, nickname, &Password::default())
+    }
+
+    /// Finds or creates the user behind `public_key` and records the visit. A banned
+    /// user gets [`StoreError::Banned`]; one who does not know the server's password, and
+    /// is neither the owner nor remembered to have known it, [`StoreError::PasswordNeeded`].
+    pub fn login_with(
+        &mut self,
+        public_key: &PublicKey,
+        nickname: &str,
+        password: &Password,
+    ) -> Result<Login, StoreError> {
         let now = unix_now();
         let tx = self.db.transaction()?;
         let ban: Option<Option<i64>> = tx
@@ -154,6 +173,17 @@ impl Store {
             return Err(StoreError::Banned {
                 until: expires.map_or(0, i64::unsigned_abs),
             });
+        }
+        let admitted: bool = tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM users WHERE public_key = ?1
+                            AND (admitted = 1 OR role = 'owner'))",
+            [public_key.as_slice()],
+            |r| r.get(0),
+        )?;
+        let hash = server_password(&tx)?.filter(|_| !admitted);
+        let wrong = |h: &Vec<u8>| password.0.is_empty() || !crate::password::verify(&password.0, h);
+        if hash.as_ref().is_some_and(wrong) {
+            return Err(StoreError::PasswordNeeded);
         }
         let read = |r: &rusqlite::Row| Ok((r.get(0)?, get_role(r, 1)?, r.get(2)?));
         let found: Option<(i64, Role, bool)> = tx
@@ -173,6 +203,9 @@ impl Store {
                 read,
             )?,
         };
+        if hash.is_some() {
+            tx.execute("UPDATE users SET admitted = 1 WHERE id = ?1", [id])?;
+        }
         // 0 means "no sender" in voice datagrams; SQLite starts at 1.
         let id = u32::try_from(id)
             .ok()
@@ -221,6 +254,36 @@ impl Store {
                 |r| r.get(0),
             )
             .optional()?)
+    }
+
+    pub fn has_password(&self) -> Result<bool, StoreError> {
+        Ok(server_password(&self.db)?.is_some())
+    }
+
+    /// An empty password removes it. `online` are the users who need not give the new one.
+    pub fn set_server_password(
+        &mut self,
+        actor: u32,
+        password: &Password,
+        online: &[u32],
+    ) -> Result<(), StoreError> {
+        let tx = self.db.transaction()?;
+        require(&tx, actor, Permission::ServerEdit)?;
+        store_server_password(&tx, actor, password, online)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// From the command line, whose user may do anything. A running server asks for it at
+    /// once.
+    pub fn set_server_password_from_console(
+        &mut self,
+        password: &Password,
+    ) -> Result<(), StoreError> {
+        let tx = self.db.transaction()?;
+        store_server_password(&tx, CONSOLE, password, &[])?;
+        tx.commit()?;
+        Ok(())
     }
 
     /// Creates a channel at the end of the list for the user `actor`.
@@ -660,6 +723,33 @@ fn channels(db: &Connection) -> Result<Vec<Channel>, StoreError> {
         })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)
+}
+
+fn server_password(db: &Connection) -> Result<Option<Vec<u8>>, StoreError> {
+    Ok(db
+        .query_row("SELECT hash FROM server_password", [], |r| r.get(0))
+        .optional()?)
+}
+
+fn store_server_password(
+    db: &Connection,
+    actor: u32,
+    password: &Password,
+    online: &[u32],
+) -> Result<(), StoreError> {
+    let hash = password_hash(password)?;
+    db.execute("DELETE FROM server_password", [])?;
+    db.execute("UPDATE users SET admitted = 0", [])?;
+    let action = if let Some(hash) = hash {
+        db.execute("INSERT INTO server_password VALUES (1, ?1)", [hash])?;
+        for user in online {
+            db.execute("UPDATE users SET admitted = 1 WHERE id = ?1", [user])?;
+        }
+        AuditAction::ServerLocked
+    } else {
+        AuditAction::ServerUnlocked
+    };
+    Record::new(action, 0, "").write(db, actor)
 }
 
 /// What to store for a password, `None` for an empty one.

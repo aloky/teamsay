@@ -48,8 +48,11 @@ impl Server {
         self.rt.block_on(Link::connect(
             &self.address,
             Trust::Pinned(self.id.fingerprint()),
-            nickname,
-            Arc::clone(key),
+            Who {
+                nickname: nickname.into(),
+                key: Arc::clone(key),
+                password: Password::default(),
+            },
             Arc::new(Stats::default()),
             || None,
             Arc::new(|| {}),
@@ -85,6 +88,7 @@ impl Screen {
             reconnecting: None,
             me: w.user_id,
             server_name: w.server_name,
+            locked: w.locked,
             channels: w.channels,
             users: w.users.into_iter().map(|u| (u.id, u)).collect(),
         }));
@@ -337,6 +341,54 @@ fn a_silenced_user_sees_it_and_stops_sending() {
     owner.send(Request::SetServerMute { user, muted: false });
     s.wait("A moderator unmuted you");
     assert!(!gate(&s));
+}
+
+#[test]
+fn a_server_password_is_set_and_asked_for() {
+    let mut store = Store::open_in_memory().unwrap();
+    let token = store.new_owner_token(Duration::from_secs(60)).unwrap();
+    let server = Server::start(store);
+    let mut s = Screen::online(&server, "Tester");
+    s.app.online().unwrap().link.send(Request::ClaimOwner {
+        token: OwnerToken(token),
+    });
+    s.wait("Your role is now: owner");
+    s.menu();
+    s.click("Server password…");
+    s.click("Password to connect");
+    s.click("password for everyone");
+    s.frame(vec![Input::Text("pass".into())]);
+    s.click("Save");
+    s.wait("The server has a new password");
+
+    // Somebody new types it, first a wrong one.
+    s.app.disconnect(false);
+    s.app.cfg.nickname = "Guest".into();
+    s.app.identity = Some(crate::identity::Identity {
+        key: key(),
+        problem: None,
+    });
+    let bookmark = Bookmark {
+        address: server.address.clone(),
+        fingerprint: server.id.fingerprint().to_string(),
+        ..Bookmark::default()
+    };
+    s.app.start_connect(bookmark, Password::default());
+    s.wait("Server password");
+    s.settle();
+    s.frame(vec![Input::Text("no".into())]);
+    s.click("Connect");
+    s.wait("wrong password");
+    s.settle();
+    s.frame(vec![Input::Text("pass".into())]);
+    s.click("Connect");
+    let start = Instant::now();
+    while !s.app.is_online() {
+        assert!(start.elapsed() < Duration::from_secs(5));
+        std::thread::sleep(Duration::from_millis(5));
+        s.frame(vec![]);
+    }
+    assert!(s.app.online().unwrap().locked);
 }
 
 #[test]

@@ -7,10 +7,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use teamsay_protocol::channel::Password;
 use teamsay_protocol::control::{ErrorCode, OwnerToken, Request, StateEvent};
 use teamsay_server::relay::{Relay, RelayConfig};
 use teamsay_server::store::Store;
-use teamsay_session::link::{Event, Link, Removed, Replaced, RequestError};
+use teamsay_session::link::{Event, Link, Removed, Replaced, RequestError, Who};
 use teamsay_session::pipeline::Stats;
 use teamsay_transport::auth::ClientKey;
 use teamsay_transport::{ServerIdentity, Trust, server_endpoint};
@@ -40,8 +41,11 @@ async fn connect_as(
     Link::connect(
         &addr.to_string(),
         Trust::Pinned(id.fingerprint()),
-        nickname,
-        Arc::clone(key),
+        Who {
+            nickname: nickname.into(),
+            key: Arc::clone(key),
+            password: Password::default(),
+        },
         Arc::new(Stats::default()),
         || None,
         Arc::new(|| {}),

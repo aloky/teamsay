@@ -25,6 +25,8 @@ pub enum Permission {
     ChannelCreate,
     ChannelEdit,
     ChannelDelete,
+    /// The server's password.
+    ServerEdit,
     UserMute,
     UserKick,
     UserBan,
@@ -41,6 +43,7 @@ impl Role {
             Permission::ChannelCreate
             | Permission::ChannelEdit
             | Permission::ChannelDelete
+            | Permission::ServerEdit
             | Permission::UserBan
             | Permission::RoleAssign
             | Permission::AuditRead => Self::Admin,
@@ -108,11 +111,14 @@ pub enum AuditAction {
     Unbanned,
     /// Its icon, limit, AFK mode or place in the list.
     ChannelEdited,
+    /// The server got a password or another one.
+    ServerLocked,
+    ServerUnlocked,
 }
 
 impl AuditAction {
     /// In declaration order: the position is the code on the wire.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 13] = [
         Self::ChannelCreated,
         Self::ChannelRenamed,
         Self::ChannelDeleted,
@@ -124,6 +130,8 @@ impl AuditAction {
         Self::Banned,
         Self::Unbanned,
         Self::ChannelEdited,
+        Self::ServerLocked,
+        Self::ServerUnlocked,
     ];
 
     /// Stable name, used in the database.
@@ -140,6 +148,8 @@ impl AuditAction {
             Self::Banned => "user.ban",
             Self::Unbanned => "user.unban",
             Self::ChannelEdited => "channel.edit",
+            Self::ServerLocked => "server.lock",
+            Self::ServerUnlocked => "server.unlock",
         }
     }
 
@@ -188,6 +198,7 @@ mod tests {
             Permission::ChannelCreate,
             Permission::ChannelEdit,
             Permission::ChannelDelete,
+            Permission::ServerEdit,
             Permission::UserBan,
             Permission::RoleAssign,
             Permission::AuditRead,

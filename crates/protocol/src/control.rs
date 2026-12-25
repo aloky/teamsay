@@ -5,7 +5,7 @@
 //! ```text
 //! client: Hello { version, nickname, public_key }
 //! server: Challenge { nonce }                       (or Refused, then close)
-//! client: Authenticate { signature }                over auth_message(...)
+//! client: Authenticate { signature, password }      over auth_message(...)
 //! server: Welcome { ..., user_id }                  (or Refused, then close)
 //! ```
 //!
@@ -148,6 +148,9 @@ pub enum RefuseReason {
         /// Unix time in seconds, 0: forever.
         until: u64,
     },
+    /// The server's password is missing or wrong. Who gave it once is not asked again
+    /// until it changes.
+    PasswordNeeded,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -159,6 +162,8 @@ pub enum ClientMsg {
     },
     Authenticate {
         signature: Signature,
+        /// Of the server; empty if none was asked for yet.
+        password: Password,
     },
     /// Answered by [`ServerMsg::Reply`] with the same id.
     Request {
@@ -167,9 +172,7 @@ pub enum ClientMsg {
         request: Request,
     },
     /// Answered by [`ServerMsg::Pong`] with the same token.
-    Ping {
-        token: u32,
-    },
+    Ping { token: u32 },
     /// The user is not away.
     Active,
 }
@@ -251,6 +254,10 @@ pub enum Request {
     Unban {
         user: u32,
     },
+    /// For everyone who connects from now on; empty: none.
+    SetServerPassword {
+        password: Password,
+    },
     /// Bans in force, newest first; [`ServerMsg::Bans`] arrives before the reply.
     ListBans {
         /// Only entries with a lower id; 0: from the newest.
@@ -308,6 +315,8 @@ pub enum LeaveCause {
 pub struct Snapshot {
     /// The last state event included; the next event has `revision + 1`.
     pub revision: u64,
+    /// The server has a password.
+    pub locked: bool,
     pub channels: Vec<Channel>,
     /// Everyone online, the receiving user included.
     pub users: Vec<User>,
@@ -328,6 +337,9 @@ pub enum StateEvent {
     /// Its users have been moved before.
     ChannelDeleted {
         channel: u32,
+    },
+    ServerLocked {
+        locked: bool,
     },
     UserRole {
         user: u32,
@@ -433,6 +445,7 @@ mod tag {
     pub const MOVE_CHANNEL: u8 = 0x13;
     pub const ACTIVE: u8 = 0x14;
     pub const ENTER: u8 = 0x15;
+    pub const SET_SERVER_PASSWORD: u8 = 0x16;
 
     pub const WELCOME: u8 = 0x81;
     pub const REFUSED: u8 = 0x82;
@@ -453,6 +466,7 @@ mod tag {
     pub const BANS: u8 = 0x91;
     pub const AUDIT: u8 = 0x92;
     pub const CHANNEL_MOVED: u8 = 0x93;
+    pub const SERVER_LOCKED: u8 = 0x94;
 }
 
 impl ClientMsg {
@@ -469,9 +483,13 @@ impl ClientMsg {
                 w.str(nickname);
                 w.bytes(public_key);
             }
-            Self::Authenticate { signature } => {
+            Self::Authenticate {
+                signature,
+                password,
+            } => {
                 w.u8(tag::AUTHENTICATE);
                 w.bytes(signature);
+                w.str(&password.0);
             }
             Self::Request { id, request } => match request {
                 Request::Join { channel } => {
@@ -571,6 +589,11 @@ impl ClientMsg {
                     w.u32(*id);
                     w.u32(*user);
                 }
+                Request::SetServerPassword { password } => {
+                    w.u8(tag::SET_SERVER_PASSWORD);
+                    w.u32(*id);
+                    w.str(&password.0);
+                }
                 Request::ListBans { before } => {
                     w.u8(tag::LIST_BANS);
                     w.u32(*id);
@@ -601,6 +624,7 @@ impl ClientMsg {
             },
             tag::AUTHENTICATE => Self::Authenticate {
                 signature: r.array()?,
+                password: Password(r.str()?),
             },
             tag::JOIN => Self::Request {
                 id: r.u32()?,
@@ -699,6 +723,12 @@ impl ClientMsg {
                 id: r.u32()?,
                 request: Request::Unban { user: r.u32()? },
             },
+            tag::SET_SERVER_PASSWORD => Self::Request {
+                id: r.u32()?,
+                request: Request::SetServerPassword {
+                    password: Password(r.str()?),
+                },
+            },
             tag::LIST_BANS => Self::Request {
                 id: r.u32()?,
                 request: Request::ListBans { before: r.u32()? },
@@ -744,6 +774,7 @@ impl ServerMsg {
                     RefuseReason::AuthFailed => 7,
                     RefuseReason::ServerError => 8,
                     RefuseReason::Banned { .. } => 9,
+                    RefuseReason::PasswordNeeded => 10,
                 });
                 if let RefuseReason::Banned { until } = reason {
                     w.u64(*until);
@@ -774,6 +805,11 @@ impl ServerMsg {
                     w.u8(tag::CHANNEL_DELETED);
                     w.u64(*revision);
                     w.u32(*channel);
+                }
+                StateEvent::ServerLocked { locked } => {
+                    w.u8(tag::SERVER_LOCKED);
+                    w.u64(*revision);
+                    w.bool(*locked);
                 }
                 StateEvent::UserRole { user, role } => {
                     w.u8(tag::USER_ROLE);
@@ -908,6 +944,7 @@ impl ServerMsg {
                     7 => RefuseReason::AuthFailed,
                     8 => RefuseReason::ServerError,
                     9 => RefuseReason::Banned { until: r.u64()? },
+                    10 => RefuseReason::PasswordNeeded,
                     _ => return Err(ControlError::InvalidValue),
                 },
             },
@@ -930,6 +967,10 @@ impl ServerMsg {
             tag::CHANNEL_DELETED => Self::Event {
                 revision: r.u64()?,
                 event: StateEvent::ChannelDeleted { channel: r.u32()? },
+            },
+            tag::SERVER_LOCKED => Self::Event {
+                revision: r.u64()?,
+                event: StateEvent::ServerLocked { locked: r.bool()? },
             },
             tag::USER_ROLE => Self::Event {
                 revision: r.u64()?,
@@ -1144,6 +1185,7 @@ impl Writer<'_> {
     }
     fn snapshot(&mut self, s: &Snapshot) {
         self.u64(s.revision);
+        self.bool(s.locked);
         self.u16(len_u16(s.channels.len()));
         for c in &s.channels {
             self.channel(c);
@@ -1254,6 +1296,7 @@ impl Reader<'_> {
     fn snapshot(&mut self) -> Result<Snapshot, ControlError> {
         Ok(Snapshot {
             revision: self.u64()?,
+            locked: self.bool()?,
             channels: self.list(Self::channel)?,
             users: self.list(Self::user)?,
         })
@@ -1337,7 +1380,16 @@ mod tests {
                 nickname: "Алихан".into(),
                 public_key: [7; 32],
             },
-            ClientMsg::Authenticate { signature: [9; 64] },
+            ClientMsg::Authenticate {
+                signature: [9; 64],
+                password: Password("x".into()),
+            },
+            ClientMsg::Request {
+                id: 3,
+                request: Request::SetServerPassword {
+                    password: Password("x".into()),
+                },
+            },
             ClientMsg::Request {
                 id: 1,
                 request: Request::Join { channel: 7 },
@@ -1462,6 +1514,7 @@ mod tests {
         };
         let snapshot = Snapshot {
             revision: 1 << 40,
+            locked: true,
             channels: vec![channel(1, "Лобби"), channel(2, "Рейд")],
             users: vec![user(3, "Вы"), user(4, "Ерлан")],
         };
@@ -1480,6 +1533,10 @@ mod tests {
                 reason: RefuseReason::AuthFailed,
             },
             ServerMsg::Challenge { nonce: [5; 32] },
+            ServerMsg::Refused {
+                reason: RefuseReason::PasswordNeeded,
+            },
+            event(StateEvent::ServerLocked { locked: true }),
             event(StateEvent::UserJoined(user(9, "x"))),
             ServerMsg::Refused {
                 reason: RefuseReason::Banned { until: 1 << 33 },
@@ -1591,6 +1648,7 @@ mod tests {
             server_name: "😀".repeat(MAX_SERVER_NAME_CHARS),
             snapshot: Snapshot {
                 revision: 1,
+                locked: false,
                 channels: (0..MAX_CHANNELS as u32).map(channel).collect(),
                 users: (0..200)
                     .map(|id| user(id, &"😀".repeat(MAX_NICKNAME_CHARS)))
@@ -1661,7 +1719,7 @@ mod tests {
         );
         // A huge list count with no items is truncated, not a huge allocation.
         assert_eq!(
-            ServerMsg::decode(&[0x8B, 0, 0, 0, 0, 0, 0, 0, 1, 0xFF, 0xFF]),
+            ServerMsg::decode(&[0x8B, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0xFF, 0xFF]),
             Err(ControlError::Truncated)
         );
         // Unknown error code in a reply.

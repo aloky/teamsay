@@ -15,7 +15,7 @@ use teamsay_protocol::moderation::{
     AuditAction, AuditEntry, Ban, PAGE_SIZE, Permission, Role, validate_reason,
 };
 use teamsay_session::audio::{Audio, AudioSettings, Shared};
-use teamsay_session::link::{Event, Link, Removed, Replaced, RequestError, Wake, server_key};
+use teamsay_session::link::{Event, Link, Removed, Replaced, RequestError, Wake, Who, server_key};
 use teamsay_session::ptt::PttKey;
 use teamsay_transport::{Fingerprint, Trust};
 
@@ -87,6 +87,8 @@ struct Online {
     reconnecting: Option<u32>,
     me: u32,
     server_name: String,
+    /// The server has a password.
+    locked: bool,
     channels: Vec<Channel>,
     users: BTreeMap<u32, User>,
 }
@@ -138,6 +140,8 @@ enum Conn {
         address: String,
         /// What was asked for, to retry after trusting a changed certificate.
         bookmark: Bookmark,
+        /// With a password.
+        asked: bool,
         first_use: bool,
         result: Receiver<anyhow::Result<Link>>,
     },
@@ -224,6 +228,13 @@ enum AdminDialog {
         settings: ChannelSettings,
         lock: Lock,
     },
+    ServerPassword(Lock),
+    /// The password of a server, to connect.
+    Connect {
+        bookmark: Bookmark,
+        password: String,
+        wrong: bool,
+    },
     /// The password of a channel, to enter it.
     Enter {
         channel: u32,
@@ -303,6 +314,8 @@ impl<T> Pages<T> {
 enum Action {
     OpenConnect,
     Connect(Bookmark),
+    /// With the server's password.
+    ConnectWith(Bookmark, Password),
     Disconnect,
     Quit,
     Forget(String),
@@ -524,7 +537,8 @@ impl App {
 
     // ----- connection -----
 
-    fn start_connect(&mut self, b: Bookmark) {
+    fn start_connect(&mut self, b: Bookmark, password: Password) {
+        let asked = !password.0.is_empty();
         // A fingerprint given by hand pins; otherwise the one remembered from the
         // first connection; otherwise this is the first connection (ADR-0010).
         let key = server_key(&b.address);
@@ -578,10 +592,15 @@ impl App {
         let done = Arc::clone(&self.wake);
         let stats = Arc::clone(&self.shared.stats);
         let input_idle = crate::platform::input_idle;
+        let who = Who {
+            nickname,
+            key,
+            password,
+        };
         let address = b.address.trim().to_owned();
         let addr = address.clone();
         self.rt.spawn(async move {
-            let r = Link::connect(&addr, trust, &nickname, key, stats, input_idle, wake).await;
+            let r = Link::connect(&addr, trust, who, stats, input_idle, wake).await;
             let _ = tx.send(r);
             done();
         });
@@ -589,6 +608,7 @@ impl App {
         self.conn = Conn::Connecting {
             address,
             bookmark: b,
+            asked,
             first_use: trust == Trust::FirstUse,
             result: rx,
         };
@@ -641,6 +661,7 @@ impl App {
             reconnecting: None,
             me: w.user_id,
             server_name: w.server_name,
+            locked: w.locked,
             channels: w.channels,
             users,
         }));
@@ -726,6 +747,7 @@ impl App {
             result,
             address,
             bookmark,
+            asked,
             first_use,
         } = &self.conn
         {
@@ -756,6 +778,12 @@ impl App {
                         self.certificate_changed(ch);
                         return;
                     }
+                    if password_needed(&e) {
+                        let (bookmark, wrong) = (bookmark.clone(), *asked);
+                        self.conn = Conn::Idle;
+                        self.ask_password(bookmark, wrong);
+                        return;
+                    }
                     let msg = connect_error(&e);
                     if self.connect.address.trim() != bookmark.address.trim() {
                         self.connect.address.clone_from(&bookmark.address);
@@ -780,7 +808,7 @@ impl App {
             match e {
                 Event::State(e) => self.apply(e),
                 Event::Snapshot(s) => {
-                    self.replace_state(s.channels, s.users);
+                    self.replace_state(s.locked, s.channels, s.users);
                 }
                 Event::Chat { from, target, text } => {
                     let Some(sender) = self.online().map(|o| Sender {
@@ -846,14 +874,19 @@ impl App {
                         o.me = w.user_id;
                         o.server_name = w.server_name;
                     }
-                    self.replace_state(w.channels, w.users);
+                    self.replace_state(w.locked, w.channels, w.users);
                     self.info(tr("Connection restored", "Соединение восстановлено").into());
                 }
                 Event::Closed(e) => {
+                    let bookmark = self.online().map(|o| o.bookmark.clone());
                     let changed = self
                         .online()
                         .and_then(|o| CertChanged::from_error(&e, &o.bookmark));
                     self.disconnect(false);
+                    if let (true, Some(b)) = (password_needed(&e), bookmark) {
+                        self.ask_password(b, false);
+                        return;
+                    }
                     match changed {
                         Some(ch) => self.certificate_changed(ch),
                         None => {
@@ -871,6 +904,14 @@ impl App {
         }
     }
 
+    fn ask_password(&mut self, bookmark: Bookmark, wrong: bool) {
+        self.admin_dialog = Some(AdminDialog::Connect {
+            bookmark,
+            password: String::new(),
+            wrong,
+        });
+    }
+
     fn certificate_changed(&mut self, ch: CertChanged) {
         self.cert_changed = Some(ch);
         self.error(
@@ -883,10 +924,11 @@ impl App {
     }
 
     /// Channels and users as the server lists them now.
-    fn replace_state(&mut self, channels: Vec<Channel>, users: Vec<User>) {
+    fn replace_state(&mut self, locked: bool, channels: Vec<Channel>, users: Vec<User>) {
         let Conn::Online(o) = &mut self.conn else {
             return;
         };
+        o.locked = locked;
         o.channels = channels;
         o.users = users.into_iter().map(|u| (u.id, u)).collect();
         self.sync_gate();
@@ -938,6 +980,18 @@ impl App {
                     self.sheet = None;
                 }
                 t
+            }
+            StateEvent::ServerLocked { locked } => {
+                o.locked = locked;
+                if locked {
+                    tr("The server has a new password", "У сервера новый пароль").into()
+                } else {
+                    tr(
+                        "The server has no password now",
+                        "У сервера больше нет пароля",
+                    )
+                    .into()
+                }
             }
             StateEvent::UserRole { user, role } => {
                 if let Some(u) = o.users.get_mut(&user) {
@@ -1038,7 +1092,8 @@ impl App {
                     self.connect.error = None;
                     self.connect.open = true;
                 }
-                Action::Connect(b) => self.start_connect(b),
+                Action::Connect(b) => self.start_connect(b, Password::default()),
+                Action::ConnectWith(b, password) => self.start_connect(b, password),
                 Action::Disconnect => self.disconnect(true),
                 Action::Quit => self.quit = true,
                 Action::Forget(address) => {
@@ -1257,6 +1312,7 @@ fn request_error(request: &Request, error: RequestError) -> String {
         Request::Kick { .. } => tr("User not kicked", "Участник не отключён"),
         Request::Ban { .. } => tr("User not banned", "Участник не забанен"),
         Request::Unban { .. } => tr("User not unbanned", "Бан не снят"),
+        Request::SetServerPassword { .. } => tr("Password not changed", "Пароль не изменён"),
         Request::ListBans { .. } => tr(
             "Could not load the bans",
             "Не удалось получить список банов",
@@ -1302,6 +1358,15 @@ fn request_error(request: &Request, error: RequestError) -> String {
         ErrorCode::UnknownUser => tr("this user is not online", "такого участника нет в сети"),
     };
     format!("{what}: {why}")
+}
+
+fn password_needed(e: &anyhow::Error) -> bool {
+    use teamsay_protocol::control::RefuseReason;
+    use teamsay_transport::TransportError;
+    matches!(
+        e.downcast_ref(),
+        Some(TransportError::Refused(RefuseReason::PasswordNeeded))
+    )
 }
 
 fn connect_error(e: &anyhow::Error) -> String {

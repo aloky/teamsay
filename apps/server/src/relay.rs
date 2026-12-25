@@ -18,7 +18,7 @@
 //! dropped.
 //!
 //! Channels, roles and bans live in the database; users whose role allows it change
-//! them with requests (ADR-0013, ADR-0014). Not yet: server password (PRD §10).
+//! them with requests (ADR-0013, ADR-0014). So does the password of the server.
 //!
 //! In an AFK channel no voice is relayed. Who has not been active for as long as it says
 //! is moved to it. Whoever gave a channel's password once is let in again until it changes
@@ -54,6 +54,8 @@ const CONTROL_QUEUE: usize = 256;
 const MAX_PINGS_PER_SEC: u32 = 5;
 /// Passwords tried per user per second: checking one is slow on purpose.
 const MAX_PASSWORDS_PER_SEC: u32 = 1;
+/// Before the answer to a wrong server password.
+const WRONG_PASSWORD_DELAY: Duration = Duration::from_millis(500);
 /// How often to look for people who are away.
 const IDLE_CHECK: Duration = Duration::from_secs(15);
 
@@ -111,6 +113,8 @@ struct Members {
     /// In display order, never empty.
     channels: Vec<Channel>,
     by_id: HashMap<u32, Member>,
+    /// The server has a password.
+    locked: bool,
     /// Channel and user: who has given its password, or was in it when it was set.
     admitted: HashSet<(u32, u32)>,
     /// Revision of the last state event.
@@ -135,6 +139,7 @@ impl Members {
         users.sort_by_key(|u| u.id);
         Snapshot {
             revision: self.revision,
+            locked: self.locked,
             channels: self.channels.clone(),
             users,
         }
@@ -173,6 +178,7 @@ impl Members {
                     });
                 }
             }
+            StateEvent::ServerLocked { locked } => self.locked = *locked,
             // Clients know only who is online.
             StateEvent::UserRole { user, role } => match self.by_id.get_mut(user) {
                 Some(m) => m.user.role = *role,
@@ -282,6 +288,7 @@ impl Relay {
         assert!(!cfg.channels.is_empty(), "at least one channel");
         let members = Members {
             channels: store.channels_or_init(&cfg.channels)?,
+            locked: store.has_password()?,
             ..Members::default()
         };
         Ok(Arc::new(Self {
@@ -351,7 +358,7 @@ impl Relay {
                 return;
             }
         };
-        let (send, mut recv, nickname, key) = match self.handshake(&conn).await {
+        let (send, mut recv, nickname, key, password) = match self.handshake(&conn).await {
             Ok(v) => v,
             Err((send, reason)) => {
                 tracing::info!(%remote, ?reason, "refused");
@@ -368,7 +375,7 @@ impl Relay {
             store
                 .lock()
                 .expect("store lock")
-                .login(&key, &nickname)
+                .login_with(&key, &nickname, &password)
                 .map(|login| (login, nickname))
         })
         .await;
@@ -378,6 +385,15 @@ impl Relay {
                 drop(entering);
                 tracing::info!(%remote, key = %auth::short_id(&key), until, "banned, refused");
                 refuse(send, RefuseReason::Banned { until }).await;
+                conn.close(1u32.into(), b"refused");
+                return;
+            }
+            Ok(Err(StoreError::PasswordNeeded)) => {
+                drop(entering);
+                tracing::info!(%remote, key = %auth::short_id(&key), "no or wrong password, refused");
+                // Guessing is slow; the connection counts as active meanwhile.
+                tokio::time::sleep(WRONG_PASSWORD_DELAY).await;
+                refuse(send, RefuseReason::PasswordNeeded).await;
                 conn.close(1u32.into(), b"refused");
                 return;
             }
@@ -425,8 +441,10 @@ impl Relay {
     async fn handshake(
         &self,
         conn: &Connection,
-    ) -> Result<(SendStream, RecvStream, String, PublicKey), (Option<SendStream>, RefuseReason)>
-    {
+    ) -> Result<
+        (SendStream, RecvStream, String, PublicKey, Password),
+        (Option<SendStream>, RefuseReason),
+    > {
         let deadline = tokio::time::Instant::now() + HELLO_TIMEOUT;
         let (mut send, mut recv) = match tokio::time::timeout_at(deadline, conn.accept_bi()).await {
             Ok(Ok(s)) => s,
@@ -471,7 +489,11 @@ impl Relay {
             Ok(_) => return Err((Some(send), RefuseReason::Protocol)),
             Err(_) => return Err((Some(send), RefuseReason::Timeout)),
         }
-        let Ok(ClientMsg::Authenticate { signature }) = ClientMsg::decode(&body) else {
+        let Ok(ClientMsg::Authenticate {
+            signature,
+            password,
+        }) = ClientMsg::decode(&body)
+        else {
             return Err((Some(send), RefuseReason::Protocol));
         };
         let Ok(exporter) = auth::exporter(conn) else {
@@ -480,7 +502,7 @@ impl Relay {
         if !auth::verify_challenge(&key, &exporter, &nonce, &signature) {
             return Err((Some(send), RefuseReason::AuthFailed));
         }
-        Ok((send, recv, nickname, key))
+        Ok((send, recv, nickname, key, password))
     }
 
     /// Adds the user, queues its `Welcome` and announces it to everyone else, all
@@ -711,6 +733,7 @@ impl Relay {
             | Request::Kick { .. }
             | Request::Ban { .. }
             | Request::Unban { .. }
+            | Request::SetServerPassword { .. }
             | Request::ListBans { .. }
             | Request::ListAudit { .. } => unreachable!("see administer"),
         }
@@ -765,6 +788,7 @@ impl Relay {
     /// sees.
     async fn administer(&self, id: u32, session: u64, request: Request) -> Result<(), ErrorCode> {
         let _one_at_a_time = self.admin.lock().await;
+        let online: Vec<u32>;
         {
             let members = self.members.read().expect("members lock");
             if !members.is_current(id, session) {
@@ -773,6 +797,7 @@ impl Relay {
             if matches!(&request, Request::Kick { user, .. } if !members.by_id.contains_key(user)) {
                 return Err(ErrorCode::UnknownUser);
             }
+            online = members.by_id.keys().copied().collect();
         }
         let new_password = match &request {
             Request::EditChannel {
@@ -784,7 +809,7 @@ impl Relay {
         };
         let store = Arc::clone(&self.store);
         let done = tokio::task::spawn_blocking(move || {
-            change(&mut store.lock().expect("store lock"), id, request)
+            change(&mut store.lock().expect("store lock"), id, &online, request)
         })
         .await;
         let done = match done {
@@ -891,8 +916,14 @@ impl Relay {
     }
 }
 
-/// Checks and stores an administrative request of the user `id`.
-fn change(store: &mut Store, id: u32, request: Request) -> Result<Done, StoreError> {
+/// Checks and stores an administrative request of the user `id`. `online` is everyone
+/// connected.
+fn change(
+    store: &mut Store,
+    id: u32,
+    online: &[u32],
+    request: Request,
+) -> Result<Done, StoreError> {
     Ok(match request {
         Request::CreateChannel { settings, password } => {
             let c = store.create_channel(id, &settings, &password)?;
@@ -941,6 +972,11 @@ fn change(store: &mut Store, id: u32, request: Request) -> Result<Done, StoreErr
             store.unban(id, user)?;
             Done::Changed(Vec::new())
         }
+        Request::SetServerPassword { password } => {
+            store.set_server_password(id, &password, online)?;
+            let locked = !password.0.is_empty();
+            Done::Changed(vec![StateEvent::ServerLocked { locked }])
+        }
         Request::ListBans { before } => Done::Answer(ServerMsg::Bans {
             before,
             bans: store.bans_for(id, before)?,
@@ -969,6 +1005,7 @@ fn is_administrative(r: &Request) -> bool {
         | Request::Kick { .. }
         | Request::Ban { .. }
         | Request::Unban { .. }
+        | Request::SetServerPassword { .. }
         | Request::ListBans { .. }
         | Request::ListAudit { .. } => true,
         Request::Join { .. }

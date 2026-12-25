@@ -184,6 +184,7 @@ mod tests {
     fn snapshot(revision: u64) -> ServerMsg {
         ServerMsg::Snapshot(Snapshot {
             revision,
+            locked: false,
             channels: vec![],
             users: vec![],
         })

@@ -1,6 +1,7 @@
 //! Framed control messages on a QUIC stream (ADR-0005).
 
 use quinn::{RecvStream, SendStream};
+use teamsay_protocol::channel::Password;
 use teamsay_protocol::control::{FRAME_HEADER_LEN, frame_len};
 
 use crate::TransportError;
@@ -36,17 +37,29 @@ pub struct Welcome {
     pub server_name: String,
     /// Revision of `channels` and `users` (ADR-0011).
     pub revision: u64,
+    /// The server has a password.
+    pub locked: bool,
     pub channels: Vec<teamsay_protocol::control::Channel>,
     pub users: Vec<teamsay_protocol::control::User>,
+}
+
+/// [`hello_with`] to a server that asks for no password.
+pub async fn hello(
+    conn: &quinn::Connection,
+    nickname: &str,
+    key: &crate::auth::ClientKey,
+) -> Result<(SendStream, RecvStream, Welcome), TransportError> {
+    hello_with(conn, nickname, key, &Password::default()).await
 }
 
 /// Opens the control stream, introduces the client and proves its identity
 /// (ADR-0009). Returns the stream halves for later messages and the server's
 /// `Welcome`.
-pub async fn hello(
+pub async fn hello_with(
     conn: &quinn::Connection,
     nickname: &str,
     key: &crate::auth::ClientKey,
+    password: &Password,
 ) -> Result<(SendStream, RecvStream, Welcome), TransportError> {
     use teamsay_protocol::control::{CONTROL_VERSION, ClientMsg, ServerMsg};
 
@@ -80,6 +93,7 @@ pub async fn hello(
     frame.clear();
     ClientMsg::Authenticate {
         signature: key.sign_challenge(&exporter, &nonce),
+        password: password.clone(),
     }
     .encode_frame(&mut frame);
     write_frames(&mut send, &frame).await?;
@@ -97,6 +111,7 @@ pub async fn hello(
                 user_id,
                 server_name,
                 revision: snapshot.revision,
+                locked: snapshot.locked,
                 channels: snapshot.channels,
                 users: snapshot.users,
             },

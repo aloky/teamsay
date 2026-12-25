@@ -57,4 +57,6 @@ pub const PLUS: &str = "\u{E3D4}";
 pub const SQUARE: &str = "\u{E45E}";
 pub const X: &str = "\u{E4F6}";
 
-pub const LINE: [&str; 9] = [ARROW_DOWN, ARROW_UP, CARET_DOWN, CARET_LEFT, DOTS_THREE, MINUS, PLUS, SQUARE, X];
+pub const LINE: [&str; 9] = [
+    ARROW_DOWN, ARROW_UP, CARET_DOWN, CARET_LEFT, DOTS_THREE, MINUS, PLUS, SQUARE, X,
+];

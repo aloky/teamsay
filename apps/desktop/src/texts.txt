@@ -2512,3 +2512,93 @@ tr bir kanal parolasız kalmalı
 uk один канал має лишитися без пароля
 kk бір арна құпиясөзсіз қалуы керек
 ky бир канал сырсөзсүз калышы керек
+
+= Server password
+de Serverpasswort
+es Contraseña del servidor
+fr Mot de passe du serveur
+pt Senha do servidor
+tr Sunucu parolası
+uk Пароль сервера
+kk Сервер құпиясөзі
+ky Сервердин сырсөзү
+
+= Server password…
+de Serverpasswort…
+es Contraseña del servidor…
+fr Mot de passe du serveur…
+pt Senha do servidor…
+tr Sunucu parolası…
+uk Пароль сервера…
+kk Сервер құпиясөзі…
+ky Сервердин сырсөзү…
+
+= Password to connect
+de Verbindung mit Passwort
+es Conectarse con contraseña
+fr Connexion avec mot de passe
+pt Conectar com senha
+tr Parolayla bağlanma
+uk Підключення за паролем
+kk Құпиясөзбен қосылу
+ky Сырсөз менен туташуу
+
+= Asked once from each person, until it changes. Those online now are not asked.
+de Wird jede Person einmal gefragt, bis es sich ändert. Wer jetzt online ist, wird nicht gefragt.
+es Se pide una vez a cada persona hasta que cambie. A quienes están en línea ahora no se les pide.
+fr Demandé une fois à chacun, jusqu’à ce qu’il change. Les personnes en ligne ne sont pas concernées.
+pt Pedida uma vez a cada pessoa, até mudar. Quem está online agora não precisa informar.
+tr Değişene kadar herkese bir kez sorulur. Şu anda çevrimiçi olanlara sorulmaz.
+uk Кожен вводить його один раз, доки пароль не зміниться. Тих, хто зараз у мережі, не запитають.
+kk Өзгергенше әр адамнан бір рет сұралады. Қазір желідегілерден сұралмайды.
+ky Өзгөргөнчө ар бир адамдан бир жолу суралат. Азыр тармакта тургандардан суралбайт.
+
+= The server has a new password
+de Der Server hat ein neues Passwort
+es El servidor tiene una contraseña nueva
+fr Le serveur a un nouveau mot de passe
+pt O servidor tem uma nova senha
+tr Sunucunun yeni bir parolası var
+uk Сервер має новий пароль
+kk Сервердің жаңа құпиясөзі бар
+ky Сервердин жаңы сырсөзү бар
+
+= The server has no password now
+de Der Server hat kein Passwort mehr
+es El servidor ya no tiene contraseña
+fr Le serveur n’a plus de mot de passe
+pt O servidor não tem mais senha
+tr Sunucunun artık parolası yok
+uk Сервер більше не має пароля
+kk Серверде енді құпиясөз жоқ
+ky Серверде эми сырсөз жок
+
+= Password not changed
+de Passwort nicht geändert
+es Contraseña no modificada
+fr Mot de passe non modifié
+pt Senha não alterada
+tr Parola değiştirilmedi
+uk Пароль не змінено
+kk Құпиясөз өзгертілмеді
+ky Сырсөз өзгөртүлгөн жок
+
+= set the server password
+de hat das Serverpasswort gesetzt
+es estableció la contraseña del servidor
+fr a défini le mot de passe du serveur
+pt definiu a senha do servidor
+tr sunucu parolasını belirledi
+uk встановлення пароля сервера
+kk сервер құпиясөзін орнату
+ky сервердин сырсөзүн коюу
+
+= removed the server password
+de hat das Serverpasswort entfernt
+es quitó la contraseña del servidor
+fr a supprimé le mot de passe du serveur
+pt removeu a senha do servidor
+tr sunucu parolasını kaldırdı
+uk зняття пароля сервера
+kk сервер құпиясөзін алып тастау
+ky сервердин сырсөзүн алып салуу

@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
+use teamsay_protocol::channel::Password;
 use teamsay_protocol::control::{
     ChatTarget, ClientMsg, ErrorCode, RefuseReason, Request, ServerMsg, Snapshot, StateEvent,
 };
@@ -131,12 +132,19 @@ pub struct Link {
     task: tokio::task::JoinHandle<()>,
 }
 
+/// As whom to connect.
+pub struct Who {
+    pub nickname: String,
+    pub key: Arc<ClientKey>,
+    /// Of the server; empty unless it asked for one.
+    pub password: Password,
+}
+
 /// Where and as whom to connect.
 struct Target {
     address: String,
     trust: Trust,
-    nickname: String,
-    key: Arc<ClientKey>,
+    who: Who,
 }
 
 /// A connection past `Welcome`.
@@ -164,8 +172,13 @@ impl Target {
             .map_or(self.address.as_str(), |(h, _)| h);
         let (conn, fingerprint) =
             teamsay_transport::connect_trusting(&endpoint, addr, host, self.trust).await?;
-        let (send, recv, welcome) =
-            teamsay_transport::control::hello(&conn, &self.nickname, &self.key).await?;
+        let (send, recv, welcome) = teamsay_transport::control::hello_with(
+            &conn,
+            &self.who.nickname,
+            &self.who.key,
+            &self.who.password,
+        )
+        .await?;
         Ok(Dialed {
             conn,
             fingerprint,
@@ -179,13 +192,12 @@ impl Target {
 impl Link {
     /// Resolves `address` (`host:port`, port 7443 if omitted), connects trusting the
     /// server certificate as `trust` says, introduces the user and proves its
-    /// identity with `key`. Runs on a Tokio runtime. A failure here is returned, not
-    /// retried; reconnects accept only the certificate seen now.
+    /// identity. Runs on a Tokio runtime. A failure here is returned, not
+    /// retried (`PasswordNeeded` calls for another `password`); reconnects accept only the certificate seen now.
     pub async fn connect(
         address: &str,
         trust: Trust,
-        nickname: &str,
-        key: Arc<ClientKey>,
+        who: Who,
         stats: Arc<Stats>,
         input_idle: InputIdle,
         wake: Wake,
@@ -193,11 +205,12 @@ impl Link {
         let mut target = Target {
             address: address.to_owned(),
             trust,
-            nickname: nickname.to_owned(),
-            key,
+            who,
         };
         let first = target.dial().await?;
         target.trust = Trust::Pinned(first.fingerprint);
+        // The server remembers who gave the right one.
+        target.who.password = Password::default();
 
         let (commands, cmd_rx) = tokio::sync::mpsc::unbounded_channel();
         let (outgoing, out_rx) = tokio::sync::mpsc::channel(64);
@@ -679,6 +692,7 @@ mod tests {
         assert!(refused(RefuseReason::NicknameTaken));
         assert!(refused(RefuseReason::VersionMismatch));
         assert!(refused(RefuseReason::Banned { until: 0 }));
+        assert!(refused(RefuseReason::PasswordNeeded));
         assert!(!refused(RefuseReason::ServerFull));
         assert!(!is_final(&TransportError::HandshakeTimeout.into()));
         assert!(!is_final(&anyhow::anyhow!("address not found")));
