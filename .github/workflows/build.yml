@@ -66,6 +66,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: The site shows the same changes as CHANGELOG.md
+        run: python3 scripts/changes-page.py --check
       - run: sudo apt-get update && sudo apt-get install -y musl-tools
       - run: rustup target add x86_64-unknown-linux-musl
       - run: cargo test --locked -p teamsay-protocol -p teamsay-transport -p teamsay-server
