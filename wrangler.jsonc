@@ -1,0 +1,6 @@
+// The site teamsay.novo.kg: Cloudflare publishes the folder as it is on every push to main.
+{
+  "name": "teamsay",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "./site" }
+}

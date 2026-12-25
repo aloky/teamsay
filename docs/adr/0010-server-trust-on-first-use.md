@@ -16,12 +16,12 @@ later) and connect, with no confirmation window.
 - **First connection to an address**: the client accepts the certificate the server
   presents and remembers its fingerprint in `%APPDATA%\TeamSay\known_servers`
   (`host:port FINGERPRINT` per line; not secret). No prompt; the chat log shows
-  "Новый сервер: сертификат запомнен (09:F0:20:07…)".
+  "New server: its certificate is remembered (09:F0:20:07…)".
 - **Later connections**: only the remembered certificate is accepted.
 - **Changed certificate**: the connection is stopped and a warning shows the old and
   new fingerprints, explaining both causes (reinstalled server, or interception).
-  Only the explicit button "Доверять новому сертификату" replaces the remembered
-  fingerprint and reconnects; "Отмена" is the default. Nothing reconnects on its own.
+  Only the explicit button "Trust the new certificate" replaces the remembered
+  fingerprint and reconnects; "Cancel" is the default. Nothing reconnects on its own.
 - **Pinning up front stays possible**: a fingerprint typed in the connect dialog, a
   bookmark or `--connect ADDRESS FINGERPRINT` pins from the first connection.
 - Addresses are normalised for the lookup (`Example.org` = `example.org:7443`).

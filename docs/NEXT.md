@@ -11,6 +11,7 @@ Work status as of 2026-12-26. P0 is done (see ADR-0008 for measurements); the pl
 5. **Server state in SQLite**: channels and server name; create/rename/delete by administrators; first administrator by one-time token (ADR-0013).
 6. **Roles and moderation** (US-06): owner/admin/moderator/member, server mute, kick, ban, audit log
    (ADR-0014).
+7. **macOS client, releases and the site** (ADR-0015).
 
 ## Next
 
@@ -22,6 +23,8 @@ Work status as of 2026-12-26. P0 is done (see ADR-0008 for measurements); the pl
 
 ## Waiting on manual tests
 
+- The macOS client on a real Mac: first start, microphone and Accessibility permissions, push-to-talk, tray.
+- Server installation with the systemd unit on a clean Linux machine.
 - Acoustic mouth-to-ear latency: `teamsay-spike latency ADDR FP` with speakers next to the mic.
 - PTT inside a game (elevated process, fullscreen).
 - Reconnect on real networks: Wi-Fi loss, sleep/resume, change of network.

@@ -44,8 +44,8 @@ Binary: 14.2 MiB with glow, 20.6 MiB with wgpu.
 Option 1. `apps/desktop` drops eframe and runs its own loop: winit 0.30, glutin 0.32,
 egui_glow 0.38, tray icon via `tray-icon` 0.24 (0.28 needs Rust 1.92).
 
-- Closing the window (X) or minimizing it hides Team Say to the tray (both switchable in
-  "Настройки"). The window, GL context, painter and egui state are destroyed; voice and
+- Closing the window (X) or minimizing it hides TeamSay to the tray (both switchable in
+  "Settings"). The window, GL context, painter and egui state are destroyed; voice and
   network keep running. The tray menu has open, mute, deafen and exit.
 - After the window is destroyed, and once 3 s after it opens (startup touches memory
   later frames never use), the process calls `K32EmptyWorkingSet`. Pages the process
