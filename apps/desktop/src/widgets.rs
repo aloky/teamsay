@@ -620,7 +620,7 @@ pub fn bubble(ui: &mut Ui, b: &Bubble<'_>) {
     const PAD: Vec2 = vec2(12.0, 7.0);
     const DEPTH: f32 = 2.0;
     let (fill, side, color, faint) = if b.me {
-        (c::ACCENT, c::ACCENT_DEEP, c::ON_ACCENT, c::ACCENT_TINT)
+        (c::ACCENT, c::ACCENT_DEEP, c::ON_ACCENT, c::ACCENT_FAINT)
     } else {
         (c::PILL, c::SECTION, c::TEXT, c::GREY)
     };

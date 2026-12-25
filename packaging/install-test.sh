@@ -1,0 +1,35 @@
+#!/bin/bash
+# Runs site/install.sh on this computer with the archive from dist/, then removes the server.
+# Meant for the build machine: it needs systemd and sudo without a password.
+set -euo pipefail
+shellcheck site/install.sh packaging/install-test.sh
+from=$(mktemp -d)
+cp dist/teamsay-server-linux-x64.tar.gz "$from"
+(cd "$from" && sha256sum -- * > SHA256SUMS.txt)
+export TEAMSAY_FROM="file://$from"
+staff() { sudo -u teamsay teamsay-server staff --data-dir /var/lib/teamsay; }
+is_up() { systemctl is-active teamsay && ss -Hlun 'sport = 7443' | grep -q 7443; }
+
+echo "== first installation, through a pipe and without root"
+bash -s -- --name 'Test "server"' < site/install.sh | tee out.txt
+is_up
+grep -Eq 'Owner token: +[0-9A-Za-z]{32}$' out.txt
+sudo journalctl -u teamsay --no-pager | grep -F 'Test "server"'
+
+echo "== update keeps the data"
+before=$(sudo sha256sum /var/lib/teamsay/server-key.der)
+bash < site/install.sh
+is_up
+test "$before" = "$(sudo sha256sum /var/lib/teamsay/server-key.der)"
+staff
+
+echo "== a damaged download is refused"
+echo broken >> "$from/teamsay-server-linux-x64.tar.gz"
+if bash < site/install.sh; then exit 1; fi
+is_up
+
+echo "== removal"
+bash -s -- --uninstall < site/install.sh
+if systemctl is-active teamsay; then exit 1; fi
+sudo test -f /var/lib/teamsay/teamsay.db
+rm out.txt

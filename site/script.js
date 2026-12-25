@@ -35,15 +35,27 @@ for (const pre of document.querySelectorAll('pre')) {
   const button = document.createElement('button');
   button.className = 'copy';
   button.type = 'button';
-  button.textContent = 'Copy';
+  // In the one-line command an icon, elsewhere the word.
+  const icon = pre.classList.contains('line');
+  const glyphs = {
+    Copy: '<rect x="8" y="8" width="13" height="13" rx="3"/><path d="M4 16a2 2 0 0 1-1-2V5a2 2 0 0 1 2-2h9a2 2 0 0 1 2 1"/>',
+    Copied: '<path d="M4 13l5 5L20 6"/>',
+  };
+  const show = (text) => {
+    button.title = text;
+    button.setAttribute('aria-label', text);
+    if (icon && glyphs[text]) button.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${glyphs[text]}</svg>`;
+    else if (!icon) button.textContent = text;
+  };
+  show('Copy');
   button.addEventListener('click', async () => {
     try {
       await navigator.clipboard.writeText(pre.textContent);
-      button.textContent = 'Copied';
+      show('Copied');
     } catch {
-      button.textContent = 'Select the text instead';
+      show('Select the text instead');
     }
-    setTimeout(() => (button.textContent = 'Copy'), 2000);
+    setTimeout(() => show('Copy'), 2000);
   });
   box.append(pre, button);
 }

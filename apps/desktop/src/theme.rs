@@ -29,7 +29,9 @@ pub mod c {
     pub const LINE: Color32 = hex(0x363535);
 
     pub const ACCENT: Color32 = hex(0xFF6A00);
-    pub const ON_ACCENT: Color32 = hex(0x0E0E0E);
+    pub const ON_ACCENT: Color32 = hex(0xFFFFFF);
+    /// Less important text on orange.
+    pub const ACCENT_FAINT: Color32 = hex(0xFFE0CC);
     pub const ACCENT_TEXT: Color32 = hex(0xFFFFFF);
     pub const ACCENT_DEEP: Color32 = hex(0xC74600);
     pub const ACCENT_LIGHT: Color32 = hex(0xFF8126);

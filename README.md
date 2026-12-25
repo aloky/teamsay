@@ -50,20 +50,15 @@ Checksums are [next to each release](https://github.com/aloky/teamsay/releases).
 
 ## Run a server
 
-It needs one open port, **UDP 7443**. On Linux with systemd:
+On Linux (64-bit x86 with systemd) one command does everything:
 
 ```sh
-curl -LO https://github.com/aloky/teamsay/releases/latest/download/teamsay-server-linux-x64.tar.gz
-mkdir teamsay && tar -xzf teamsay-server-linux-x64.tar.gz -C teamsay
-sudo install -m 755 teamsay/teamsay-server /usr/local/bin/
-sudo install -m 644 teamsay/teamsay.service /etc/systemd/system/
-sudo useradd --system --home-dir /var/lib/teamsay --shell /usr/sbin/nologin teamsay
-sudo systemctl daemon-reload
-sudo systemctl enable --now teamsay
-
-# One-time owner token: enter it in the client, ⋯ → Become owner…
-sudo -u teamsay teamsay-server owner-token --data-dir /var/lib/teamsay
+curl -fsSL https://teamsay.novo.kg/install.sh | bash
 ```
+
+It installs the server as a service, opens **UDP 7443** in ufw or firewalld, and prints the address
+and a one-time owner token: enter it in the client, ⋯ → Become owner… Run the same command to
+update. The script: [site/install.sh](site/install.sh).
 
 Windows, the server name, updates and backups are covered [on the website](https://teamsay.novo.kg/#server).
 

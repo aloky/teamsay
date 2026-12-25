@@ -8,6 +8,11 @@ on:
 permissions:
   contents: read
 
+# A newer push makes the check of an older one pointless.
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
 env:
   CARGO_TERM_COLOR: never
 
@@ -73,6 +78,8 @@ jobs:
           cp packaging/teamsay.service LICENSE-MIT LICENSE-APACHE pkg/
           tar -czf dist/teamsay-server-linux-x64.tar.gz -C pkg .
           pkg/teamsay-server version
+      - name: The installer sets up a working server
+        run: bash packaging/install-test.sh
       - uses: actions/upload-artifact@v4
         with: { name: linux, path: dist }
 

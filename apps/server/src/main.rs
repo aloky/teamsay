@@ -47,6 +47,12 @@ enum Command {
         #[arg(long = "channel", default_values_t = ["Lobby".to_string(), "AFK".to_string()])]
         channels: Vec<String>,
     },
+    /// Name the server; clients see it after its next start.
+    SetName {
+        name: String,
+        #[arg(long, default_value = "data")]
+        data_dir: PathBuf,
+    },
     /// Print the certificate fingerprint clients must confirm, creating the certificate if needed.
     Fingerprint {
         #[arg(long, default_value = "data")]
@@ -55,7 +61,7 @@ enum Command {
         names: Vec<String>,
     },
     /// Print a one-time token that makes a user the server's owner: in the client, menu
-    /// "Me → Become owner". A previous owner becomes an administrator. Works while the
+    /// "⋯ → Become owner". A previous owner becomes an administrator. Works while the
     /// server is running, like the commands below.
     #[command(alias = "admin-token")]
     OwnerToken {
@@ -118,6 +124,16 @@ async fn main() -> anyhow::Result<()> {
                 env!("CARGO_PKG_VERSION"),
                 String::from_utf8_lossy(teamsay_protocol::ALPN)
             );
+        }
+        Command::SetName { name, data_dir } => {
+            let name = checked_server_name(&name)?;
+            std::fs::create_dir_all(&data_dir)
+                .with_context(|| format!("cannot create {}", data_dir.display()))?;
+            let db = data_dir.join("teamsay.db");
+            Store::open(&db)
+                .with_context(|| format!("cannot open database {}", db.display()))?
+                .server_name(Some(&name))?;
+            println!("The server is called {name:?} from its next start.");
         }
         Command::Fingerprint { data_dir, names } => {
             let id = load_identity(&data_dir, names)?;
@@ -212,12 +228,7 @@ async fn main() -> anyhow::Result<()> {
                 (1..=MAX_PEERS).contains(&max_peers),
                 "max-peers must be 1-{MAX_PEERS}"
             );
-            let server_name = server_name
-                .map(|n| {
-                    validate_name(&n, MAX_SERVER_NAME_CHARS)
-                        .context("server name must be 1-64 characters without control characters")
-                })
-                .transpose()?;
+            let server_name = server_name.map(|n| checked_server_name(&n)).transpose()?;
             let mut checked: Vec<String> = Vec::new();
             for c in &channels {
                 let name = validate_name(c, MAX_CHANNEL_NAME_CHARS).with_context(|| {
@@ -263,6 +274,11 @@ async fn main() -> anyhow::Result<()> {
         }
     }
     Ok(())
+}
+
+fn checked_server_name(name: &str) -> anyhow::Result<String> {
+    validate_name(name, MAX_SERVER_NAME_CHARS)
+        .context("server name must be 1-64 characters without control characters")
 }
 
 /// The database of a server that has been started before; a mistyped directory is an

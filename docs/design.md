@@ -62,7 +62,7 @@ People are characters, things are rounded squares, actions are circles or wide b
 | `control` | `#3F3E3E` | dark buttons, a pressed row |
 | `accent` | `#FF6A00` | main buttons, our bubbles, talking, news |
 | `accent_deep` | `#C74600` | their sides |
-| `on_accent` | `#0E0E0E` | text on `accent` |
+| `on_accent` | `#FFFFFF` | text and icons on `accent` |
 | `green` | `#10B866` | connected |
 | `red` | `#FF5A59` | errors |
 | `ORANGE` (yellow) | `#F8BD14` | warnings |

@@ -25,7 +25,7 @@ nav{display:flex;gap:42px}
 nav a{color:#fff;text-decoration:none;padding:8px 0;font-size:1rem}
 .bar-buttons{display:flex;gap:8px}
 .button{display:inline-block;padding:16px 32px;border:1px solid #fff;border-radius:99px;background:#fff;color:#0e0e0e;font-weight:500;font-size:1.12rem;text-decoration:none;text-align:center;box-shadow:0 5px 0 var(--side);transition:background .15s,color .15s,border-color .15s,transform .06s,box-shadow .06s;--side:#a9a9ad}
-.button:hover{background:var(--accent);border-color:var(--accent);color:#0e0e0e;--side:#c74600}
+.button:hover{background:#ff6a00;border-color:#ff6a00;color:#fff;--side:#c74600}
 .button:active{transform:translateY(5px);box-shadow:0 0 0 var(--side)}
 .button.ghost{background:#3f3e3e;border-color:#3f3e3e;color:#fff;--side:#272626}
 .button.ghost:hover{background:#4b4a4a;border-color:#4b4a4a;color:#fff}
@@ -139,3 +139,10 @@ footer a{color:var(--dim);text-decoration:none}
 @media (max-width:560px){.bar .ghost{display:none}.hero .button,.final .button{width:100%}.stage{border-radius:24px;padding-top:28px}.phones img{flex-basis:260px;margin-top:0!important}.phones img:not(:nth-child(2)){display:none}.numbers li{padding:16px}.mock{height:290px}.win{left:4%;padding:16px 8px}.keys{transform:scale(.82)}.tabs{width:auto}.tabs button{flex:1;padding-inline:10px}}
 @media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}.button{transition:none}}
 .final :focus-visible{outline-color:#0e0e0e}
+.or{margin:26px 0 12px;color:var(--dim)}
+.hero .code{width:fit-content;max-width:100%;margin:0 auto 18px;text-align:left}
+.hero pre{margin:0;border:1px solid var(--line);padding:17px 74px 17px 22px}
+.hero pre code::before{content:"$ ";color:#8a8a90}
+.hero .copy{top:50%;right:12px;transform:translateY(-50%);width:42px;height:38px;padding:9px;border-radius:12px}
+.copy svg{display:block;width:100%;height:100%;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+@media (max-width:560px){.hero pre{font-size:13px;padding-left:16px;white-space:pre-wrap}}

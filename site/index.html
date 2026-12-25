@@ -44,7 +44,9 @@
       <a class="button" data-os="windows" href="https://github.com/aloky/teamsay/releases/latest/download/TeamSay.exe">Download for Windows</a>
       <a class="button ghost" data-os="mac" href="https://github.com/aloky/teamsay/releases/latest/download/TeamSay-macos.dmg">Download for macOS</a>
     </div>
-    <p class="note">Windows 10 and 11 (x64), macOS 11 or newer. Early version 0.1.</p>
+    <p class="or">Your own server, in one command on Linux:</p>
+    <pre class="line"><code>curl -fsSL https://teamsay.novo.kg/install.sh | bash</code></pre>
+    <p class="note">The app: Windows 10 and 11 (x64), macOS 11 or newer. Early version 0.1.</p>
   </section>
 
   <div class="wrap">
@@ -140,28 +142,38 @@
     </div>
 
     <div id="linux" role="tabpanel" aria-labelledby="tab-linux">
-      <p>For 64-bit x86 with systemd: Ubuntu, Debian and others.</p>
-      <h3>1. Download and install</h3>
+      <p>Run this on the server: Ubuntu, Debian or another 64-bit x86 Linux with systemd.</p>
+      <pre><code>curl -fsSL https://teamsay.novo.kg/install.sh | bash</code></pre>
+      <p>It downloads the server, checks it, starts it together with the system, opens the port in ufw or firewalld and prints the address and a one-time owner token. Enter the token in the client under ⋯ → Become owner…</p>
+      <p>Some hosting providers also need UDP&nbsp;7443 allowed in their control panel.</p>
+      <h3>Useful later</h3>
+      <pre><code># Update: the same command again
+curl -fsSL https://teamsay.novo.kg/install.sh | bash
+
+# New name
+sudo -u teamsay teamsay-server set-name "Our team" --data-dir /var/lib/teamsay
+sudo systemctl restart teamsay
+
+# New owner token
+sudo -u teamsay teamsay-server owner-token --data-dir /var/lib/teamsay
+
+# Log
+journalctl -u teamsay
+
+# Remove the server, keep its data
+curl -fsSL https://teamsay.novo.kg/install.sh | bash -s -- --uninstall</code></pre>
+      <details><summary>Install by hand</summary>
+      <p>The script is short, <a href="install.sh">read it</a> first if you like. The same without it:</p>
       <pre><code>curl -LO https://github.com/aloky/teamsay/releases/latest/download/teamsay-server-linux-x64.tar.gz
 mkdir teamsay &amp;&amp; tar -xzf teamsay-server-linux-x64.tar.gz -C teamsay
 sudo install -m 755 teamsay/teamsay-server /usr/local/bin/
 sudo install -m 644 teamsay/teamsay.service /etc/systemd/system/
 sudo useradd --system --home-dir /var/lib/teamsay --shell /usr/sbin/nologin teamsay</code></pre>
-      <h3>2. Start it</h3>
       <pre><code>sudo systemctl daemon-reload
 sudo systemctl enable --now teamsay
-systemctl status teamsay</code></pre>
-      <h3>3. Open the port</h3>
-      <p>If you use ufw. Some hosting providers also need the port opened in their control panel.</p>
-      <pre><code>sudo ufw allow 7443/udp</code></pre>
-      <h3>4. Become the owner</h3>
-      <p>The command prints a one-time token. Connect with the client and enter it under ⋯ → Become owner…</p>
-      <pre><code>sudo -u teamsay teamsay-server owner-token --data-dir /var/lib/teamsay</code></pre>
-      <h3>Server name</h3>
-      <p>Stop the service, start the server once with a name, stop it with Ctrl+C and start the service again. The name is remembered.</p>
-      <pre><code>sudo systemctl stop teamsay
-sudo -u teamsay teamsay-server serve --data-dir /var/lib/teamsay --server-name "Our team"
-sudo systemctl start teamsay</code></pre>
+sudo ufw allow 7443/udp
+sudo -u teamsay teamsay-server owner-token --data-dir /var/lib/teamsay</code></pre>
+      </details>
     </div>
 
     <div id="windows" role="tabpanel" aria-labelledby="tab-windows">
@@ -184,7 +196,7 @@ sudo systemctl start teamsay</code></pre>
     <ul>
       <li><strong>Address for friends:</strong> the server's IP or domain. If the domain is on Cloudflare, turn the proxy off for that record (grey cloud): voice uses UDP and does not pass through the proxy.</li>
       <li><strong>Channels and roles:</strong> the owner manages them in the client, with a right click on a channel or a person.</li>
-      <li><strong>Update:</strong> replace the server file and restart it. Update the client and the server together.</li>
+      <li><strong>Update:</strong> on Linux run the install command again, on Windows replace the server file and restart it. Update the client and the server together.</li>
       <li><strong>Backup:</strong> stop the server and copy the whole data folder. It holds the channels, the roles and the server's key, so keep it private.</li>
     </ul>
   </section>
