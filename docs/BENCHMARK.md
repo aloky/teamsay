@@ -4,6 +4,8 @@
 it takes a minute, and your numbers are welcome in an
 [issue](https://github.com/aloky/teamsay/issues).
 
+![Memory in use on Windows, connected, nobody talking: TeamSay 0.2.0 3.4 MB, TeamSpeak 3.6.2 66 MB, Discord 1.0.9275 316 MB. On disk: 11, 237 and 484 MB](../site/assets/memory.png)
+
 Measured on 2026-12-26: Ryzen 7 7800X3D, 31 GB RAM, Windows 10 Pro 19045. Every program is
 signed in or connected to a server, **nobody talks**. All processes of a program are added up. Memory is
 the private working set, which Task Manager shows as "Memory".

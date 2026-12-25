@@ -104,13 +104,20 @@ cargo test --workspace
 ## Release
 
 `.github/workflows/build.yml` checks every push on Windows, macOS and Linux. To publish
-([ADR-0015](adr/0015-releases-and-macos.md)), set `version` in `Cargo.toml` and push a tag:
+([ADR-0015](adr/0015-releases-and-macos.md)):
+
+1. Describe the version in [CHANGELOG.md](../CHANGELOG.md), in English and for the people who use the
+   app: what is new, improved, fixed. One line per point. It becomes the text of the release, and
+   without it nothing is published. `scripts/release-notes.sh v0.3.0` shows the result.
+2. Set `version` in `Cargo.toml`.
+3. Push a tag:
 
 ```sh
-git tag v0.1.0 && git push origin v0.1.0
+git tag v0.3.0 && git push origin v0.3.0
 ```
 
 The site and the README link to `releases/latest/download/…`, so keep the file names.
+A later correction of `CHANGELOG.md` on `main` also corrects the texts of published releases.
 
 ## Site
 

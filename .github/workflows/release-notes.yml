@@ -1,0 +1,27 @@
+# Keeps the texts of published releases the same as in CHANGELOG.md.
+name: release notes
+
+on:
+  push:
+    branches: [main]
+    paths: [CHANGELOG.md, scripts/release-notes.sh, .github/workflows/release-notes.yml]
+
+permissions:
+  contents: write
+
+jobs:
+  notes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          for version in $(awk '/^## / { print $2 }' CHANGELOG.md); do
+            bash scripts/release-notes.sh "$version" > notes.md
+            if gh release view "v$version" > /dev/null 2>&1; then
+              gh release edit "v$version" --notes-file notes.md
+            else
+              echo "v$version is not published yet"
+            fi
+          done
+        env:
+          GH_TOKEN: ${{ github.token }}

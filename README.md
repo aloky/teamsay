@@ -33,13 +33,7 @@
 
 ## Memory, compared
 
-Connected, nobody talking, Windows 10. All processes of a program added up:
-
-| | Memory | On disk |
-|---|---:|---:|
-| **TeamSay 0.2.0** | **3.4 MB** | **11 MB** |
-| TeamSpeak 3.6.2 | 66 MB | 237 MB |
-| Discord 1.0.9275 | 316 MB | 484 MB |
+![Memory in use on Windows, connected, nobody talking: TeamSay 0.2.0 3.4 MB, TeamSpeak 3.6.2 66 MB, Discord 1.0.9275 316 MB. On disk: 11, 237 and 484 MB](site/assets/memory.png)
 
 **These numbers are preliminary**: a few short measurements on one computer, not yet during a
 conversation. Discord also does much more than voice. You can check them yourself in a minute with
@@ -60,7 +54,7 @@ The files are not signed with a paid certificate, so the system warns on the fir
 - **macOS:** System Settings → Privacy & Security → "Open Anyway". For push-to-talk, also turn
   on TeamSay under Accessibility there.
 
-Checksums are [next to each release](https://github.com/aloky/teamsay/releases).
+Checksums are [next to each release](https://github.com/aloky/teamsay/releases). What is new: [CHANGELOG.md](CHANGELOG.md).
 
 ## Run a server
 
