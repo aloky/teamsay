@@ -21,6 +21,30 @@ pub struct Bookmark {
     pub fingerprint: String,
 }
 
+/// Louder than a quiet room, quieter than a person at a microphone.
+pub const DEFAULT_THRESHOLD: i16 = -40;
+
+/// How loud one person is played here.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Volume {
+    /// As in `known_servers`.
+    pub server: String,
+    pub user: u32,
+    /// 0 to 200.
+    pub percent: u16,
+}
+
+impl Volume {
+    fn parse(s: &str) -> Option<Self> {
+        let mut parts = s.splitn(3, ' ');
+        Some(Self {
+            user: parts.next()?.parse().ok()?,
+            percent: parts.next()?.parse::<u16>().ok()?.min(200),
+            server: parts.next()?.to_owned(),
+        })
+    }
+}
+
 /// Whom the overlay shows over other programs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum OverlayMode {
@@ -86,8 +110,12 @@ pub struct Config {
     /// Part of the device name; empty = system default.
     pub input: String,
     pub output: String,
-    /// Push-to-talk key name, or empty for an open microphone.
+    /// Push-to-talk key name; empty: see `voice`.
     pub ptt: String,
+    /// Without a key: the microphone opens by voice, otherwise it is always open.
+    pub voice: bool,
+    /// How loud a voice is, in dBFS.
+    pub threshold: i16,
     pub muted: bool,
     pub deafened: bool,
     /// Closing the window keeps TeamSay running in the tray.
@@ -96,6 +124,9 @@ pub struct Config {
     pub minimize_to_tray: bool,
     pub overlay: OverlayMode,
     pub overlay_corner: Corner,
+    /// Look for a new version.
+    pub updates: bool,
+    pub volumes: Vec<Volume>,
     pub bookmarks: Vec<Bookmark>,
 }
 
@@ -107,12 +138,16 @@ impl Default for Config {
             input: String::new(),
             output: String::new(),
             ptt: DEFAULT_PTT.into(),
+            voice: true,
+            threshold: DEFAULT_THRESHOLD,
             muted: false,
             deafened: false,
             close_to_tray: true,
             minimize_to_tray: true,
             overlay: OverlayMode::default(),
             overlay_corner: Corner::default(),
+            updates: true,
+            volumes: Vec::new(),
             bookmarks: Vec::new(),
         }
     }
@@ -162,7 +197,11 @@ impl Config {
     }
 
     fn parse(text: &str) -> Self {
-        let mut c = Self::default();
+        let mut c = Self {
+            // Before there was a choice, no key meant an open microphone.
+            voice: false,
+            ..Self::default()
+        };
         let mut bookmark: Option<Bookmark> = None;
         for line in text.lines() {
             let line = line.trim_end_matches('\r');
@@ -184,6 +223,12 @@ impl Config {
                 (None, "input") => c.input = v,
                 (None, "output") => c.output = v,
                 (None, "ptt") => c.ptt = v,
+                (None, "voice") => c.voice = v == "true",
+                (None, "threshold") => {
+                    c.threshold = v.parse().unwrap_or(DEFAULT_THRESHOLD);
+                }
+                (None, "updates") => c.updates = v == "true",
+                (None, "volume") => c.volumes.extend(Volume::parse(&v)),
                 (None, "muted") => c.muted = v == "true",
                 (None, "deafened") => c.deafened = v == "true",
                 (None, "close_to_tray") => c.close_to_tray = v == "true",
@@ -208,7 +253,8 @@ impl Config {
         let clean = |s: &str| s.replace(['\r', '\n'], " ");
         let mut out = format!(
             "language={}\nnickname={}\ninput={}\noutput={}\nptt={}\nmuted={}\ndeafened={}\n\
-             close_to_tray={}\nminimize_to_tray={}\noverlay={}\noverlay_corner={}\n",
+             close_to_tray={}\nminimize_to_tray={}\noverlay={}\noverlay_corner={}\n\
+             voice={}\nthreshold={}\nupdates={}\n",
             self.language.code(),
             clean(&self.nickname),
             clean(&self.input),
@@ -220,7 +266,13 @@ impl Config {
             self.minimize_to_tray,
             self.overlay.code(),
             self.overlay_corner.code(),
+            self.voice,
+            self.threshold,
+            self.updates,
         );
+        for v in &self.volumes {
+            out += &format!("volume={} {} {}\n", v.user, v.percent, clean(&v.server));
+        }
         for b in &self.bookmarks {
             out += &format!(
                 "[bookmark]\nname={}\naddress={}\nfingerprint={}\n",
@@ -251,6 +303,14 @@ mod tests {
             minimize_to_tray: true,
             overlay: OverlayMode::Everyone,
             overlay_corner: Corner::BottomRight,
+            voice: true,
+            threshold: -52,
+            updates: false,
+            volumes: vec![Volume {
+                server: "example.org:7443".into(),
+                user: 7,
+                percent: 150,
+            }],
             bookmarks: vec![
                 Bookmark {
                     name: "Дом".into(),
@@ -271,6 +331,8 @@ mod tests {
     fn tolerates_unknown_and_broken_lines() {
         let c = Config::parse("nickname=x\nfuture=1\ngarbage\n[bookmark]\nname=a=b\n");
         assert_eq!(c.nickname, "x");
+        // From before 0.3: an open microphone stays open.
+        assert!(!c.voice);
         assert_eq!(c.bookmarks.len(), 1);
         assert_eq!(c.bookmarks[0].name, "a=b");
     }

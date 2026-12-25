@@ -284,3 +284,49 @@ impl Floating {
 
     pub fn hide(&self) {}
 }
+
+/// Makes Windows open `teamsay:` links with this program. For the current user only, and
+/// again at every start: the file may have been moved.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+#[cfg_attr(debug_assertions, allow(dead_code))]
+pub fn register_links() {
+    use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, REG_SZ, RegSetKeyValueW};
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    let set = |key: &str, name: &str, value: &str| {
+        let (key, name, value) = (wide(key), wide(name), wide(value));
+        let bytes = u32::try_from(value.len() * 2).unwrap_or(0);
+        // SAFETY: all three are zero-terminated and outlive the call; `bytes` is the size
+        // of `value`. A failure only means that links do not open.
+        unsafe {
+            RegSetKeyValueW(
+                HKEY_CURRENT_USER,
+                key.as_ptr(),
+                name.as_ptr(),
+                REG_SZ,
+                value.as_ptr().cast(),
+                bytes,
+            );
+        }
+    };
+    let root = r"Software\Classes\teamsay";
+    set(root, "", "URL:TeamSay");
+    set(root, "URL Protocol", "");
+    let command = format!("\"{}\" \"%1\"", exe.display());
+    set(&format!(r"{root}\shell\open\command"), "", &command);
+}
+
+/// Opens a page of ours in the browser.
+pub fn open_page(url: &str) {
+    let opener = if cfg!(windows) {
+        "explorer.exe"
+    } else if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    let _ = std::process::Command::new(opener).arg(url).spawn();
+}

@@ -1212,27 +1212,6 @@ tr Yeni sunucu
 uk Новий сервер
 kk Жаңа сервер
 ky Жаңы сервер
-
-= Server address
-de Serveradresse
-es Dirección del servidor
-fr Adresse du serveur
-pt Endereço do servidor
-tr Sunucu adresi
-uk Адреса сервера
-kk Сервер мекенжайы
-ky Сервердин дареги
-
-= example.org
-de example.org
-es example.org
-fr example.org
-pt example.org
-tr example.org
-uk example.org
-kk example.org
-ky example.org
-
 = Nickname
 de Spitzname
 es Apodo
@@ -1302,17 +1281,6 @@ tr Bağlan
 uk Підключитися
 kk Қосылу
 ky Туташуу
-
-= Enter the server address
-de Gib die Serveradresse ein
-es Escribe la dirección del servidor
-fr Entrez l'adresse du serveur
-pt Digite o endereço do servidor
-tr Sunucu adresini girin
-uk Вкажіть адресу сервера
-kk Сервер мекенжайын енгізіңіз
-ky Сервердин дарегин жазыңыз
-
 = The fingerprint does not look like SHA-256 (64 hex characters)
 de Der Fingerabdruck sieht nicht nach SHA-256 aus (64 Hex-Zeichen)
 es La huella no parece SHA-256 (64 caracteres hexadecimales)
@@ -1812,17 +1780,6 @@ tr Ses iletimi
 uk Передавання голосу
 kk Дауыс жіберу
 ky Үн берүү
-
-= Open microphone
-de Offenes Mikrofon
-es Micrófono abierto
-fr Micro ouvert
-pt Microfone aberto
-tr Açık mikrofon
-uk Відкритий мікрофон
-kk Ашық микрофон
-ky Ачык микрофон
-
 = The key also works while the window is in the background or a game is open.
 de Die Taste funktioniert auch, wenn das Fenster im Hintergrund oder ein Spiel offen ist.
 es La tecla también funciona con la ventana en segundo plano o con un juego abierto.
@@ -3072,3 +3029,353 @@ tr Başka bir program öndeyken görünür. Oyunda kenarlıksız pencere seçin:
 uk Видно, поки відкрито іншу програму. У грі виберіть вікно без рамки: ексклюзивний повний екран його закриє.
 kk Басқа бағдарлама алда тұрғанда көрінеді. Ойында жиексіз терезені таңдаңыз: толық экран режимі оны жауып қалады.
 ky Башка программа алдыда турганда көрүнөт. Оюнда алкаксыз терезени тандаңыз: толук экран режими аны жаап калат.
+
+= This invite link is damaged
+de Dieser Einladungslink ist beschädigt
+es Este enlace de invitación está dañado
+fr Ce lien d’invitation est endommagé
+pt Este link de convite está danificado
+tr Bu davet bağlantısı bozuk
+uk Це посилання-запрошення пошкоджене
+kk Бұл шақыру сілтемесі бүлінген
+ky Бул чакыруу шилтемеси бузулган
+
+= You are already on this server
+de Du bist schon auf diesem Server
+es Ya estás en este servidor
+fr Vous êtes déjà sur ce serveur
+pt Você já está neste servidor
+tr Zaten bu sunucudasınız
+uk Ви вже на цьому сервері
+kk Сіз бұл серверде тұрсыз
+ky Сиз бул сервердесиз
+
+= Join this server?
+de Diesem Server beitreten?
+es ¿Entrar en este servidor?
+fr Rejoindre ce serveur ?
+pt Entrar neste servidor?
+tr Bu sunucuya katılınsın mı?
+uk Увійти на цей сервер?
+kk Осы серверге кіресіз бе?
+ky Бул серверге киресизби?
+
+= You will leave “{name}”.
+de Du verlässt „{name}“.
+es Saldrás de «{name}».
+fr Vous quitterez « {name} ».
+pt Você sairá de “{name}”.
+tr “{name}” sunucusundan ayrılacaksınız.
+uk Ви вийдете з «{name}».
+kk Сіз «{name}» серверінен шығасыз.
+ky Сиз «{name}» серверинен чыгасыз.
+
+= Invite link copied. It works only inside your network
+de Einladungslink kopiert. Er funktioniert nur in deinem Netzwerk
+es Enlace de invitación copiado. Solo funciona dentro de tu red
+fr Lien d’invitation copié. Il ne fonctionne que dans votre réseau
+pt Link de convite copiado. Ele só funciona dentro da sua rede
+tr Davet bağlantısı kopyalandı. Yalnızca kendi ağınızda çalışır
+uk Посилання скопійовано. Воно працює лише у вашій мережі
+kk Шақыру сілтемесі көшірілді. Ол тек сіздің желіңізде жұмыс істейді
+ky Чакыруу шилтемеси көчүрүлдү. Ал сиздин тармакта гана иштейт
+
+= Invite link copied, send it to your friends
+de Einladungslink kopiert, schick ihn deinen Freunden
+es Enlace de invitación copiado, envíalo a tus amigos
+fr Lien d’invitation copié, envoyez-le à vos amis
+pt Link de convite copiado, envie-o aos seus amigos
+tr Davet bağlantısı kopyalandı, arkadaşlarınıza gönderin
+uk Посилання скопійовано, надішліть його друзям
+kk Шақыру сілтемесі көшірілді, достарыңызға жіберіңіз
+ky Чакыруу шилтемеси көчүрүлдү, досторуңузга жөнөтүңүз
+
+= Servers know you by a secret key on this computer. Take it to another one to stay the same person there, with your role.
+de Server erkennen dich an einem geheimen Schlüssel auf diesem Computer. Nimm ihn auf einen anderen mit, um dort dieselbe Person mit deiner Rolle zu bleiben.
+es Los servidores te reconocen por una clave secreta de este ordenador. Llévala a otro para seguir siendo la misma persona, con tu rol.
+fr Les serveurs vous reconnaissent à une clé secrète sur cet ordinateur. Emportez-la sur un autre pour y rester la même personne, avec votre rôle.
+pt Os servidores reconhecem você por uma chave secreta neste computador. Leve-a para outro para continuar sendo a mesma pessoa, com o seu papel.
+tr Sunucular sizi bu bilgisayardaki gizli anahtardan tanır. Başka bir bilgisayarda da rolünüzle aynı kişi kalmak için anahtarı oraya taşıyın.
+uk Сервери впізнають вас за секретним ключем на цьому комп’ютері. Перенесіть його на інший, щоб залишитися собою і зберегти роль.
+kk Серверлер сізді осы компьютердегі құпия кілт арқылы таниды. Басқа компьютерде де рөліңізбен сол адам болып қалу үшін оны көшіріңіз.
+ky Серверлер сизди ушул компьютердеги жашыруун ачкыч менен тааныйт. Башка компьютерде да ролуңуз менен ошол эле адам болуп калуу үчүн аны көчүрүңүз.
+
+= Copy my key
+de Meinen Schlüssel kopieren
+es Copiar mi clave
+fr Copier ma clé
+pt Copiar minha chave
+tr Anahtarımı kopyala
+uk Скопіювати мій ключ
+kk Кілтімді көшіру
+ky Ачкычымды көчүрүү
+
+= Use a key from another computer…
+de Schlüssel eines anderen Computers verwenden…
+es Usar la clave de otro ordenador…
+fr Utiliser la clé d’un autre ordinateur…
+pt Usar a chave de outro computador…
+tr Başka bilgisayardaki anahtarı kullan…
+uk Ввести ключ з іншого комп’ютера…
+kk Басқа компьютердің кілтін енгізу…
+ky Башка компьютердин ачкычын киргизүү…
+
+= Key copied. Keep it secret: whoever has it can act as you
+de Schlüssel kopiert. Halte ihn geheim: Wer ihn hat, kann als du auftreten
+es Clave copiada. Mantenla en secreto: quien la tenga puede actuar como tú
+fr Clé copiée. Gardez-la secrète : qui la possède peut agir à votre place
+pt Chave copiada. Mantenha-a em segredo: quem a tiver pode agir como você
+tr Anahtar kopyalandı. Gizli tutun: ona sahip olan sizin yerinize geçebilir
+uk Ключ скопійовано. Нікому його не показуйте: з ним можна увійти від вашого імені
+kk Кілт көшірілді. Оны ешкімге көрсетпеңіз: онымен сіздің атыңыздан кіруге болады
+ky Ачкыч көчүрүлдү. Аны эч кимге көрсөтпөңүз: аны менен сиздин атыңыздан кирүүгө болот
+
+= Key from another computer
+de Schlüssel eines anderen Computers
+es Clave de otro ordenador
+fr Clé d’un autre ordinateur
+pt Chave de outro computador
+tr Başka bilgisayardaki anahtar
+uk Ключ з іншого комп’ютера
+kk Басқа компьютердің кілті
+ky Башка компьютердин ачкычы
+
+= Replace
+de Ersetzen
+es Reemplazar
+fr Remplacer
+pt Substituir
+tr Değiştir
+uk Замінити
+kk Ауыстыру
+ky Алмаштыруу
+
+= Key
+de Schlüssel
+es Clave
+fr Clé
+pt Chave
+tr Anahtar
+uk Ключ
+kk Кілт
+ky Ачкыч
+
+= This is not a complete key. Copy it again on the other computer.
+de Das ist kein vollständiger Schlüssel. Kopiere ihn auf dem anderen Computer noch einmal.
+es Esta clave no está completa. Cópiala de nuevo en el otro ordenador.
+fr Cette clé n’est pas complète. Copiez-la à nouveau sur l’autre ordinateur.
+pt Esta chave não está completa. Copie-a novamente no outro computador.
+tr Bu anahtar eksik. Diğer bilgisayarda yeniden kopyalayın.
+uk Це не ключ або його скопійовано не повністю. Скопіюйте його ще раз на іншому комп’ютері.
+kk Кілт толық емес. Оны басқа компьютерде қайта көшіріңіз.
+ky Ачкыч толук эмес. Аны башка компьютерде кайра көчүрүңүз.
+
+= The key of this computer will be replaced. If you still need it, copy it first.
+de Der Schlüssel dieses Computers wird ersetzt. Wenn du ihn noch brauchst, kopiere ihn vorher.
+es Se reemplazará la clave de este ordenador. Si aún la necesitas, cópiala antes.
+fr La clé de cet ordinateur sera remplacée. Si vous en avez encore besoin, copiez-la d’abord.
+pt A chave deste computador será substituída. Se ainda precisar dela, copie-a antes.
+tr Bu bilgisayarın anahtarı değiştirilecek. Hâlâ gerekiyorsa önce onu kopyalayın.
+uk Ключ цього комп’ютера буде замінено. Якщо він ще потрібен, спершу скопіюйте його.
+kk Осы компьютердің кілті ауыстырылады. Ол әлі керек болса, алдымен көшіріп алыңыз.
+ky Бул компьютердин ачкычы алмаштырылат. Ал дагы керек болсо, адегенде көчүрүп алыңыз.
+
+= The key is replaced
+de Der Schlüssel wurde ersetzt
+es La clave se ha reemplazado
+fr La clé a été remplacée
+pt A chave foi substituída
+tr Anahtar değiştirildi
+uk Ключ замінено
+kk Кілт ауыстырылды
+ky Ачкыч алмаштырылды
+
+= Could not update: {e}. The new version is on teamsay.novo.kg
+de Aktualisierung fehlgeschlagen: {e}. Die neue Version gibt es auf teamsay.novo.kg
+es No se pudo actualizar: {e}. La nueva versión está en teamsay.novo.kg
+fr Mise à jour impossible : {e}. La nouvelle version est sur teamsay.novo.kg
+pt Não foi possível atualizar: {e}. A nova versão está em teamsay.novo.kg
+tr Güncellenemedi: {e}. Yeni sürüm teamsay.novo.kg adresinde
+uk Не вдалося оновити: {e}. Нова версія є на teamsay.novo.kg
+kk Жаңарту мүмкін болмады: {e}. Жаңа нұсқа teamsay.novo.kg сайтында
+ky Жаңыртуу мүмкүн болгон жок: {e}. Жаңы версия teamsay.novo.kg сайтында
+
+= TeamSay is updated to {v}
+de TeamSay wurde auf {v} aktualisiert
+es TeamSay se ha actualizado a {v}
+fr TeamSay est à jour : {v}
+pt O TeamSay foi atualizado para {v}
+tr TeamSay {v} sürümüne güncellendi
+uk TeamSay оновлено до {v}
+kk TeamSay {v} нұсқасына жаңартылды
+ky TeamSay {v} версиясына жаңыртылды
+
+= Update to {v}
+de Auf {v} aktualisieren
+es Actualizar a {v}
+fr Mettre à jour vers {v}
+pt Atualizar para {v}
+tr {v} sürümüne güncelle
+uk Оновити до {v}
+kk {v} нұсқасына жаңарту
+ky {v} версиясына жаңыртуу
+
+= Downloading {v}…
+de {v} wird geladen…
+es Descargando {v}…
+fr Téléchargement de {v}…
+pt Baixando {v}…
+tr {v} indiriliyor…
+uk Завантаження {v}…
+kk {v} жүктелуде…
+ky {v} жүктөлүүдө…
+
+= Volume for you: {percent} %
+de Lautstärke für dich: {percent} %
+es Volumen para ti: {percent} %
+fr Volume pour vous : {percent} %
+pt Volume para você: {percent} %
+tr Sizin için ses düzeyi: {percent} %
+uk Гучність для вас: {percent} %
+kk Сіз үшін дыбыс деңгейі: {percent} %
+ky Сиз үчүн үн деңгээли: {percent} %
+
+= Louder than the mark: others hear you
+de Lauter als die Marke: Andere hören dich
+es Más fuerte que la marca: los demás te oyen
+fr Plus fort que le repère : les autres vous entendent
+pt Mais alto que a marca: os outros ouvem você
+tr İşaretten yüksek: diğerleri sizi duyar
+uk Гучніше за позначку: вас чути
+kk Белгіден қаттырақ болса, сізді естиді
+ky Белгиден катуураак болсо, сизди угушат
+
+= Stop the check
+de Test beenden
+es Terminar la prueba
+fr Arrêter le test
+pt Encerrar o teste
+tr Denemeyi bitir
+uk Закінчити перевірку
+kk Тексеруді аяқтау
+ky Текшерүүнү бүтүрүү
+
+= Check the microphone
+de Mikrofon testen
+es Probar el micrófono
+fr Tester le micro
+pt Testar o microfone
+tr Mikrofonu dene
+uk Перевірити мікрофон
+kk Микрофонды тексеру
+ky Микрофонду текшерүү
+
+= Say something: you hear yourself as others would. Use headphones, or it will echo.
+de Sag etwas: Du hörst dich so, wie andere dich hören würden. Nimm Kopfhörer, sonst gibt es ein Echo.
+es Di algo: te oyes como te oirían los demás. Usa auriculares o habrá eco.
+fr Dites quelque chose : vous vous entendez comme les autres vous entendraient. Mettez un casque, sinon il y aura de l’écho.
+pt Diga algo: você se ouve como os outros ouviriam. Use fones ou haverá eco.
+tr Bir şey söyleyin: kendinizi başkalarının duyacağı gibi duyarsınız. Kulaklık takın, yoksa yankı olur.
+uk Скажіть щось: ви чуєте себе так, як вас чули б інші. Одягніть навушники, інакше буде луна.
+kk Бірдеңе айтыңыз: өзіңізді басқалар еститіндей естисіз. Құлаққап киіңіз, әйтпесе жаңғырық болады.
+ky Бир нерсе айтыңыз: өзүңүздү башкалар уккандай угасыз. Кулакчын кийиңиз, болбосо жаңырык болот.
+
+= Invite friends
+de Freunde einladen
+es Invitar a amigos
+fr Inviter des amis
+pt Convidar amigos
+tr Arkadaşlarını davet et
+uk Запросити друзів
+kk Достарды шақыру
+ky Досторду чакыруу
+
+= Just talk
+de Sprich einfach
+es Solo habla
+fr Parlez, c’est tout
+pt É só falar
+tr Konuşmanız yeterli
+uk Просто говоріть
+kk Сөйлей беріңіз
+ky Сүйлөй бериңиз
+
+= Invite link or server address
+de Einladungslink oder Serveradresse
+es Enlace de invitación o dirección del servidor
+fr Lien d’invitation ou adresse du serveur
+pt Link de convite ou endereço do servidor
+tr Davet bağlantısı veya sunucu adresi
+uk Запрошення або адреса сервера
+kk Шақыру сілтемесі немесе сервер мекенжайы
+ky Чакыруу шилтемеси же сервердин дареги
+
+= Enter an invite link or the server address
+de Gib einen Einladungslink oder die Serveradresse ein
+es Introduce un enlace de invitación o la dirección del servidor
+fr Entrez un lien d’invitation ou l’adresse du serveur
+pt Digite um link de convite ou o endereço do servidor
+tr Davet bağlantısını veya sunucu adresini girin
+uk Вкажіть запрошення або адресу сервера
+kk Шақыру сілтемесін немесе сервер мекенжайын енгізіңіз
+ky Чакыруу шилтемесин же сервердин дарегин киргизиңиз
+
+= My key
+de Mein Schlüssel
+es Mi clave
+fr Ma clé
+pt Minha chave
+tr Anahtarım
+uk Мій ключ
+kk Менің кілтім
+ky Менин ачкычым
+
+= My key…
+de Mein Schlüssel…
+es Mi clave…
+fr Ma clé…
+pt Minha chave…
+tr Anahtarım…
+uk Мій ключ…
+kk Менің кілтім…
+ky Менин ачкычым…
+
+= Microphone and sound
+de Mikrofon und Ton
+es Micrófono y sonido
+fr Micro et son
+pt Microfone e som
+tr Mikrofon ve ses
+uk Мікрофон і звук
+kk Микрофон және дыбыс
+ky Микрофон жана үн
+
+= When I talk
+de Wenn ich spreche
+es Cuando hablo
+fr Quand je parle
+pt Quando eu falo
+tr Ben konuşurken
+uk Коли я говорю
+kk Мен сөйлегенде
+ky Мен сүйлөгөндө
+
+= Always
+de Immer
+es Siempre
+fr Toujours
+pt Sempre
+tr Her zaman
+uk Завжди
+kk Әрқашан
+ky Ар дайым
+
+= Look for updates
+de Nach Updates suchen
+es Buscar actualizaciones
+fr Rechercher les mises à jour
+pt Procurar atualizações
+tr Güncellemeleri denetle
+uk Шукати оновлення
+kk Жаңартуларды іздеу
+ky Жаңыртууларды издөө

@@ -199,6 +199,7 @@ mod tests {
     fn every_text_is_translated() {
         let code = [
             include_str!("app.rs"),
+            include_str!("start.rs"),
             include_str!("view.rs"),
             include_str!("widgets.rs"),
             include_str!("tray.rs"),

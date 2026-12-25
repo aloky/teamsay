@@ -19,6 +19,12 @@ pub struct Identity {
 }
 
 pub fn load_or_create() -> Identity {
+    if cfg!(test) {
+        return Identity {
+            key: Arc::new(ClientKey::ephemeral().expect("system randomness")),
+            problem: None,
+        };
+    }
     match from_store() {
         Ok(key) => Identity {
             key: Arc::new(key),
@@ -29,6 +35,21 @@ pub fn load_or_create() -> Identity {
             problem: Some(problem),
         },
     }
+}
+
+/// Makes `code` from another computer the key here too; the old one is gone.
+pub fn replace(code: &str) -> Option<Identity> {
+    let (key, pkcs8) = ClientKey::from_code(code)?;
+    let stored = if cfg!(test) {
+        // Tests must not touch the identity of whoever runs them.
+        Ok(())
+    } else {
+        keyring::Entry::new(SERVICE, ACCOUNT).and_then(|e| e.set_secret(&pkcs8))
+    };
+    Some(Identity {
+        key: Arc::new(key),
+        problem: stored.err().map(|e| e.to_string()),
+    })
 }
 
 fn from_store() -> Result<ClientKey, String> {

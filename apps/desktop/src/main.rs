@@ -8,6 +8,7 @@
 //!
 //! ```text
 //! teamsay [--connect ADDRESS [FINGERPRINT] [--nick NICK]] [--tray]
+//! teamsay teamsay://join/ADDRESS[/FINGERPRINT]
 //! ```
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -16,6 +17,7 @@ mod app;
 mod config;
 mod icon;
 mod identity;
+mod invite;
 mod known;
 mod lang;
 mod overlay;
@@ -24,6 +26,7 @@ mod raster;
 mod single;
 mod theme;
 mod tray;
+mod update;
 mod widgets;
 mod window;
 
@@ -54,8 +57,8 @@ enum UserEvent {
     Repaint(Duration),
     /// Network or connect result arrived.
     Wake,
-    /// Another start of TeamSay asked for the window.
-    Open,
+    /// Another start of TeamSay asked for the window, maybe with an invite link.
+    Open(Option<String>),
     Tray(tray_icon::TrayIconEvent),
     Menu(tray_icon::menu::MenuEvent),
 }
@@ -87,6 +90,8 @@ impl Shell {
             g.window.focus_window();
             return;
         }
+        self.app.hidden = false;
+        self.app.look_for_update();
         let mut attrs = WindowAttributes::default()
             .with_title(self.app.title.clone())
             .with_min_inner_size(LogicalSize::new(300.0, 440.0))
@@ -215,6 +220,7 @@ impl Shell {
     /// Applies app state to the window title and the tray; exits on request.
     fn sync(&mut self, event_loop: &ActiveEventLoop) {
         if self.app.quit {
+            // A restart opens the window again if it was open.
             self.close_window();
             event_loop.exit();
             return;
@@ -332,7 +338,13 @@ impl ApplicationHandler<UserEvent> for Shell {
                 self.request_redraw();
                 self.sync(event_loop);
             }
-            UserEvent::Open => self.open_window(event_loop),
+            UserEvent::Open(link) => {
+                if let Some(l) = link {
+                    self.app.open_invite(&l);
+                }
+                self.open_window(event_loop);
+                self.request_redraw();
+            }
             UserEvent::Tray(e) => {
                 if let Some(a) = Tray::click_action(&e) {
                     self.tray_action(a, event_loop);
@@ -434,7 +446,7 @@ fn startup_connect(args: &[String]) -> Option<(config::Bookmark, Option<String>)
 }
 
 fn main() -> anyhow::Result<()> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
     let event_loop = EventLoop::<UserEvent>::with_user_event().build()?;
     let proxy = event_loop.create_proxy();
 
@@ -459,13 +471,29 @@ fn main() -> anyhow::Result<()> {
 
     let mut app = app::App::new(wake);
     let open_proxy = Mutex::new(proxy.clone());
-    if !app.claim_single_instance(move || {
+    // A link comes from a web page: nothing that may stand beside it is obeyed.
+    let link = args.iter().find(|a| a.starts_with(invite::SCHEME)).cloned();
+    if link.is_some() {
+        args.clear();
+    }
+    let updated = args.iter().any(|a| a == update::UPDATED);
+    if !app.claim_single_instance(link.as_deref(), updated, move |link| {
         if let Ok(p) = open_proxy.lock() {
-            let _ = p.send_event(UserEvent::Open);
+            let _ = p.send_event(UserEvent::Open(link));
         }
     }) {
         // The running instance opens its window.
         return Ok(());
+    }
+    // Not while developing: links should open the installed program.
+    #[cfg(all(windows, not(debug_assertions)))]
+    platform::register_links();
+    update::clean_up();
+    if updated {
+        app.note_updated();
+    }
+    if let Some(l) = &link {
+        app.open_invite(l);
     }
     if let Some((bookmark, nick)) = startup_connect(&args) {
         app.connect_on_start(bookmark, nick);
@@ -485,5 +513,8 @@ fn main() -> anyhow::Result<()> {
         geometry: None,
     };
     event_loop.run_app(&mut shell)?;
+    if let Some(args) = shell.app.restart.take() {
+        update::restart(&args)?;
+    }
     Ok(())
 }

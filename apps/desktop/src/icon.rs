@@ -9,6 +9,7 @@ pub const COFFEE: &str = "\u{E1C2}";
 pub const CROSSHAIR: &str = "\u{E1D6}";
 pub const CROWN_SIMPLE: &str = "\u{E616}";
 pub const DICE_FIVE: &str = "\u{E1EE}";
+pub const DOWNLOAD_SIMPLE: &str = "\u{E20C}";
 pub const FILM_SLATE: &str = "\u{E8C2}";
 pub const FIRE: &str = "\u{E242}";
 pub const GAME_CONTROLLER: &str = "\u{E26E}";
@@ -18,6 +19,7 @@ pub const HARD_DRIVES: &str = "\u{E2A0}";
 pub const HEADPHONES: &str = "\u{E2A6}";
 pub const HEART: &str = "\u{E2A8}";
 pub const HOUSE: &str = "\u{E2C2}";
+pub const KEY: &str = "\u{E2D6}";
 pub const LIGHTNING: &str = "\u{E2DE}";
 pub const LOCK_SIMPLE: &str = "\u{E308}";
 pub const MICROPHONE: &str = "\u{E326}";
@@ -43,6 +45,7 @@ pub const TROPHY: &str = "\u{E67E}";
 pub const USER: &str = "\u{E4C2}";
 pub const USERS_THREE: &str = "\u{E68E}";
 pub const USER_MINUS: &str = "\u{E4CE}";
+pub const USER_PLUS: &str = "\u{E4D0}";
 pub const WRENCH: &str = "\u{E5D4}";
 
 // Drawn as strokes: Phosphor's Fill weight puts them on a filled square, so they come
