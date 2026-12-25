@@ -1,6 +1,6 @@
 # What's next
 
-Work status as of 2026-12-25. P0 is done (see ADR-0008 for measurements); P1 is in progress.
+Work status as of 2026-12-25. P0 is done (see ADR-0008 for measurements); the planned P1 stages are done.
 
 ## Done in P1
 
@@ -8,21 +8,21 @@ Work status as of 2026-12-25. P0 is done (see ADR-0008 for measurements); P1 is 
 2. **TOFU**: the first connection remembers the server certificate in `known_servers`; a changed certificate is blocked with a warning (ADR-0010).
 3. **Protocol hardening**: control protocol v3 with request ids and error codes, event revisions, snapshots, Ping/Pong (ADR-0011).
 4. **Auto-reconnect** (US-05): backoff with jitter; identity, channel and mute state are kept (ADR-0012).
+5. **Server state in SQLite**: channels and server name; create/rename/delete by administrators; first administrator by one-time token (ADR-0013).
 
-## Next P1 stages, in order
+## Next
 
-5. **Server state in SQLite**: channels and server settings in migrations; channel create/rename/delete.
-
-## Later
-
-- Server password with Argon2id (justify the new dependency in an ADR).
-- Identity export/import (backup of the keyring key).
-- Permissions and roles (the server startup warning mentions their absence).
+1. **Roles and moderation** (PRD §11, US-06): roles instead of the administrator flag, kick/ban, server-side mute, audit log.
+2. **Server password** with Argon2id (justify the new dependency in an ADR).
+3. Identity export/import (backup of the keyring key).
+4. Per-user volume, microphone test, VAD (US-04, PRD §8).
+5. Docker image, backup/restore (PRD §14).
 
 ## Waiting on manual tests
 
 - Acoustic mouth-to-ear latency: `teamsay-spike latency ADDR FP` with speakers next to the mic.
 - PTT inside a game (elevated process, fullscreen).
+- Reconnect on real networks: Wi-Fi loss, sleep/resume, change of network.
 
 ## Notes for whoever continues
 

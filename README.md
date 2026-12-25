@@ -23,8 +23,9 @@ P0 (technical spike) in progress. Done so far:
 - `apps/server` — QUIC voice relay with channels, nicknames, chat and mute/deafen state
   ([ADR-0003](docs/adr/0003-p0-relay.md)). Users sign in with an Ed25519 key kept in the
   Windows credential store and keep their id in the server's SQLite database
-  ([ADR-0009](docs/adr/0009-client-identity.md)). **No server password or permissions
-  yet**: do not expose it publicly.
+  ([ADR-0009](docs/adr/0009-client-identity.md)). Channels are stored there too and managed
+  by administrators ([ADR-0013](docs/adr/0013-channels-and-administrators.md)). **No server
+  password, roles or bans yet**: do not expose it publicly.
 - `apps/spike` — console voice client, mouth-to-ear latency test
   ([ADR-0004](docs/adr/0004-p0-audio-pipeline.md)) and voice path benchmark with virtual
   devices and network impairment ([ADR-0008](docs/adr/0008-p0-measurements.md)).
@@ -39,6 +40,16 @@ cargo run --release -p teamsay-server --example relay_probe -- 127.0.0.1:7443 <f
 ```
 
 UDP port 7443 must be reachable (firewall/NAT). New users join the first channel.
+`--channel` only fills a new server; later, administrators manage channels in the client.
+
+To become an administrator, run this next to the server and enter the token in the client
+("Я → Стать администратором…"):
+
+```sh
+cargo run --release -p teamsay-server -- admin-token --data-dir data
+cargo run --release -p teamsay-server -- admins --data-dir data           # list
+cargo run --release -p teamsay-server -- admin-revoke 1 --data-dir data   # by user id
+```
 
 ## Try the client
 
@@ -62,6 +73,9 @@ cargo run --release -p teamsay-desktop -- --connect example.org:7443 --nick Name
 The first connection to a server remembers its certificate; if it changes later, the
 client stops and warns ([ADR-0010](docs/adr/0010-server-trust-on-first-use.md)). A
 fingerprint can still be given up front to pin it from the start.
+
+After a lost connection the client reconnects by itself and returns to its channel
+([ADR-0012](docs/adr/0012-auto-reconnect.md)).
 
 Double-click a channel to join it. Push-to-talk key and devices: "Настройки → Звук".
 

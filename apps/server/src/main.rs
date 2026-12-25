@@ -1,7 +1,9 @@
-//! Team Say server CLI (PRD §14): `serve`, `fingerprint`, `version`.
+//! Team Say server CLI (PRD §14): `serve`, `fingerprint`, `admin-token`, `admins`,
+//! `admin-revoke`, `version`.
 
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use anyhow::Context;
 use clap::{Parser, Subcommand};
@@ -9,6 +11,9 @@ use teamsay_protocol::control::{MAX_CHANNEL_NAME_CHARS, MAX_SERVER_NAME_CHARS, v
 use teamsay_server::relay::{Relay, RelayConfig};
 use teamsay_server::store::Store;
 use teamsay_transport::ServerIdentity;
+
+/// With more users a full snapshot might not fit one control frame.
+const MAX_PEERS: usize = 200;
 
 #[derive(Parser)]
 #[command(name = "teamsay-server", version, about = "Team Say voice server")]
@@ -33,10 +38,11 @@ enum Command {
         /// Maximum simultaneous connections.
         #[arg(long, default_value_t = RelayConfig::default().max_peers)]
         max_peers: usize,
-        /// Server name shown to clients.
-        #[arg(long, default_value = "Team Say")]
-        server_name: String,
-        /// Channel, repeat for more; new users join the first.
+        /// Server name shown to clients; remembered for later starts.
+        #[arg(long)]
+        server_name: Option<String>,
+        /// Channel of a new server, repeat for more; new users join the first. Later
+        /// channels are managed by administrators in the client and this is ignored.
         #[arg(long = "channel", default_values_t = ["Лобби".to_string(), "AFK".to_string()])]
         channels: Vec<String>,
     },
@@ -46,6 +52,27 @@ enum Command {
         data_dir: PathBuf,
         #[arg(long = "name", default_value = "localhost")]
         names: Vec<String>,
+    },
+    /// Print a one-time token that makes a user an administrator: in the client, menu
+    /// "Я → Стать администратором". Works while the server is running.
+    AdminToken {
+        #[arg(long, default_value = "data")]
+        data_dir: PathBuf,
+        /// Minutes until the token expires.
+        #[arg(long, default_value_t = 60, value_parser = clap::value_parser!(u32).range(1..=10080))]
+        minutes: u32,
+    },
+    /// List administrators: user id and last nickname.
+    Admins {
+        #[arg(long, default_value = "data")]
+        data_dir: PathBuf,
+    },
+    /// Take administrator rights from a user, effective at once.
+    AdminRevoke {
+        /// User id, see `admins`.
+        user: u32,
+        #[arg(long, default_value = "data")]
+        data_dir: PathBuf,
     },
     /// Print the server and protocol version.
     Version,
@@ -71,6 +98,23 @@ async fn main() -> anyhow::Result<()> {
             let id = load_identity(&data_dir, names)?;
             println!("{}", id.fingerprint());
         }
+        Command::AdminToken { data_dir, minutes } => {
+            let ttl = Duration::from_secs(u64::from(minutes) * 60);
+            println!("{}", existing_store(&data_dir)?.new_admin_token(ttl)?);
+            eprintln!("Valid for {minutes} min, for one user. Keep it secret.");
+        }
+        Command::Admins { data_dir } => {
+            for (id, name) in existing_store(&data_dir)?.admins()? {
+                println!("{id}\t{name}");
+            }
+        }
+        Command::AdminRevoke { user, data_dir } => {
+            anyhow::ensure!(
+                existing_store(&data_dir)?.revoke_admin(user)?,
+                "user {user} is not an administrator"
+            );
+            println!("user {user} is no longer an administrator");
+        }
         Command::Serve {
             bind,
             data_dir,
@@ -79,8 +123,16 @@ async fn main() -> anyhow::Result<()> {
             server_name,
             channels,
         } => {
-            let server_name = validate_name(&server_name, MAX_SERVER_NAME_CHARS)
-                .context("server name must be 1-64 characters without control characters")?;
+            anyhow::ensure!(
+                (1..=MAX_PEERS).contains(&max_peers),
+                "max-peers must be 1-{MAX_PEERS}"
+            );
+            let server_name = server_name
+                .map(|n| {
+                    validate_name(&n, MAX_SERVER_NAME_CHARS)
+                        .context("server name must be 1-64 characters without control characters")
+                })
+                .transpose()?;
             let mut checked: Vec<String> = Vec::new();
             for c in &channels {
                 let name = validate_name(c, MAX_CHANNEL_NAME_CHARS).with_context(|| {
@@ -91,17 +143,19 @@ async fn main() -> anyhow::Result<()> {
             }
             let id = load_identity(&data_dir, names)?;
             let db = data_dir.join("teamsay.db");
-            let store = Store::open(&db)
+            let mut store = Store::open(&db)
                 .with_context(|| format!("cannot open database {}", db.display()))?;
+            let server_name = store
+                .server_name(server_name.as_deref())?
+                .unwrap_or_else(|| RelayConfig::default().server_name);
             let endpoint = teamsay_transport::server_endpoint(bind, &id)
                 .with_context(|| format!("cannot listen on {bind}"))?;
             tracing::warn!(
-                "no server password or permissions yet: anyone with the address and \
+                "no server password yet: anyone with the address and \
                  fingerprint can join (users are identified by their keys)"
             );
             tracing::info!(addr = %endpoint.local_addr()?, fingerprint = %id.fingerprint(), "listening");
 
-            tracing::info!(server = %server_name, channels = ?checked, "channels");
             let relay = Relay::new(
                 RelayConfig {
                     max_peers,
@@ -110,7 +164,8 @@ async fn main() -> anyhow::Result<()> {
                     ..RelayConfig::default()
                 },
                 store,
-            );
+            )?;
+            tracing::info!(server = %relay.server_name(), channels = ?relay.channel_names(), "ready");
             tokio::select! {
                 () = relay.serve(endpoint.clone()) => {}
                 res = tokio::signal::ctrl_c() => {
@@ -125,7 +180,19 @@ async fn main() -> anyhow::Result<()> {
     Ok(())
 }
 
-fn load_identity(data_dir: &std::path::Path, names: Vec<String>) -> anyhow::Result<ServerIdentity> {
+/// The database of a server that has been started before; a mistyped directory is an
+/// error rather than a new empty database.
+fn existing_store(data_dir: &Path) -> anyhow::Result<Store> {
+    let db = data_dir.join("teamsay.db");
+    anyhow::ensure!(
+        db.is_file(),
+        "no database {}: check --data-dir, or start the server once",
+        db.display()
+    );
+    Store::open(&db).with_context(|| format!("cannot open database {}", db.display()))
+}
+
+fn load_identity(data_dir: &Path, names: Vec<String>) -> anyhow::Result<ServerIdentity> {
     ServerIdentity::load_or_generate(data_dir, names)
         .with_context(|| format!("cannot load server certificate from {}", data_dir.display()))
 }

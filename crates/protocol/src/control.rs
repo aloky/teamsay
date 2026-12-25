@@ -34,13 +34,16 @@
 use crate::MAX_CONTROL_FRAME_SIZE;
 
 /// Control protocol version, sent in `Hello` and `Welcome`. 2: authentication.
-/// 3: request ids and replies, event revisions, snapshots, ping.
-pub const CONTROL_VERSION: u16 = 3;
+/// 3: request ids and replies, event revisions, snapshots, ping. 4: administrators,
+/// channel management.
+pub const CONTROL_VERSION: u16 = 4;
 /// Length prefix of a control frame.
 pub const FRAME_HEADER_LEN: usize = 4;
 
 pub const MAX_NICKNAME_CHARS: usize = 32;
 pub const MAX_CHANNEL_NAME_CHARS: usize = 40;
+/// Keeps a snapshot within one control frame.
+pub const MAX_CHANNELS: usize = 200;
 pub const MAX_SERVER_NAME_CHARS: usize = 64;
 pub const MAX_CHAT_CHARS: usize = 1000;
 
@@ -97,6 +100,18 @@ pub struct User {
     pub channel: u32,
     pub muted: bool,
     pub deafened: bool,
+    /// May manage channels.
+    pub admin: bool,
+}
+
+/// One-time administrator token. Secret: `Debug` does not show it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct AdminToken(pub String);
+
+impl std::fmt::Debug for AdminToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("AdminToken(..)")
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -161,6 +176,22 @@ pub enum Request {
     },
     /// The full state again; [`ServerMsg::Snapshot`] arrives before the reply.
     Snapshot,
+    /// Administrators only, like the next two.
+    CreateChannel {
+        name: String,
+    },
+    RenameChannel {
+        channel: u32,
+        name: String,
+    },
+    /// Its users are moved to the first remaining channel.
+    DeleteChannel {
+        channel: u32,
+    },
+    /// Become an administrator with a token from the server's command line.
+    ClaimAdmin {
+        token: AdminToken,
+    },
 }
 
 /// Why a request was not carried out.
@@ -171,6 +202,20 @@ pub enum ErrorCode {
     UnknownChannel,
     /// Chat text empty, too long or with control characters.
     InvalidText,
+    /// Administrators only.
+    Forbidden,
+    /// Channel name empty, too long or with control characters.
+    InvalidName,
+    /// Another channel has this name (ignoring case).
+    NameTaken,
+    /// A server keeps at least one channel.
+    LastChannel,
+    /// [`MAX_CHANNELS`] reached.
+    TooManyChannels,
+    /// Administrator token wrong, used or expired.
+    InvalidToken,
+    /// The server failed internally (e.g. its database).
+    ServerError,
 }
 
 /// Channels and users at a revision.
@@ -186,6 +231,20 @@ pub struct Snapshot {
 /// A change to the state in [`Snapshot`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StateEvent {
+    /// Goes to the end of the list.
+    ChannelCreated(Channel),
+    ChannelRenamed {
+        channel: u32,
+        name: String,
+    },
+    /// Its users have been moved before.
+    ChannelDeleted {
+        channel: u32,
+    },
+    UserAdmin {
+        user: u32,
+        admin: bool,
+    },
     UserJoined(User),
     UserLeft {
         user: u32,
@@ -257,6 +316,10 @@ mod tag {
     pub const AUTHENTICATE: u8 = 0x05;
     pub const GET_SNAPSHOT: u8 = 0x06;
     pub const PING: u8 = 0x07;
+    pub const CREATE_CHANNEL: u8 = 0x08;
+    pub const RENAME_CHANNEL: u8 = 0x09;
+    pub const DELETE_CHANNEL: u8 = 0x0A;
+    pub const CLAIM_ADMIN: u8 = 0x0B;
 
     pub const WELCOME: u8 = 0x81;
     pub const REFUSED: u8 = 0x82;
@@ -269,6 +332,10 @@ mod tag {
     pub const PONG: u8 = 0x89;
     pub const REPLY: u8 = 0x8A;
     pub const SNAPSHOT: u8 = 0x8B;
+    pub const CHANNEL_CREATED: u8 = 0x8C;
+    pub const CHANNEL_RENAMED: u8 = 0x8D;
+    pub const CHANNEL_DELETED: u8 = 0x8E;
+    pub const USER_ADMIN: u8 = 0x8F;
 }
 
 impl ClientMsg {
@@ -310,6 +377,27 @@ impl ClientMsg {
                 Request::Snapshot => {
                     w.u8(tag::GET_SNAPSHOT);
                     w.u32(*id);
+                }
+                Request::CreateChannel { name } => {
+                    w.u8(tag::CREATE_CHANNEL);
+                    w.u32(*id);
+                    w.str(name);
+                }
+                Request::RenameChannel { channel, name } => {
+                    w.u8(tag::RENAME_CHANNEL);
+                    w.u32(*id);
+                    w.u32(*channel);
+                    w.str(name);
+                }
+                Request::DeleteChannel { channel } => {
+                    w.u8(tag::DELETE_CHANNEL);
+                    w.u32(*id);
+                    w.u32(*channel);
+                }
+                Request::ClaimAdmin { token } => {
+                    w.u8(tag::CLAIM_ADMIN);
+                    w.u32(*id);
+                    w.str(&token.0);
                 }
             },
             Self::Ping { token } => {
@@ -353,6 +441,27 @@ impl ClientMsg {
                 id: r.u32()?,
                 request: Request::Snapshot,
             },
+            tag::CREATE_CHANNEL => Self::Request {
+                id: r.u32()?,
+                request: Request::CreateChannel { name: r.str()? },
+            },
+            tag::RENAME_CHANNEL => Self::Request {
+                id: r.u32()?,
+                request: Request::RenameChannel {
+                    channel: r.u32()?,
+                    name: r.str()?,
+                },
+            },
+            tag::DELETE_CHANNEL => Self::Request {
+                id: r.u32()?,
+                request: Request::DeleteChannel { channel: r.u32()? },
+            },
+            tag::CLAIM_ADMIN => Self::Request {
+                id: r.u32()?,
+                request: Request::ClaimAdmin {
+                    token: AdminToken(r.str()?),
+                },
+            },
             tag::PING => Self::Ping { token: r.u32()? },
             t => return Err(ControlError::UnknownTag(t)),
         };
@@ -395,6 +504,29 @@ impl ServerMsg {
                 w.bytes(nonce);
             }
             Self::Event { revision, event } => match event {
+                StateEvent::ChannelCreated(c) => {
+                    w.u8(tag::CHANNEL_CREATED);
+                    w.u64(*revision);
+                    w.u32(c.id);
+                    w.str(&c.name);
+                }
+                StateEvent::ChannelRenamed { channel, name } => {
+                    w.u8(tag::CHANNEL_RENAMED);
+                    w.u64(*revision);
+                    w.u32(*channel);
+                    w.str(name);
+                }
+                StateEvent::ChannelDeleted { channel } => {
+                    w.u8(tag::CHANNEL_DELETED);
+                    w.u64(*revision);
+                    w.u32(*channel);
+                }
+                StateEvent::UserAdmin { user, admin } => {
+                    w.u8(tag::USER_ADMIN);
+                    w.u64(*revision);
+                    w.u32(*user);
+                    w.bool(*admin);
+                }
                 StateEvent::UserJoined(u) => {
                     w.u8(tag::USER_JOINED);
                     w.u64(*revision);
@@ -437,6 +569,13 @@ impl ServerMsg {
                     Err(ErrorCode::RateLimited) => 1,
                     Err(ErrorCode::UnknownChannel) => 2,
                     Err(ErrorCode::InvalidText) => 3,
+                    Err(ErrorCode::Forbidden) => 4,
+                    Err(ErrorCode::InvalidName) => 5,
+                    Err(ErrorCode::NameTaken) => 6,
+                    Err(ErrorCode::LastChannel) => 7,
+                    Err(ErrorCode::TooManyChannels) => 8,
+                    Err(ErrorCode::InvalidToken) => 9,
+                    Err(ErrorCode::ServerError) => 10,
                 });
             }
             Self::Snapshot(s) => {
@@ -474,6 +613,31 @@ impl ServerMsg {
                 },
             },
             tag::CHALLENGE => Self::Challenge { nonce: r.array()? },
+            tag::CHANNEL_CREATED => Self::Event {
+                revision: r.u64()?,
+                event: StateEvent::ChannelCreated(Channel {
+                    id: r.u32()?,
+                    name: r.str()?,
+                }),
+            },
+            tag::CHANNEL_RENAMED => Self::Event {
+                revision: r.u64()?,
+                event: StateEvent::ChannelRenamed {
+                    channel: r.u32()?,
+                    name: r.str()?,
+                },
+            },
+            tag::CHANNEL_DELETED => Self::Event {
+                revision: r.u64()?,
+                event: StateEvent::ChannelDeleted { channel: r.u32()? },
+            },
+            tag::USER_ADMIN => Self::Event {
+                revision: r.u64()?,
+                event: StateEvent::UserAdmin {
+                    user: r.u32()?,
+                    admin: r.bool()?,
+                },
+            },
             tag::USER_JOINED => Self::Event {
                 revision: r.u64()?,
                 event: StateEvent::UserJoined(r.user()?),
@@ -509,6 +673,13 @@ impl ServerMsg {
                     1 => Err(ErrorCode::RateLimited),
                     2 => Err(ErrorCode::UnknownChannel),
                     3 => Err(ErrorCode::InvalidText),
+                    4 => Err(ErrorCode::Forbidden),
+                    5 => Err(ErrorCode::InvalidName),
+                    6 => Err(ErrorCode::NameTaken),
+                    7 => Err(ErrorCode::LastChannel),
+                    8 => Err(ErrorCode::TooManyChannels),
+                    9 => Err(ErrorCode::InvalidToken),
+                    10 => Err(ErrorCode::ServerError),
                     _ => return Err(ControlError::InvalidValue),
                 },
             },
@@ -606,6 +777,7 @@ impl Writer<'_> {
         self.u32(u.channel);
         self.bool(u.muted);
         self.bool(u.deafened);
+        self.bool(u.admin);
     }
     fn snapshot(&mut self, s: &Snapshot) {
         self.u64(s.revision);
@@ -677,6 +849,7 @@ impl Reader<'_> {
             channel: self.u32()?,
             muted: self.bool()?,
             deafened: self.bool()?,
+            admin: self.bool()?,
         })
     }
     fn snapshot(&mut self) -> Result<Snapshot, ControlError> {
@@ -726,6 +899,7 @@ mod tests {
             channel: 2,
             muted: id % 2 == 0,
             deafened: false,
+            admin: id == 3,
         }
     }
 
@@ -759,6 +933,29 @@ mod tests {
             ClientMsg::Request {
                 id: 4,
                 request: Request::Snapshot,
+            },
+            ClientMsg::Request {
+                id: 5,
+                request: Request::CreateChannel {
+                    name: "Рейд".into(),
+                },
+            },
+            ClientMsg::Request {
+                id: 6,
+                request: Request::RenameChannel {
+                    channel: 2,
+                    name: "AFK".into(),
+                },
+            },
+            ClientMsg::Request {
+                id: 7,
+                request: Request::DeleteChannel { channel: 2 },
+            },
+            ClientMsg::Request {
+                id: 8,
+                request: Request::ClaimAdmin {
+                    token: AdminToken("abc".into()),
+                },
             },
             ClientMsg::Ping { token: 5 },
         ] {
@@ -805,6 +1002,19 @@ mod tests {
             ServerMsg::Challenge { nonce: [5; 32] },
             event(StateEvent::UserJoined(user(9, "x"))),
             event(StateEvent::UserLeft { user: 9 }),
+            event(StateEvent::ChannelCreated(Channel {
+                id: 5,
+                name: "Новый".into(),
+            })),
+            event(StateEvent::ChannelRenamed {
+                channel: 5,
+                name: "Другой".into(),
+            }),
+            event(StateEvent::ChannelDeleted { channel: 5 }),
+            event(StateEvent::UserAdmin {
+                user: 9,
+                admin: true,
+            }),
             event(StateEvent::UserMoved {
                 user: 9,
                 channel: 1,
@@ -841,6 +1051,59 @@ mod tests {
             msg.encode_frame(&mut out);
             assert_eq!(ServerMsg::decode(body(&out)), Ok(msg));
         }
+    }
+
+    #[test]
+    fn every_error_code_round_trips() {
+        for code in [
+            ErrorCode::RateLimited,
+            ErrorCode::UnknownChannel,
+            ErrorCode::InvalidText,
+            ErrorCode::Forbidden,
+            ErrorCode::InvalidName,
+            ErrorCode::NameTaken,
+            ErrorCode::LastChannel,
+            ErrorCode::TooManyChannels,
+            ErrorCode::InvalidToken,
+            ErrorCode::ServerError,
+        ] {
+            let msg = ServerMsg::Reply {
+                id: 1,
+                result: Err(code),
+            };
+            let mut out = Vec::new();
+            msg.encode_frame(&mut out);
+            assert_eq!(ServerMsg::decode(body(&out)), Ok(msg));
+        }
+    }
+
+    #[test]
+    fn the_largest_snapshot_fits_a_frame() {
+        let channel = |id| Channel {
+            id,
+            name: "😀".repeat(MAX_CHANNEL_NAME_CHARS),
+        };
+        let msg = ServerMsg::Welcome {
+            version: CONTROL_VERSION,
+            user_id: 1,
+            server_name: "😀".repeat(MAX_SERVER_NAME_CHARS),
+            snapshot: Snapshot {
+                revision: 1,
+                channels: (0..MAX_CHANNELS as u32).map(channel).collect(),
+                users: (0..200)
+                    .map(|id| user(id, &"😀".repeat(MAX_NICKNAME_CHARS)))
+                    .collect(),
+            },
+        };
+        msg.encode_frame(&mut Vec::new()); // panics if too large
+    }
+
+    #[test]
+    fn debug_does_not_print_the_admin_token() {
+        let r = Request::ClaimAdmin {
+            token: AdminToken("s3cret".into()),
+        };
+        assert!(!format!("{r:?}").contains("s3cret"));
     }
 
     #[test]

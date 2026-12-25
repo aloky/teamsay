@@ -87,6 +87,21 @@ pub fn nonce() -> Result<Nonce, TransportError> {
     Ok(n)
 }
 
+/// A random one-time administrator token (128 bits, hex).
+pub fn new_token() -> Result<String, TransportError> {
+    Ok(hex(&nonce()?[..16]))
+}
+
+/// What a server stores instead of the token. A plain hash is enough: the token is
+/// random, not a password.
+pub fn token_hash(token: &str) -> [u8; 32] {
+    use aws_lc_rs::digest::{SHA256, digest};
+    digest(&SHA256, token.trim().as_bytes())
+        .as_ref()
+        .try_into()
+        .expect("SHA-256 is 32 bytes")
+}
+
 /// TLS keying material of this connection; equal on both ends, different on every
 /// other connection.
 pub fn exporter(conn: &quinn::Connection) -> Result<[u8; AUTH_EXPORTER_LEN], TransportError> {

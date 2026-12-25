@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use teamsay_protocol::control::{
-    ChatTarget, ClientMsg, ErrorCode, RefuseReason, Request, ServerMsg, StateEvent,
+    AdminToken, ChatTarget, ClientMsg, ErrorCode, RefuseReason, Request, ServerMsg, StateEvent,
 };
 use teamsay_protocol::voice::{ClientVoice, ServerVoice};
 use teamsay_server::relay::{Relay, RelayConfig};
@@ -35,9 +35,13 @@ const LOBBY: u32 = 1;
 const RAID: u32 = 2;
 
 fn start(cfg: RelayConfig) -> Server {
+    start_with(cfg, Store::open_in_memory().unwrap())
+}
+
+fn start_with(cfg: RelayConfig, store: Store) -> Server {
     let id = ServerIdentity::generate(vec!["localhost".into()]).unwrap();
     let ep = teamsay_transport::server_endpoint("127.0.0.1:0".parse().unwrap(), &id).unwrap();
-    let relay = Relay::new(cfg, Store::open_in_memory().unwrap());
+    let relay = Relay::new(cfg, store).unwrap();
     let server = Server {
         addr: ep.local_addr().unwrap(),
         pin: id.fingerprint(),
@@ -584,4 +588,114 @@ async fn revisions_have_no_gaps_and_a_snapshot_matches_them() {
     let ids: Vec<_> = snap.users.iter().map(|u| u.id).collect();
     assert_eq!(ids, [a.id(), b.id()]);
     assert_eq!((snap.users[1].channel, snap.users[1].muted), (RAID, true));
+}
+
+fn claim(token: &str) -> Request {
+    Request::ClaimAdmin {
+        token: AdminToken(token.into()),
+    }
+}
+
+#[tokio::test]
+async fn only_administrators_manage_channels() {
+    let mut store = Store::open_in_memory().unwrap();
+    let token = store.new_admin_token(Duration::from_secs(60)).unwrap();
+    let s = start_with(config(), store);
+    let mut a = join(&s, "a").await;
+    let mut b = join(&s, "b").await;
+    let create = |name: &str| Request::CreateChannel { name: name.into() };
+
+    for r in [
+        create("x"),
+        Request::RenameChannel {
+            channel: RAID,
+            name: "x".into(),
+        },
+        Request::DeleteChannel { channel: RAID },
+    ] {
+        assert_eq!(a.ask(1, r).await.1, Err(ErrorCode::Forbidden));
+    }
+    let wrong = a.ask(2, claim("wrong")).await.1;
+    assert_eq!(wrong, Err(ErrorCode::InvalidToken));
+    assert_eq!(a.ask(3, claim(&token)).await.1, Ok(()));
+    let user = a.id();
+    assert_eq!(
+        b.state().await,
+        Some(StateEvent::UserAdmin { user, admin: true })
+    );
+    let used = b.ask(4, claim(&token)).await.1;
+    assert_eq!(used, Err(ErrorCode::InvalidToken));
+
+    assert_eq!(a.ask(5, create(" Новый ")).await.1, Ok(()));
+    let Some(StateEvent::ChannelCreated(new)) = b.state().await else {
+        panic!("expected ChannelCreated");
+    };
+    assert_eq!(new.name, "Новый");
+    let taken = a.ask(6, create("новый")).await.1;
+    assert_eq!(taken, Err(ErrorCode::NameTaken));
+
+    // b sits in the channel being deleted and is moved out first.
+    assert_eq!(b.ask(7, Request::Join { channel: new.id }).await.1, Ok(()));
+    let delete = Request::DeleteChannel { channel: new.id };
+    let (events, result) = a.ask(8, delete).await;
+    assert_eq!(result, Ok(()));
+    let events: Vec<_> = events
+        .into_iter()
+        .filter_map(|m| match m {
+            ServerMsg::Event { event, .. } => Some(event),
+            _ => None,
+        })
+        .collect();
+    let moved = |channel| StateEvent::UserMoved {
+        user: b.id(),
+        channel,
+    };
+    assert_eq!(
+        events,
+        [
+            moved(new.id),
+            moved(LOBBY),
+            StateEvent::ChannelDeleted { channel: new.id }
+        ]
+    );
+    let gone = b.ask(9, Request::Join { channel: new.id }).await.1;
+    assert_eq!(gone, Err(ErrorCode::UnknownChannel));
+
+    let c = join(&s, "c").await;
+    assert_eq!(c.welcome.channels.len(), 2);
+    let flags: Vec<_> = c.welcome.users.iter().map(|u| u.admin).collect();
+    assert_eq!(flags, [true, false, false]);
+}
+
+#[tokio::test]
+async fn channels_and_administrators_survive_a_restart() {
+    let dir = std::env::temp_dir().join(format!("teamsay-relay-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("t.db");
+    let _ = std::fs::remove_file(&path);
+    let key = ClientKey::ephemeral().unwrap();
+    {
+        let s = start_with(config(), Store::open(&path).unwrap());
+        // As the command line does: a second connection to the live database.
+        let token = Store::open(&path)
+            .unwrap()
+            .new_admin_token(Duration::from_secs(60))
+            .unwrap();
+        let mut a = join_as(&s, "a", &key).await;
+        assert_eq!(a.ask(1, claim(&token)).await.1, Ok(()));
+        let (channel, name) = (RAID, "Босс".to_owned());
+        let rename = Request::RenameChannel { channel, name };
+        assert_eq!(a.ask(2, rename).await.1, Ok(()));
+        let delete = Request::DeleteChannel { channel: LOBBY };
+        assert_eq!(a.ask(3, delete).await.1, Ok(()));
+    }
+    // The configured channels do not come back.
+    let s = start_with(config(), Store::open(&path).unwrap());
+    let a = join_as(&s, "a", &key).await;
+    let names: Vec<_> = a.welcome.channels.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["Босс"]);
+    assert_eq!(
+        (a.welcome.users[0].admin, a.welcome.users[0].channel),
+        (true, RAID)
+    );
 }

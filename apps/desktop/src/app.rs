@@ -13,7 +13,8 @@ use egui::{
 };
 use egui_phosphor::fill as icon;
 use teamsay_protocol::control::{
-    Channel, ChatTarget, ErrorCode, Request, StateEvent, User, validate_chat, validate_nickname,
+    AdminToken, Channel, ChatTarget, ErrorCode, MAX_CHANNEL_NAME_CHARS, Request, StateEvent, User,
+    validate_chat, validate_name, validate_nickname,
 };
 use teamsay_session::audio::{Audio, AudioSettings, Shared};
 use teamsay_session::link::{Event, Link, Replaced, RequestError, Wake, server_key};
@@ -74,6 +75,11 @@ struct Online {
 }
 
 impl Online {
+    /// Whether to offer channel management; the server checks again.
+    fn admin(&self) -> bool {
+        self.reconnecting.is_none() && self.users.get(&self.me).is_some_and(|u| u.admin)
+    }
+
     fn my_channel(&self) -> u32 {
         self.users.get(&self.me).map_or(0, |u| u.channel)
     }
@@ -144,6 +150,15 @@ struct SettingsForm {
     outputs: Vec<String>,
 }
 
+/// A window about one administrative action.
+#[derive(Clone)]
+enum AdminDialog {
+    Create { name: String },
+    Rename { channel: u32, name: String },
+    Delete { channel: u32, name: String },
+    Claim { token: String },
+}
+
 /// Something the user asked for; applied after drawing to keep borrows simple.
 enum Action {
     OpenConnect,
@@ -157,6 +172,7 @@ enum Action {
     Join(u32),
     Select(Selected),
     SendChat,
+    OpenAdmin(AdminDialog),
 }
 
 pub struct App {
@@ -181,6 +197,7 @@ pub struct App {
     identity: Option<crate::identity::Identity>,
     known: KnownServers,
     cert_changed: Option<CertChanged>,
+    admin_dialog: Option<AdminDialog>,
 }
 
 impl App {
@@ -216,6 +233,7 @@ impl App {
             identity: None,
             known: KnownServers::load(),
             cert_changed: None,
+            admin_dialog: None,
         }
     }
 
@@ -384,6 +402,7 @@ impl App {
     }
 
     fn disconnect(&mut self, log: bool) {
+        self.admin_dialog = None;
         let was = std::mem::replace(&mut self.conn, Conn::Idle);
         if let Conn::Online(o) = was {
             let o = *o;
@@ -562,6 +581,37 @@ impl App {
             return;
         };
         let text = match e {
+            StateEvent::ChannelCreated(c) => {
+                let t = format!("Создан канал «{}»", c.name);
+                o.channels.push(c);
+                t
+            }
+            StateEvent::ChannelRenamed { channel, name } => {
+                let t = format!("Канал «{}» теперь «{name}»", o.channel_name(channel));
+                if let Some(c) = o.channels.iter_mut().find(|c| c.id == channel) {
+                    c.name = name;
+                }
+                t
+            }
+            StateEvent::ChannelDeleted { channel } => {
+                let t = format!("Канал «{}» удалён", o.channel_name(channel));
+                o.channels.retain(|c| c.id != channel);
+                if self.selected == Selected::Channel(channel) {
+                    self.selected = Selected::Server;
+                }
+                t
+            }
+            StateEvent::UserAdmin { user, admin } => {
+                if let Some(u) = o.users.get_mut(&user) {
+                    u.admin = admin;
+                }
+                match (user == o.me, admin) {
+                    (true, true) => "Вы стали администратором сервера".into(),
+                    (true, false) => "Вы больше не администратор сервера".into(),
+                    (false, true) => format!("{} — теперь администратор", o.nick(user)),
+                    (false, false) => format!("{} — больше не администратор", o.nick(user)),
+                }
+            }
             StateEvent::UserJoined(u) => {
                 let t = format!("{} подключился", u.nickname);
                 o.users.insert(u.id, u);
@@ -658,6 +708,7 @@ impl App {
                     }
                 }
                 Action::Select(s) => self.selected = s,
+                Action::OpenAdmin(d) => self.admin_dialog = Some(d),
                 Action::SendChat => {
                     let target = match self.tab {
                         Tab::Server => ChatTarget::Server,
@@ -772,6 +823,10 @@ fn request_error(request: &Request, error: RequestError) -> String {
         Request::SetState { .. } => "Сервер не принял состояние микрофона и звука",
         Request::Chat { .. } => "Сообщение не отправлено",
         Request::Snapshot => "Не удалось обновить список пользователей",
+        Request::CreateChannel { .. } => "Канал не создан",
+        Request::RenameChannel { .. } => "Канал не переименован",
+        Request::DeleteChannel { .. } => "Канал не удалён",
+        Request::ClaimAdmin { .. } => "Права администратора не получены",
     };
     let RequestError::Refused(code) = error else {
         return format!("{what}: нет связи с сервером");
@@ -780,6 +835,13 @@ fn request_error(request: &Request, error: RequestError) -> String {
         ErrorCode::RateLimited => "слишком много запросов, повторите через секунду",
         ErrorCode::UnknownChannel => "такого канала нет",
         ErrorCode::InvalidText => "недопустимый текст",
+        ErrorCode::Forbidden => "нужны права администратора",
+        ErrorCode::InvalidName => "недопустимое название",
+        ErrorCode::NameTaken => "канал с таким названием уже есть",
+        ErrorCode::LastChannel => "это последний канал",
+        ErrorCode::TooManyChannels => "на сервере слишком много каналов",
+        ErrorCode::InvalidToken => "токен неверный, уже использован или истёк",
+        ErrorCode::ServerError => "внутренняя ошибка сервера",
     };
     format!("{what}: {why}")
 }
@@ -831,6 +893,7 @@ impl App {
         self.connect_dialog(ui.ctx(), root);
         self.settings_dialog(ui.ctx(), root);
         self.cert_changed_dialog(ui.ctx(), root);
+        self.admin_dialog(ui.ctx(), root);
         self.run_actions();
     }
 }
@@ -839,6 +902,9 @@ impl App {
     fn menu_bar(&mut self, ui: &mut Ui) {
         let online = self.online().is_some();
         let bookmarks = self.cfg.bookmarks.clone();
+        let can_claim = self
+            .online()
+            .is_some_and(|o| o.reconnecting.is_none() && !o.admin());
         let (muted, deafened) = (self.cfg.muted, self.cfg.deafened);
         let mut act = Vec::new();
         Panel::top("menu")
@@ -894,6 +960,15 @@ impl App {
                         };
                         if ui.button(d).clicked() {
                             act.push(Action::ToggleDeafen);
+                        }
+                        ui.separator();
+                        if ui
+                            .add_enabled(can_claim, Button::new("Стать администратором…"))
+                            .clicked()
+                        {
+                            act.push(Action::OpenAdmin(AdminDialog::Claim {
+                                token: String::new(),
+                            }));
                         }
                     });
                     ui.menu_button("Настройки", |ui| {
@@ -1195,10 +1270,12 @@ impl App {
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui.set_min_height(ui.available_height());
-                        match self.online() {
-                            None => self.info_offline(ui),
-                            Some(o) => self.info_online(ui, o, &mut act),
-                        }
+                        ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                            match self.online() {
+                                None => self.info_offline(ui),
+                                Some(o) => self.info_online(ui, o, &mut act),
+                            }
+                        });
                     });
             });
         self.actions.extend(act);
@@ -1239,6 +1316,15 @@ impl App {
                         .font(bold(22.0))
                         .color(c::TEXT_STRONG),
                 );
+                if o.admin() {
+                    ui.add_space(8.0);
+                    if widgets::primary_button(ui, icon::PLUS, "Создать канал…").clicked()
+                    {
+                        act.push(Action::OpenAdmin(AdminDialog::Create {
+                            name: String::new(),
+                        }));
+                    }
+                }
                 ui.add_space(8.0);
                 kv(ui, "Адрес", &o.address);
                 kv(
@@ -1247,7 +1333,11 @@ impl App {
                     &format!("{} мс", o.link.conn().rtt().as_millis()),
                 );
                 if let Some(rtt) = o.link.control_rtt() {
-                    kv(ui, "Отклик", &format!("{} мс", rtt.as_millis()));
+                    let text = match rtt.as_millis() {
+                        0 => "<1 мс".to_owned(),
+                        ms => format!("{ms} мс"),
+                    };
+                    kv(ui, "Отклик", &text);
                 }
                 kv(ui, "В сети", &o.users.len().to_string());
                 kv(ui, "Каналов", &o.channels.len().to_string());
@@ -1287,6 +1377,10 @@ impl App {
                 {
                     act.push(Action::Join(id));
                 }
+                if o.admin() {
+                    ui.add_space(8.0);
+                    channel_admin_buttons(ui, o, id, act);
+                }
             }
             Selected::User(id) => {
                 let Some(u) = o.users.get(&id) else {
@@ -1302,6 +1396,9 @@ impl App {
                 );
                 if id == o.me {
                     ui.label(secondary("это вы"));
+                }
+                if u.admin {
+                    ui.label(secondary("администратор"));
                 }
                 ui.add_space(8.0);
                 kv(ui, "Канал", o.channel_name(u.channel));
@@ -1421,6 +1518,16 @@ impl App {
         if r.clicked() {
             act.push(Action::Select(Selected::Server));
         }
+        if o.admin() {
+            r.context_menu(|ui| {
+                if ui.button("Создать канал…").clicked() {
+                    act.push(Action::OpenAdmin(AdminDialog::Create {
+                        name: String::new(),
+                    }));
+                    ui.close();
+                }
+            });
+        }
         let mine = o.my_channel();
         for ch in &o.channels {
             let users: Vec<&User> = o.users.values().filter(|u| u.channel == ch.id).collect();
@@ -1455,6 +1562,10 @@ impl App {
                         act.push(Action::Join(ch.id));
                         ui.close();
                     }
+                    if o.admin() {
+                        ui.separator();
+                        channel_admin_buttons(ui, o, ch.id, act);
+                    }
                 });
             for u in users {
                 let talking = self.speaking(o, u);
@@ -1468,6 +1579,10 @@ impl App {
                         ui.label(secondary("(вы)"));
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if u.admin {
+                            ui.label(glyph(icon::CROWN_SIMPLE, 14.0, c::ORANGE))
+                                .on_hover_text("Администратор");
+                        }
                         if u.deafened {
                             ui.label(glyph(icon::SPEAKER_SLASH, 14.0, c::RED));
                         }
@@ -1574,6 +1689,84 @@ impl App {
         }
         self.save_config();
         self.actions.push(Action::Connect(b));
+    }
+
+    fn admin_dialog(&mut self, ctx: &egui::Context, root: egui::Id) {
+        let Some(d) = &mut self.admin_dialog else {
+            return;
+        };
+        let mut submit = false;
+        let mut cancel = false;
+        let r = Modal::new(root.with("admin")).show(ctx, |ui| {
+            ui.set_width(380.0);
+            let (heading, button) = match d {
+                AdminDialog::Create { .. } => ("Новый канал", "Создать"),
+                AdminDialog::Rename { .. } => ("Переименовать канал", "Сохранить"),
+                AdminDialog::Delete { .. } => ("Удалить канал", "Удалить"),
+                AdminDialog::Claim { .. } => ("Стать администратором", "Подтвердить"),
+            };
+            ui.label(
+                RichText::new(heading)
+                    .font(bold(22.0))
+                    .color(c::TEXT_STRONG),
+            );
+            ui.add_space(10.0);
+            match d {
+                AdminDialog::Create { name } | AdminDialog::Rename { name, .. } => {
+                    field(ui, "Название", name, "до 40 символов");
+                }
+                AdminDialog::Delete { name, .. } => {
+                    ui.label(format!(
+                        "Удалить канал «{name}»? Его участники перейдут в первый канал."
+                    ));
+                }
+                AdminDialog::Claim { token } => {
+                    field(ui, "Одноразовый токен", token, "32 символа");
+                    ui.label(secondary(
+                        "Токен выдаёт владелец сервера: teamsay-server admin-token",
+                    ));
+                }
+            }
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                ui.allocate_ui(egui::vec2(180.0, 40.0), |ui| {
+                    submit = widgets::primary_button(ui, icon::CHECK, button).clicked();
+                });
+                cancel = ui.button("Отмена").clicked();
+            });
+            // Deleting needs a click.
+            if !matches!(d, AdminDialog::Delete { .. }) && ui.input(|i| i.key_pressed(Key::Enter)) {
+                submit = true;
+            }
+        });
+        if r.should_close() || cancel {
+            self.admin_dialog = None;
+            return;
+        }
+        if !submit {
+            return;
+        }
+        let request = match d.clone() {
+            AdminDialog::Create { name } => validate_name(&name, MAX_CHANNEL_NAME_CHARS)
+                .map(|name| Request::CreateChannel { name }),
+            AdminDialog::Rename { channel, name } => validate_name(&name, MAX_CHANNEL_NAME_CHARS)
+                .map(|name| Request::RenameChannel { channel, name }),
+            AdminDialog::Delete { channel, .. } => Some(Request::DeleteChannel { channel }),
+            AdminDialog::Claim { token } => {
+                let token = token.trim().to_owned();
+                (!token.is_empty()).then_some(Request::ClaimAdmin {
+                    token: AdminToken(token),
+                })
+            }
+        };
+        // Not valid yet: the window stays open.
+        let Some(request) = request else {
+            return;
+        };
+        self.admin_dialog = None;
+        if let Some(o) = self.online() {
+            o.link.send(request);
+        }
     }
 
     /// Blocks the connection and explains; only an explicit choice trusts the new
@@ -1738,6 +1931,22 @@ impl App {
                 self.restart_audio();
             }
         }
+    }
+}
+
+fn channel_admin_buttons(ui: &mut Ui, o: &Online, channel: u32, act: &mut Vec<Action>) {
+    let name = o.channel_name(channel).to_owned();
+    if ui.button("Переименовать…").clicked() {
+        act.push(Action::OpenAdmin(AdminDialog::Rename {
+            channel,
+            name: name.clone(),
+        }));
+        ui.close();
+    }
+    let last = o.channels.len() == 1;
+    if ui.add_enabled(!last, Button::new("Удалить…")).clicked() {
+        act.push(Action::OpenAdmin(AdminDialog::Delete { channel, name }));
+        ui.close();
     }
 }
 

@@ -20,7 +20,7 @@ fn relay() -> Arc<Relay> {
         channels: vec!["Лобби".into(), "Рейд".into()],
         ..RelayConfig::default()
     };
-    Relay::new(cfg, Store::open_in_memory().unwrap())
+    Relay::new(cfg, Store::open_in_memory().unwrap()).unwrap()
 }
 
 fn key() -> Arc<ClientKey> {

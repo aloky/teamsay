@@ -11,7 +11,7 @@ publish.workspace = true
 [dependencies]
 teamsay-protocol.workspace = true
 teamsay-transport.workspace = true
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "time"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "sync", "time"] }
 # Quinn datagrams are `Bytes`; one encoded packet is shared by all recipients.
 bytes = "1"
 clap = { version = "4", features = ["derive"] }

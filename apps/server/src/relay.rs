@@ -17,7 +17,8 @@
 //! not deafened. Voice from muted users and from connections without `Welcome` is
 //! dropped.
 //!
-//! Not yet: permissions, server password, persistent channels (PRD §10–12).
+//! Channels live in the database; administrators change them with requests
+//! (ADR-0013). Not yet: roles, bans, server password (PRD §10–12).
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -34,7 +35,7 @@ use teamsay_transport::auth;
 use teamsay_transport::control::{read_frame, write_frames};
 use teamsay_transport::quinn::{Connection, Endpoint, Incoming, RecvStream, SendStream};
 
-use crate::store::Store;
+use crate::store::{Login, Store, StoreError};
 
 /// Time a new connection has to open the control stream and authenticate.
 pub const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
@@ -54,7 +55,8 @@ pub struct RelayConfig {
     /// Requests accepted per user per second; the rest get `RateLimited`.
     pub max_control_per_sec: u32,
     pub server_name: String,
-    /// Channel names in display order; ids are 1, 2, ... New users join the first.
+    /// Channels of a new server, in display order. Ignored once the database has any.
+    /// New users join the first.
     pub channels: Vec<String>,
 }
 
@@ -92,6 +94,8 @@ impl Member {
 /// client sees the same events in the same order.
 #[derive(Default)]
 struct Members {
+    /// In display order, never empty.
+    channels: Vec<Channel>,
     by_id: HashMap<u32, Member>,
     /// Revision of the last state event.
     revision: u64,
@@ -110,12 +114,12 @@ impl Members {
         }
     }
 
-    fn snapshot(&self, channels: &[Channel]) -> Snapshot {
+    fn snapshot(&self) -> Snapshot {
         let mut users: Vec<User> = self.by_id.values().map(|m| m.user.clone()).collect();
         users.sort_by_key(|u| u.id);
         Snapshot {
             revision: self.revision,
-            channels: channels.to_vec(),
+            channels: self.channels.clone(),
             users,
         }
     }
@@ -123,40 +127,46 @@ impl Members {
 
 pub struct Relay {
     cfg: RelayConfig,
-    channels: Vec<Channel>,
     members: RwLock<Members>,
     /// Connections accepted or in handshake; bounds work before a user is registered.
     active: AtomicUsize,
     next_session: AtomicU64,
     store: Arc<Mutex<Store>>,
+    /// One administrative change at a time, so that the database and `members` change
+    /// in the same order.
+    admin: tokio::sync::Mutex<()>,
 }
 
 impl Relay {
     /// Panics if `cfg.channels` is empty.
-    pub fn new(cfg: RelayConfig, store: Store) -> Arc<Self> {
+    pub fn new(cfg: RelayConfig, mut store: Store) -> Result<Arc<Self>, StoreError> {
         assert!(!cfg.channels.is_empty(), "at least one channel");
-        let channels = cfg
-            .channels
-            .iter()
-            .zip(1..)
-            .map(|(name, id)| Channel {
-                id,
-                name: name.clone(),
-            })
-            .collect();
-        Arc::new(Self {
+        let members = Members {
+            channels: store.channels_or_init(&cfg.channels)?,
+            ..Members::default()
+        };
+        Ok(Arc::new(Self {
             cfg,
-            channels,
-            members: RwLock::new(Members::default()),
+            members: RwLock::new(members),
             active: AtomicUsize::new(0),
             next_session: AtomicU64::new(1),
             store: Arc::new(Mutex::new(store)),
-        })
+            admin: tokio::sync::Mutex::new(()),
+        }))
     }
 
     /// Registered users, i.e. connections past `Welcome`.
     pub fn peer_count(&self) -> usize {
         self.members.read().expect("members lock").by_id.len()
+    }
+
+    pub fn server_name(&self) -> &str {
+        &self.cfg.server_name
+    }
+
+    pub fn channel_names(&self) -> Vec<String> {
+        let members = self.members.read().expect("members lock");
+        members.channels.iter().map(|c| c.name.clone()).collect()
     }
 
     /// Accepts connections until the endpoint is closed.
@@ -176,7 +186,7 @@ impl Relay {
         }
     }
 
-    async fn handle(&self, incoming: Incoming) {
+    async fn handle(self: &Arc<Self>, incoming: Incoming) {
         let remote = incoming.remote_address();
         let conn = match teamsay_transport::accept(incoming).await {
             Ok(c) => c,
@@ -202,10 +212,10 @@ impl Relay {
                 .lock()
                 .expect("store lock")
                 .login(&key, &nickname)
-                .map(|id| (id, nickname))
+                .map(|login| (login, nickname))
         })
         .await;
-        let (id, nickname) = match login {
+        let (login, nickname) = match login {
             Ok(Ok(v)) => v,
             Ok(Err(e)) => {
                 tracing::error!(%remote, error = %e, "login failed");
@@ -219,7 +229,7 @@ impl Relay {
             }
         };
         let session = self.next_session.fetch_add(1, Ordering::Relaxed);
-        let (id, rx) = match self.register(&conn, id, session, &nickname) {
+        let (id, rx) = match self.register(&conn, login, session, &nickname) {
             Ok(v) => v,
             Err(reason) => {
                 tracing::info!(%remote, %nickname, ?reason, "refused");
@@ -312,7 +322,7 @@ impl Relay {
     fn register(
         &self,
         conn: &Connection,
-        id: u32,
+        Login { id, admin }: Login,
         session: u64,
         nickname: &str,
     ) -> Result<(u32, tokio::sync::mpsc::Receiver<Bytes>), RefuseReason> {
@@ -339,9 +349,10 @@ impl Relay {
         let user = User {
             id,
             nickname: nickname.to_owned(),
-            channel: self.channels[0].id,
+            channel: members.channels[0].id,
             muted: false,
             deafened: false,
+            admin,
         };
         let (tx, rx) = tokio::sync::mpsc::channel(CONTROL_QUEUE);
         // Announced before the user is in the map: its own join is in the snapshot.
@@ -359,7 +370,7 @@ impl Relay {
             version: CONTROL_VERSION,
             user_id: id,
             server_name: self.cfg.server_name.clone(),
-            snapshot: members.snapshot(&self.channels),
+            snapshot: members.snapshot(),
         });
         tx.try_send(welcome).expect("fresh queue has room");
         Ok((id, rx))
@@ -375,7 +386,12 @@ impl Relay {
     }
 
     /// Handles control messages until the stream ends; returns why.
-    async fn control_loop(&self, id: u32, session: u64, recv: &mut RecvStream) -> String {
+    async fn control_loop(
+        self: &Arc<Self>,
+        id: u32,
+        session: u64,
+        recv: &mut RecvStream,
+    ) -> String {
         let mut limiter = RateLimiter::new(self.cfg.max_control_per_sec);
         let mut pings = RateLimiter::new(MAX_PINGS_PER_SEC);
         let mut body = Vec::new();
@@ -398,11 +414,18 @@ impl Relay {
                     id: request_id,
                     request,
                 }) => {
-                    let result = if limiter.allow(Instant::now()) {
-                        self.apply(id, session, request)
-                    } else {
+                    let result = if !limiter.allow(Instant::now()) {
                         tracing::debug!(user = id, "control rate limited, refusing request");
                         Err(ErrorCode::RateLimited)
+                    } else if is_administrative(&request) {
+                        // Its own task: if the user disconnects now, a change already
+                        // in the database must still reach `members`.
+                        let relay = Arc::clone(self);
+                        tokio::spawn(async move { relay.administer(id, session, request).await })
+                            .await
+                            .unwrap_or(Err(ErrorCode::ServerError))
+                    } else {
+                        self.apply(id, session, request)
                     };
                     let reply = ServerMsg::Reply {
                         id: request_id,
@@ -426,13 +449,15 @@ impl Relay {
     /// Carries out a request. One that changes nothing is a success without an event.
     fn apply(&self, id: u32, session: u64, request: Request) -> Result<(), ErrorCode> {
         let mut members = self.members.write().expect("members lock");
+        let known = matches!(&request, Request::Join { channel }
+            if members.channels.iter().any(|c| c.id == *channel));
         let Some(me) = members.by_id.get_mut(&id).filter(|m| m.session == session) else {
             // Replaced by a newer session: this one is closed, nobody reads the reply.
             return Ok(());
         };
         match request {
             Request::Join { channel } => {
-                if !self.channels.iter().any(|c| c.id == channel) {
+                if !known {
                     return Err(ErrorCode::UnknownChannel);
                 }
                 if channel != me.user.channel {
@@ -467,12 +492,109 @@ impl Relay {
                 }
             }
             Request::Snapshot => {
-                let f = frame(&ServerMsg::Snapshot(members.snapshot(&self.channels)));
+                let f = frame(&ServerMsg::Snapshot(members.snapshot()));
                 if let Some(m) = members.by_id.get(&id) {
                     m.send(&f);
                 }
             }
+            Request::CreateChannel { .. }
+            | Request::RenameChannel { .. }
+            | Request::DeleteChannel { .. }
+            | Request::ClaimAdmin { .. } => unreachable!("see administer"),
         }
+        Ok(())
+    }
+
+    /// Carries out a channel or administrator request: database first, then the
+    /// state everyone sees.
+    async fn administer(&self, id: u32, session: u64, request: Request) -> Result<(), ErrorCode> {
+        let _one_at_a_time = self.admin.lock().await;
+        let current = {
+            let members = self.members.read().expect("members lock");
+            members.by_id.get(&id).is_some_and(|m| m.session == session)
+        };
+        if !current {
+            return Ok(());
+        }
+        let store = Arc::clone(&self.store);
+        let done = tokio::task::spawn_blocking(move || {
+            let mut store = store.lock().expect("store lock");
+            Ok(match request {
+                Request::CreateChannel { name } => {
+                    StateEvent::ChannelCreated(store.create_channel(id, &name)?)
+                }
+                Request::RenameChannel { channel, name } => {
+                    let c = store.rename_channel(id, channel, &name)?;
+                    StateEvent::ChannelRenamed {
+                        channel: c.id,
+                        name: c.name,
+                    }
+                }
+                Request::DeleteChannel { channel } => {
+                    store.delete_channel(id, channel)?;
+                    StateEvent::ChannelDeleted { channel }
+                }
+                Request::ClaimAdmin { token } => {
+                    store.claim_admin(id, &token.0)?;
+                    StateEvent::UserAdmin {
+                        user: id,
+                        admin: true,
+                    }
+                }
+                _ => unreachable!("not administrative"),
+            })
+        })
+        .await;
+        let event = match done {
+            Ok(Ok(event)) => event,
+            Ok(Err(StoreError::Refused(code))) => {
+                tracing::info!(user = id, ?code, "administrative request refused");
+                return Err(code);
+            }
+            Ok(Err(e)) => {
+                tracing::error!(user = id, error = %e, "administrative request failed");
+                return Err(ErrorCode::ServerError);
+            }
+            Err(e) => {
+                tracing::error!(user = id, error = %e, "administrative task failed");
+                return Err(ErrorCode::ServerError);
+            }
+        };
+        tracing::info!(user = id, ?event, "administrative change");
+
+        let mut members = self.members.write().expect("members lock");
+        match &event {
+            StateEvent::ChannelCreated(c) => members.channels.push(c.clone()),
+            StateEvent::ChannelRenamed { channel, name } => {
+                if let Some(c) = members.channels.iter_mut().find(|c| c.id == *channel) {
+                    c.name.clone_from(name);
+                }
+            }
+            StateEvent::ChannelDeleted { channel } => {
+                members.channels.retain(|c| c.id != *channel);
+                let refuge = members.channels[0].id;
+                let mut moved = Vec::new();
+                for (&user, m) in &mut members.by_id {
+                    if m.user.channel == *channel {
+                        m.user.channel = refuge;
+                        moved.push(user);
+                    }
+                }
+                for user in moved {
+                    members.announce(StateEvent::UserMoved {
+                        user,
+                        channel: refuge,
+                    });
+                }
+            }
+            StateEvent::UserAdmin { user, admin } => {
+                if let Some(m) = members.by_id.get_mut(user) {
+                    m.user.admin = *admin;
+                }
+            }
+            _ => {}
+        }
+        members.announce(event);
         Ok(())
     }
 
@@ -523,6 +645,19 @@ impl Relay {
                 tracing::trace!(user = id, error = %e, "datagram not sent");
             }
         }
+    }
+}
+
+fn is_administrative(r: &Request) -> bool {
+    match r {
+        Request::CreateChannel { .. }
+        | Request::RenameChannel { .. }
+        | Request::DeleteChannel { .. }
+        | Request::ClaimAdmin { .. } => true,
+        Request::Join { .. }
+        | Request::SetState { .. }
+        | Request::Chat { .. }
+        | Request::Snapshot => false,
     }
 }
 
