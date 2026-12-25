@@ -1,0 +1,19 @@
+[Unit]
+Description=TeamSay voice server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=teamsay
+StateDirectory=teamsay
+StateDirectoryMode=0700
+ExecStart=/usr/local/bin/teamsay-server serve --data-dir /var/lib/teamsay
+KillSignal=SIGINT
+Restart=on-failure
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target
