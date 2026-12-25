@@ -6,14 +6,13 @@
 </p>
 
 <p align="center">
-  <strong>Voice chat that runs on your own server, written in Rust.</strong><br>
-  A client for Windows and macOS, a server for Linux and Windows. No Electron.
+  Voice chat that runs on your own server. A client for Windows and macOS, a server for Linux and Windows. Built in Rust.
 </p>
 
 <p align="center">
   <a href="https://github.com/aloky/teamsay/actions/workflows/build.yml"><img src="https://github.com/aloky/teamsay/actions/workflows/build.yml/badge.svg?branch=main" alt="Build"></a>
   <a href="https://github.com/aloky/teamsay/releases/latest"><img src="https://img.shields.io/github/v/release/aloky/teamsay" alt="Latest release"></a>
-  <a href="https://www.rust-lang.org"><img src="https://img.shields.io/badge/written%20in-Rust-ff6a00?logo=rust&logoColor=white" alt="Written in Rust"></a>
+  <a href="https://www.rust-lang.org"><img src="https://img.shields.io/badge/built%20in-Rust-ff6a00?logo=rust&logoColor=white" alt="Built in Rust"></a>
   <a href="#license"><img src="https://img.shields.io/badge/license-MIT%20%7C%20Apache--2.0-blue" alt="MIT or Apache-2.0"></a>
 </p>
 
@@ -25,7 +24,6 @@
 
 ## Features
 
-- **Rust from end to end.** The app and the server, with no Electron, no browser inside and no graphics driver: the app draws its own window. Unsafe code is forbidden everywhere except one file that talks to the operating system.
 - **Channels and chat.** Only people in the same channel hear you. Write to the channel or to the whole server. Icons, limits, passwords and an AFK channel for those who are away.
 - **Push-to-talk in the background.** It works while a game is open. An open microphone works too.
 - **Little memory.** 3 to 6 MB on Windows, 1.5 MB in the tray while you stay connected. See the [comparison](#memory-compared). One 11 MB file, no installer.
