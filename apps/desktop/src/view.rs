@@ -12,7 +12,9 @@ use egui::{
 };
 
 use super::*;
+use crate::config::{Corner, OverlayMode};
 use crate::icon;
+use crate::invite::Invite;
 use crate::lang::Lang;
 use crate::theme::{c, regular, semibold, size};
 use crate::widgets::{
@@ -63,7 +65,12 @@ impl App {
         self.cert_changed_dialog(ui);
         self.list_dialog(ui);
         self.admin_dialog(ui);
+        self.invite_dialog(ui);
+        self.key_dialog(ui);
         self.run_actions();
+        if let Some(text) = self.clipboard.take() {
+            ui.ctx().copy_text(text);
+        }
         self.window_edges(ui);
     }
 
@@ -191,12 +198,7 @@ impl App {
                 ui.add_space(4.0);
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if round_button(ui, icon::DOTS_THREE, HEADER_BUTTON, Tone::Bare)
-                    .on_hover_text(tr("Menu", "Меню"))
-                    .clicked()
-                {
-                    act.push(Action::Open(Sheet::Main));
-                }
+                self.menu_button(ui, act);
                 if round_button(ui, icon::SIGN_OUT, HEADER_BUTTON, Tone::Bare)
                     .on_hover_text(tr("Disconnect", "Отключиться"))
                     .clicked()
@@ -221,6 +223,16 @@ impl App {
                 });
             });
         });
+    }
+
+    fn menu_button(&self, ui: &mut Ui, act: &mut Vec<Action>) {
+        let r = round_button(ui, icon::DOTS_THREE, HEADER_BUTTON, Tone::Bare);
+        if self.update_waits() {
+            widgets::news_dot(ui, r.rect.right_top() + vec2(-7.0, 9.0));
+        }
+        if r.on_hover_text(tr("Menu", "Меню")).clicked() {
+            act.push(Action::Open(Sheet::Main));
+        }
     }
 
     /// The rooms: the one we are in is open, the others are doors to it.
@@ -274,6 +286,13 @@ impl App {
                 act.push(Action::Join(ch.id));
             } else if r.secondary_clicked() {
                 act.push(Action::Open(Sheet::Channel(ch.id)));
+            }
+        }
+        if o.users.len() == 1 && o.reconnecting.is_none() {
+            ui.add_space(6.0);
+            if primary_button(ui, tr("Invite friends", "Пригласить друзей")).clicked()
+            {
+                act.push(Action::CopyInvite);
             }
         }
     }
@@ -387,7 +406,12 @@ impl App {
         } else if talking {
             (c::ACCENT, tr("Talking", "Вы говорите").to_owned())
         } else if self.cfg.ptt.is_empty() {
-            (grey, tr("Microphone on", "Микрофон включён").to_owned())
+            let text = if self.cfg.voice {
+                tr("Just talk", "Просто говорите")
+            } else {
+                tr("Microphone on", "Микрофон включён")
+            };
+            (grey, text.to_owned())
         } else {
             (
                 grey,
@@ -628,12 +652,7 @@ impl App {
                 self.connect.error = None;
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if round_button(ui, icon::DOTS_THREE, HEADER_BUTTON, Tone::Bare)
-                    .on_hover_text(tr("Menu", "Меню"))
-                    .clicked()
-                {
-                    act.push(Action::Open(Sheet::Main));
-                }
+                self.menu_button(ui, act);
             });
         });
         page(ui, |ui| {
@@ -665,6 +684,7 @@ impl App {
             } else {
                 self.saved_servers(ui, act);
             }
+            self.update_row(ui, act);
         });
     }
 
@@ -699,35 +719,34 @@ impl App {
         let f = &mut self.connect;
         field(
             ui,
-            tr("Server address", "Адрес сервера"),
-            &mut f.address,
-            tr("example.org", "example.org"),
-        );
-        field(
-            ui,
             tr("Nickname", "Ник"),
             &mut f.nickname,
             tr("how others see you", "как вас будут видеть"),
         );
-        if f.advanced || !f.fingerprint.is_empty() {
-            f.advanced = true;
+        field(
+            ui,
+            tr(
+                "Invite link or server address",
+                "Приглашение или адрес сервера",
+            ),
+            &mut f.address,
+            "example.org",
+        );
+        // Invite links bring it; it is typed only to correct it.
+        if !f.fingerprint.is_empty() {
             field(
                 ui,
                 tr("Certificate fingerprint", "Отпечаток сертификата"),
                 &mut f.fingerprint,
                 tr("may stay empty", "можно не заполнять"),
             );
-        } else if widgets::link(ui, tr("I have a fingerprint", "У меня есть отпечаток"))
-            .on_hover_text(tr(
-                "The server's administrator can give you its certificate fingerprint to check on the first connection",
-                "Администратор сервера может дать отпечаток сертификата для проверки при первом подключении",
-            ))
-            .clicked()
-        {
-            f.advanced = true;
         }
         ui.add_space(8.0);
         let go = primary_button(ui, tr("Connect", "Подключиться")).clicked();
+        if secondary_button(ui, tr("Check the microphone", "Проверить микрофон")).clicked()
+        {
+            act.push(Action::OpenSettings(true));
+        }
         if !(go || (enter_pressed(ui) && self.no_sheet())) {
             return;
         }
@@ -737,7 +756,24 @@ impl App {
             return;
         };
         if f.address.trim().is_empty() {
-            f.error = Some(tr("Enter the server address", "Укажите адрес сервера").into());
+            f.error = Some(
+                tr(
+                    "Enter an invite link or the server address",
+                    "Укажите приглашение или адрес сервера",
+                )
+                .into(),
+            );
+            return;
+        }
+        if let Some(invite) = Invite::parse(&f.address) {
+            let mut b = self.invited(&invite);
+            let own = self.connect.fingerprint.trim();
+            if !own.is_empty() {
+                b.fingerprint = own.to_owned();
+            }
+            self.cfg.nickname = nick;
+            self.save_config();
+            act.push(Action::Connect(b));
             return;
         }
         if !f.fingerprint.trim().is_empty() && f.fingerprint.trim().parse::<Fingerprint>().is_err()
@@ -770,6 +806,8 @@ impl App {
             && self.admin_dialog.is_none()
             && self.list_window.is_none()
             && self.cert_changed.is_none()
+            && self.invite.is_none()
+            && self.key_dialog.is_none()
     }
 
     fn sheet(&mut self, ui: &Ui, act: &mut Vec<Action>) {
@@ -782,6 +820,10 @@ impl App {
             (Sheet::Main, _) => {
                 let heading = online.map_or("TeamSay", |o| &o.server_name);
                 sheet(ui, "main", heading, |ui| self.main_menu(ui, act)).1
+            }
+            (Sheet::Key, _) => {
+                let heading = tr("My key", "Мой ключ");
+                sheet(ui, "my-key", heading, |ui| Self::key_menu(ui, act)).1
             }
             (Sheet::Saved(address), _) => {
                 let b = self.cfg.bookmarks.iter().find(|b| b.address == *address);
@@ -842,6 +884,7 @@ impl App {
 
     fn main_menu(&self, ui: &mut Ui, act: &mut Vec<Action>) {
         ui.spacing_mut().item_spacing.y = 0.0;
+        self.update_row(ui, act);
         if let Some(o) = self.online() {
             let s = o.link.conn().stats();
             let loss = if s.path.sent_packets > 0 {
@@ -855,6 +898,10 @@ impl App {
                 "{} · потери {loss} %",
                 o.address; loss)));
             ui.add_space(6.0);
+            let invite = tr("Invite friends", "Пригласить друзей");
+            if menu_row(ui, icon::USER_PLUS, invite, false).clicked() {
+                act.push(Action::CopyInvite);
+            }
             if o.can(Permission::ChannelEdit)
                 && menu_row(
                     ui,
@@ -914,7 +961,10 @@ impl App {
             }
         }
         if menu_row(ui, icon::GEAR_SIX, tr("Settings", "Настройки"), false).clicked() {
-            act.push(Action::OpenSettings);
+            act.push(Action::OpenSettings(false));
+        }
+        if menu_row(ui, icon::KEY, tr("My key…", "Мой ключ…"), false).clicked() {
+            act.push(Action::Open(Sheet::Key));
         }
         if menu_row(ui, icon::POWER, tr("Quit", "Выход"), false).clicked() {
             act.push(Action::Quit);
@@ -951,6 +1001,9 @@ impl App {
             });
         });
         ui.add_space(4.0);
+        if u.id != o.me {
+            self.volume_slider(ui, o, u, act);
+        }
         ui.spacing_mut().item_spacing.y = 0.0;
         user_menu(ui, o, u, act);
     }
@@ -1327,9 +1380,18 @@ impl App {
         let Some(form) = &mut self.settings else {
             return;
         };
-        let heading = tr("Settings", "Настройки");
+        let was_checking = matches!(&form.check, Some(c) if start::check_level(Some(c)).is_some());
+        let heading = if form.voice_only {
+            tr("Microphone and sound", "Микрофон и звук")
+        } else {
+            tr("Settings", "Настройки")
+        };
         let save = (tr("Save", "Сохранить"), false);
         let (nick_ok, chosen) = question(ui, "settings", heading, save, |ui| {
+            if form.voice_only {
+                voice_form(ui, form);
+                return true;
+            }
             field(
                 ui,
                 tr(
@@ -1357,53 +1419,7 @@ impl App {
                 }
             });
             ui.add_space(6.0);
-            device_combo(
-                ui,
-                tr("Microphone", "Микрофон"),
-                &mut form.draft.input,
-                &form.inputs,
-            );
-            device_combo(
-                ui,
-                tr("Speakers or headphones", "Динамики или наушники"),
-                &mut form.draft.output,
-                &form.outputs,
-            );
-            ui.add_space(6.0);
-            ui.label(secondary(tr("Voice transmission", "Передача голоса")));
-            let mut ptt = !form.draft.ptt.is_empty();
-            let names = [
-                ("Push-to-talk", false),
-                (tr("Open microphone", "Открытый микрофон"), false),
-            ];
-            if let Some(i) = widgets::segments(ui, &names, usize::from(!ptt)) {
-                let was = std::mem::replace(&mut ptt, i == 0);
-                if !ptt {
-                    form.draft.ptt.clear();
-                } else if !was {
-                    form.draft.ptt = DEFAULT_PTT.into();
-                }
-            }
-            if ptt {
-                let key = form.draft.ptt.clone();
-                widgets::choice(ui, &key, |ui| {
-                    for k in PTT_KEYS {
-                        if widgets::option(ui, k, form.draft.ptt == k).clicked() {
-                            form.draft.ptt = k.to_owned();
-                        }
-                    }
-                });
-                ui.label(secondary(tr(
-                    "The key also works while the window is in the background or a game is open.",
-                    "Клавиша работает и когда окно в фоне или открыта игра.",
-                )));
-                if cfg!(target_os = "macos") {
-                    ui.label(secondary(
-                        tr("Allow this for TeamSay: System Settings → Privacy & Security → Accessibility.", "Разрешите это TeamSay: Системные настройки → Конфиденциальность \
-                         и безопасность → Универсальный доступ."),
-                    ));
-                }
-            }
+            voice_form(ui, form);
             ui.add_space(10.0);
             ui.label(secondary(tr("Window", "Окно")));
             widgets::switch(
@@ -1416,16 +1432,34 @@ impl App {
                 &mut form.draft.minimize_to_tray,
                 tr("Minimize to the tray", "Сворачивать в трей"),
             );
+            if cfg!(windows) {
+                overlay_form(ui, &mut form.draft);
+            }
+            ui.add_space(10.0);
+            widgets::switch(
+                ui,
+                &mut form.draft.updates,
+                tr("Look for updates", "Искать обновления"),
+            );
             nick_ok
         });
         if chosen == Some(Answer::No) {
             self.settings = None;
+            self.sync_gate();
             return;
+        }
+        if was_checking != self.checking() {
+            self.sync_gate();
         }
         if chosen.is_some() && nick_ok {
             let draft = self.settings.take().expect("open").draft;
-            let audio_changed = (&draft.input, &draft.output, &draft.ptt)
-                != (&self.cfg.input, &self.cfg.output, &self.cfg.ptt);
+            let audio = |c: &Config| {
+                (
+                    [c.input.clone(), c.output.clone(), c.ptt.clone()],
+                    (c.voice, c.threshold),
+                )
+            };
+            let audio_changed = audio(&draft) != audio(&self.cfg);
             if let Some(nick) = validate_nickname(&draft.nickname) {
                 self.connect.nickname.clone_from(&nick);
                 self.cfg.nickname = nick;
@@ -1435,14 +1469,132 @@ impl App {
             self.cfg.input = draft.input;
             self.cfg.output = draft.output;
             self.cfg.ptt = draft.ptt;
+            self.cfg.voice = draft.voice;
+            self.cfg.threshold = draft.threshold;
+            self.cfg.updates = draft.updates;
             self.cfg.close_to_tray = draft.close_to_tray;
             self.cfg.minimize_to_tray = draft.minimize_to_tray;
+            self.cfg.overlay = draft.overlay;
+            self.cfg.overlay_corner = draft.overlay_corner;
             self.save_config();
             if audio_changed {
                 self.restart_audio();
             }
+            self.sync_gate();
+            self.look_for_update();
         }
     }
+}
+
+/// Devices, when the microphone is open, and a check of it.
+fn voice_form(ui: &mut Ui, form: &mut SettingsForm) {
+    let draft = &mut form.draft;
+    device_combo(
+        ui,
+        tr("Microphone", "Микрофон"),
+        &mut draft.input,
+        &form.inputs,
+    );
+    device_combo(
+        ui,
+        tr("Speakers or headphones", "Динамики или наушники"),
+        &mut draft.output,
+        &form.outputs,
+    );
+    ui.add_space(6.0);
+    ui.label(secondary(tr("Voice transmission", "Передача голоса")));
+    let modes = [
+        ("Push-to-talk", false, false),
+        (tr("When I talk", "Когда я говорю"), true, false),
+        (tr("Always", "Всегда"), true, true),
+    ];
+    let now = match (draft.ptt.is_empty(), draft.voice) {
+        (false, _) => 0,
+        (true, true) => 1,
+        (true, false) => 2,
+    };
+    ui.push_id("mode", |ui| {
+        widgets::choice(ui, modes[now].0, |ui| {
+            for (i, (name, free, always)) in modes.into_iter().enumerate() {
+                if widgets::option(ui, name, i == now).clicked() && i != now {
+                    draft.ptt = if free {
+                        String::new()
+                    } else {
+                        DEFAULT_PTT.into()
+                    };
+                    draft.voice = !always;
+                }
+            }
+        });
+    });
+    let level = start::check_level(form.check.as_ref());
+    if !draft.ptt.is_empty() {
+        let key = draft.ptt.clone();
+        widgets::choice(ui, &key, |ui| {
+            for k in PTT_KEYS {
+                if widgets::option(ui, k, draft.ptt == k).clicked() {
+                    draft.ptt = k.to_owned();
+                }
+            }
+        });
+        ui.label(secondary(tr(
+            "The key also works while the window is in the background or a game is open.",
+            "Клавиша работает и когда окно в фоне или открыта игра.",
+        )));
+        if cfg!(target_os = "macos") {
+            ui.label(secondary(tr(
+                "Allow this for TeamSay: System Settings → Privacy & Security → Accessibility.",
+                "Разрешите это TeamSay: Системные настройки → Конфиденциальность \
+                 и безопасность → Универсальный доступ.",
+            )));
+        }
+    } else if draft.voice {
+        start::threshold_form(ui, draft, level);
+    }
+    if let Some(level) = level.filter(|_| !draft.ptt.is_empty() || !draft.voice) {
+        start::meter(ui, level);
+    }
+    start::check_form(ui, draft, &mut form.check);
+}
+
+/// Names over games and other programs.
+fn overlay_form(ui: &mut Ui, draft: &mut Config) {
+    ui.add_space(10.0);
+    ui.label(secondary(tr("Overlay in games", "Оверлей в играх")));
+    let mode = |m: OverlayMode| match m {
+        OverlayMode::Off => tr("Off", "Выключен"),
+        OverlayMode::Talking => tr("Those who are talking", "Кто говорит"),
+        OverlayMode::Everyone => tr("Everyone in the channel", "Все в канале"),
+    };
+    widgets::choice(ui, mode(draft.overlay), |ui| {
+        for m in OverlayMode::ALL {
+            if widgets::option(ui, mode(m), draft.overlay == m).clicked() {
+                draft.overlay = m;
+            }
+        }
+    });
+    if draft.overlay == OverlayMode::Off {
+        return;
+    }
+    let corner = |x: Corner| match x {
+        Corner::TopLeft => tr("Top left", "Слева сверху"),
+        Corner::TopRight => tr("Top right", "Справа сверху"),
+        Corner::BottomLeft => tr("Bottom left", "Слева снизу"),
+        Corner::BottomRight => tr("Bottom right", "Справа снизу"),
+    };
+    ui.push_id("corner", |ui| {
+        widgets::choice(ui, corner(draft.overlay_corner), |ui| {
+            for x in Corner::ALL {
+                if widgets::option(ui, corner(x), draft.overlay_corner == x).clicked() {
+                    draft.overlay_corner = x;
+                }
+            }
+        });
+    });
+    ui.label(secondary(tr(
+        "Shown while another program is in front. In the game choose a borderless window: exclusive full screen covers it.",
+        "Виден, пока открыта другая программа. В игре выберите окно без рамки: полноэкранный режим его закроет.",
+    )));
 }
 
 /// Top line of a screen.
@@ -1482,7 +1634,13 @@ fn page(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
         });
 }
 
-fn nickname_rule() -> &'static str {
+/// What is wrong, in red.
+pub(super) fn fault(ui: &mut Ui, text: &str) {
+    ui.label(RichText::new(text).font(regular(13.0)).color(c::RED));
+    ui.add_space(4.0);
+}
+
+pub(super) fn nickname_rule() -> &'static str {
     tr(
         "Nickname: 1 to 32 characters, no control characters",
         "Ник: от 1 до 32 символов, без управляющих символов",

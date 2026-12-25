@@ -11,6 +11,17 @@ use teamsay_protocol::control::{
 
 use crate::TransportError;
 
+/// How [`ClientKey::to_code`] begins.
+const CODE: &str = "teamsay-key-";
+
+pub fn sha256(data: &[u8]) -> [u8; 32] {
+    use aws_lc_rs::digest::{SHA256, digest};
+    digest(&SHA256, data)
+        .as_ref()
+        .try_into()
+        .expect("SHA-256 is 32 bytes")
+}
+
 /// A client's identity key. The secret part never leaves this type except as the
 /// PKCS#8 document returned by [`ClientKey::generate`], for the caller to store.
 pub struct ClientKey {
@@ -44,6 +55,41 @@ impl ClientKey {
         Ed25519KeyPair::from_pkcs8(pkcs8)
             .map(|pair| Self { pair })
             .map_err(|e| TransportError::Key(e.to_string()))
+    }
+
+    /// The secret as text, to take the identity to another computer: whoever has it is
+    /// this user. The last 8 digits are a checksum.
+    pub fn to_code(&self) -> Result<String, TransportError> {
+        use aws_lc_rs::encoding::{AsBigEndian as _, Curve25519SeedBin};
+        let seed = self.pair.seed();
+        let seed: Curve25519SeedBin<'_> = seed
+            .and_then(|s| s.as_be_bytes())
+            .map_err(|_| TransportError::Key("cannot read the key".into()))?;
+        let seed = seed.as_ref();
+        Ok(format!("{CODE}{}{}", hex(seed), hex(&sha256(seed)[..4])))
+    }
+
+    /// The key from [`ClientKey::to_code`] and its PKCS#8 encoding to store. Spaces and
+    /// line breaks do not matter. `None`: not a code, or a mistake in it.
+    pub fn from_code(code: &str) -> Option<(Self, Vec<u8>)> {
+        /// Everything of a PKCS#8 v1 document but the 32 bytes of the secret.
+        const HEAD: [u8; 16] = [
+            0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22,
+            0x04, 0x20,
+        ];
+        let code: String = code.split_whitespace().collect();
+        let digits = code.strip_prefix(CODE)?.as_bytes();
+        if digits.len() != 72 {
+            return None;
+        }
+        let byte = |pair: &[u8]| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok();
+        let bytes: Vec<u8> = digits.chunks_exact(2).map(byte).collect::<Option<_>>()?;
+        let (seed, sum) = bytes.split_at(32);
+        if sha256(seed)[..4] != *sum {
+            return None;
+        }
+        let pkcs8 = [&HEAD, seed].concat();
+        Some((Self::from_pkcs8(&pkcs8).ok()?, pkcs8))
     }
 
     pub fn public_key(&self) -> PublicKey {
@@ -95,11 +141,7 @@ pub fn new_token() -> Result<String, TransportError> {
 /// What a server stores instead of the token. A plain hash is enough: the token is
 /// random, not a password.
 pub fn token_hash(token: &str) -> [u8; 32] {
-    use aws_lc_rs::digest::{SHA256, digest};
-    digest(&SHA256, token.trim().as_bytes())
-        .as_ref()
-        .try_into()
-        .expect("SHA-256 is 32 bytes")
+    sha256(token.trim().as_bytes())
 }
 
 /// TLS keying material of this connection; equal on both ends, different on every
@@ -123,6 +165,26 @@ fn hex(b: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_key_moves_as_text() {
+        let key = ClientKey::ephemeral().unwrap();
+        let code = key.to_code().unwrap();
+        let (moved, pkcs8) = ClientKey::from_code(&format!(" {}\n{} ", &code[..40], &code[40..]))
+            .expect("spaces do not matter");
+        assert_eq!(moved.public_key(), key.public_key());
+        let stored = ClientKey::from_pkcs8(&pkcs8).unwrap();
+        assert_eq!(stored.public_key(), key.public_key());
+        let last = if code.ends_with('0') { "1" } else { "0" };
+        for wrong in [
+            "",
+            "teamsay-key-",
+            &code[1..],
+            &(code[..code.len() - 1].to_owned() + last),
+        ] {
+            assert!(ClientKey::from_code(wrong).is_none());
+        }
+    }
 
     #[test]
     fn signatures_verify_only_for_the_same_inputs() {

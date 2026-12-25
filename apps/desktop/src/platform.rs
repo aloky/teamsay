@@ -82,3 +82,251 @@ pub fn local_time() -> (u8, u8) {
     };
     (tm.tm_hour as u8, tm.tm_min as u8)
 }
+
+/// The program the user is working in.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Front {
+    pub ours: bool,
+    /// Of its screen without the taskbar: left, top, right, bottom in pixels.
+    pub area: (i32, i32, i32, i32),
+    pub scale: f32,
+}
+
+#[cfg(windows)]
+impl Front {
+    #[allow(unsafe_code)]
+    pub fn now() -> Option<Self> {
+        use windows_sys::Win32::Graphics::Gdi::{
+            GetMonitorInfoW, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromWindow,
+        };
+        use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GetForegroundWindow, GetWindowThreadProcessId,
+        };
+        let mut info = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..MONITORINFO::default()
+        };
+        let (mut process, mut dpi, mut same) = (0, 96, 96);
+        // SAFETY: the window may be null or gone by now, which these calls allow; the others
+        // write to the variables they are given, and the size of the structure is set.
+        let known = unsafe {
+            let window = GetForegroundWindow();
+            GetWindowThreadProcessId(window, &raw mut process);
+            let screen = MonitorFromWindow(window, MONITOR_DEFAULTTOPRIMARY);
+            GetDpiForMonitor(screen, MDT_EFFECTIVE_DPI, &raw mut dpi, &raw mut same);
+            GetMonitorInfoW(screen, &raw mut info) != 0
+        };
+        let a = info.rcWork;
+        known.then(|| Self {
+            ours: process == std::process::id(),
+            area: (a.left, a.top, a.right, a.bottom),
+            scale: dpi as f32 / 96.0,
+        })
+    }
+}
+
+/// A window above all others that lets clicks through and never gets the focus.
+#[cfg(windows)]
+pub struct Floating(windows_sys::Win32::Foundation::HWND);
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+impl Floating {
+    /// Belongs to this thread, whose event loop serves it.
+    pub fn new() -> Option<Self> {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+            WS_EX_TRANSPARENT, WS_POPUP,
+        };
+        let class: Vec<u16> = "Static\0".encode_utf16().collect();
+        let title: Vec<u16> = "TeamSay overlay\0".encode_utf16().collect();
+        // SAFETY: both texts end with a zero and outlive the call; "Static" is a class of the
+        // system itself; the rest may be null.
+        let window = unsafe {
+            CreateWindowExW(
+                WS_EX_LAYERED
+                    | WS_EX_TRANSPARENT
+                    | WS_EX_TOPMOST
+                    | WS_EX_TOOLWINDOW
+                    | WS_EX_NOACTIVATE,
+                class.as_ptr(),
+                title.as_ptr(),
+                WS_POPUP,
+                0,
+                0,
+                1,
+                1,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+            )
+        };
+        (!window.is_null()).then_some(Self(window))
+    }
+
+    /// `pixels` are `0xAARRGGBB` with premultiplied alpha, line by line from the top.
+    pub fn show(&self, at: (i32, i32), (width, height): (i32, i32), pixels: &[u32]) {
+        use windows_sys::Win32::Foundation::{POINT, SIZE};
+        use windows_sys::Win32::Graphics::Gdi::{
+            AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION,
+            CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject,
+            SelectObject,
+        };
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetWindowPos,
+            ULW_ALPHA, UpdateLayeredWindow,
+        };
+        if width <= 0 || height <= 0 || pixels.len() != width as usize * height as usize {
+            return;
+        }
+        let info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: width,
+                // Negative: the first line is the top one.
+                biHeight: -height,
+                biPlanes: 1,
+                biBitCount: 32,
+                ..BITMAPINFOHEADER::default()
+            },
+            ..BITMAPINFO::default()
+        };
+        let blend = BLENDFUNCTION {
+            BlendOp: AC_SRC_OVER as u8,
+            BlendFlags: 0,
+            SourceConstantAlpha: 255,
+            AlphaFormat: AC_SRC_ALPHA as u8,
+        };
+        let (at, from) = (POINT { x: at.0, y: at.1 }, POINT { x: 0, y: 0 });
+        let size = SIZE {
+            cx: width,
+            cy: height,
+        };
+        // SAFETY: the bitmap has 4 bytes for each of width × height pixels, as many as
+        // `pixels` holds (checked above), and is not yet used by anything else; every object
+        // made here is freed here, the bitmap after it was taken out of the context. The
+        // window is alive until `drop`.
+        unsafe {
+            let dc = CreateCompatibleDC(std::ptr::null_mut());
+            let mut bits = std::ptr::null_mut();
+            let bitmap = CreateDIBSection(
+                dc,
+                &raw const info,
+                DIB_RGB_COLORS,
+                &raw mut bits,
+                std::ptr::null_mut(),
+                0,
+            );
+            if !bitmap.is_null() && !bits.is_null() {
+                std::ptr::copy_nonoverlapping(pixels.as_ptr(), bits.cast::<u32>(), pixels.len());
+                let old = SelectObject(dc, bitmap);
+                UpdateLayeredWindow(
+                    self.0,
+                    std::ptr::null_mut(),
+                    &raw const at,
+                    &raw const size,
+                    dc,
+                    &raw const from,
+                    0,
+                    &raw const blend,
+                    ULW_ALPHA,
+                );
+                SelectObject(dc, old);
+                // Above a game that has come to the front since.
+                let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW;
+                SetWindowPos(self.0, HWND_TOPMOST, 0, 0, 0, 0, flags);
+            }
+            if !bitmap.is_null() {
+                DeleteObject(bitmap);
+            }
+            DeleteDC(dc);
+        }
+    }
+
+    pub fn hide(&self) {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{SW_HIDE, ShowWindow};
+        // SAFETY: the window is alive until `drop`.
+        unsafe { ShowWindow(self.0, SW_HIDE) };
+    }
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+impl Drop for Floating {
+    fn drop(&mut self) {
+        use windows_sys::Win32::UI::WindowsAndMessaging::DestroyWindow;
+        // SAFETY: created by this thread (the handle makes the type neither Send nor Sync)
+        // and destroyed only here.
+        unsafe { DestroyWindow(self.0) };
+    }
+}
+
+#[cfg(not(windows))]
+impl Front {
+    pub fn now() -> Option<Self> {
+        None
+    }
+}
+
+/// There is no overlay on this system yet, the setting is not shown.
+#[cfg(not(windows))]
+pub struct Floating;
+
+#[cfg(not(windows))]
+impl Floating {
+    pub fn new() -> Option<Self> {
+        None
+    }
+
+    pub fn show(&self, _at: (i32, i32), _size: (i32, i32), _pixels: &[u32]) {}
+
+    pub fn hide(&self) {}
+}
+
+/// Makes Windows open `teamsay:` links with this program. For the current user only, and
+/// again at every start: the file may have been moved.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+#[cfg_attr(debug_assertions, allow(dead_code))]
+pub fn register_links() {
+    use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, REG_SZ, RegSetKeyValueW};
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    let set = |key: &str, name: &str, value: &str| {
+        let (key, name, value) = (wide(key), wide(name), wide(value));
+        let bytes = u32::try_from(value.len() * 2).unwrap_or(0);
+        // SAFETY: all three are zero-terminated and outlive the call; `bytes` is the size
+        // of `value`. A failure only means that links do not open.
+        unsafe {
+            RegSetKeyValueW(
+                HKEY_CURRENT_USER,
+                key.as_ptr(),
+                name.as_ptr(),
+                REG_SZ,
+                value.as_ptr().cast(),
+                bytes,
+            );
+        }
+    };
+    let root = r"Software\Classes\teamsay";
+    set(root, "", "URL:TeamSay");
+    set(root, "URL Protocol", "");
+    let command = format!("\"{}\" \"%1\"", exe.display());
+    set(&format!(r"{root}\shell\open\command"), "", &command);
+}
+
+/// Opens a page of ours in the browser.
+pub fn open_page(url: &str) {
+    let opener = if cfg!(windows) {
+        "explorer.exe"
+    } else if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    let _ = std::process::Command::new(opener).arg(url).spawn();
+}

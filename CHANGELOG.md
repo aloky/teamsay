@@ -2,6 +2,25 @@
 
 What is new in every version, for the people who use it. The text of a version is also the text of its [release](https://github.com/aloky/teamsay/releases).
 
+## 0.3.0 - 2026-12-26
+
+Getting in is easier. This version works with 0.2.0 servers.
+
+### New
+
+- **Invite links.** ⋯ → Invite friends copies a link. A friend opens it, presses one button and is on your server. On a Mac the link is pasted instead of the address. The server's install script prints such a link too.
+- **Update with one click** on Windows. The app says when there is a new version, downloads it, checks it and starts again. Turn it off under Settings → Look for updates.
+- **The microphone opens when you talk.** Choose "When I talk" in the settings and set how loud that is.
+- **Microphone check.** Hear yourself the way others would, before you connect.
+- **Volume of every person.** Tap someone and move the slider, from silent to twice as loud.
+- **Overlay over games** on Windows: who is talking, in a corner of the screen. The game has to run in a borderless window. Off until you turn it on. It is new and has not been tried in many games, so tell us how it works in yours.
+- **Your key on another computer.** ⋯ → My key… copies it, so you stay the same person there, with your role.
+
+### Improved
+
+- The first start asks for a nickname and an invite, and offers the microphone check.
+- When you are alone on a server, the way to invite friends is on the screen.
+
 ## 0.2.0 - 2026-12-26
 
 Update the server and the clients together: this version speaks a newer protocol.

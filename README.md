@@ -25,11 +25,14 @@
 ## Features
 
 - **Channels and chat.** Only people in the same channel hear you. Write to the channel or to the whole server. Icons, limits, passwords and an AFK channel for those who are away.
-- **Push-to-talk in the background.** It works while a game is open. An open microphone works too.
+- **Invite with a link.** Friends open it, press one button and talk.
+- **Push-to-talk in the background.** It works while a game is open. Or let the microphone open by voice.
+- **Everyone at the right volume**, a microphone check, and an overlay with those who talk over the game (Windows, borderless window).
 - **Little memory.** 3 to 6 MB on Windows, 1.5 MB in the tray while you stay connected. See the [comparison](#memory-compared). One 11 MB file, no installer.
+- **Updates with one click** on Windows. Once a day the app asks GitHub for a new version; a setting turns it off.
 - **Reconnects by itself** and returns to the same channel.
 - **Roles and moderation.** Make your own roles, choose what they allow and which channels they enter; server mute, kick, timed bans, audit log.
-- **A key instead of a password**, kept in the system's credential store. QUIC with TLS 1.3 carries the voice, Opus encodes it; the client remembers the server's certificate.
+- **A key instead of a password**, kept in the system's credential store. QUIC with TLS 1.3 carries the voice, Opus encodes it; the client remembers the server's certificate. The key moves to another computer as text.
 - **Ten languages:** English, Russian, German, Spanish, French, Portuguese, Turkish, Ukrainian, Kazakh, Kyrgyz.
 
 ## Memory, compared

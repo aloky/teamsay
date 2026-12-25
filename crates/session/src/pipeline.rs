@@ -1,6 +1,6 @@
 //! Encoder and playout threads.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
@@ -50,14 +50,50 @@ pub struct Gate {
     pub ptt: AtomicBool,
     /// Open microphone (also used by the latency test).
     pub open: AtomicBool,
+    /// Open while something louder than the threshold is heard.
+    pub voice: AtomicBool,
+    /// f32 bits: the threshold of `voice` in dBFS.
+    threshold: AtomicU32,
     /// Microphone muted: overrides everything else.
     pub muted: AtomicBool,
 }
 
 impl Gate {
-    pub fn is_open(&self) -> bool {
+    pub fn set_threshold(&self, db: f32) {
+        self.threshold.store(db.to_bits(), Ordering::Relaxed);
+    }
+
+    fn threshold(&self) -> f32 {
+        f32::from_bits(self.threshold.load(Ordering::Relaxed))
+    }
+
+    /// `heard`: see [`Ear`].
+    fn is_open(&self, heard: bool) -> bool {
         let r = |a: &AtomicBool| a.load(Ordering::Relaxed);
-        !r(&self.muted) && (r(&self.ptt) || r(&self.open))
+        !r(&self.muted) && (r(&self.ptt) || r(&self.open) || (heard && r(&self.voice)))
+    }
+}
+
+/// Frames for which the microphone stays open after the last loud one (400 ms): the
+/// pauses between words are not cut out.
+const HOLD: u32 = 20;
+/// Frames sent from before the first loud one: words begin quietly.
+const LEAD: usize = 2;
+
+/// Decides whether a person is talking, by loudness.
+#[derive(Default)]
+struct Ear {
+    hold: u32,
+}
+
+impl Ear {
+    fn hears(&mut self, peak: f32, threshold: f32) -> bool {
+        if peak >= threshold {
+            self.hold = HOLD;
+        } else {
+            self.hold = self.hold.saturating_sub(1);
+        }
+        self.hold > 0
     }
 }
 
@@ -133,6 +169,8 @@ pub type FrameTap = Box<dyn FnMut(&[f32; FRAME], u64) + Send>;
 pub struct PlayoutControl {
     /// f32 bits: gain applied to every received sender.
     gain: AtomicU32,
+    /// Gain of single senders, those not at 1.
+    volumes: Mutex<Arc<HashMap<u32, f32>>>,
     /// Set to play [`CLICK`] once, mixed after the receive path.
     click: AtomicBool,
 }
@@ -141,6 +179,7 @@ impl Default for PlayoutControl {
     fn default() -> Self {
         Self {
             gain: AtomicU32::new(1.0f32.to_bits()),
+            volumes: Mutex::default(),
             click: AtomicBool::new(false),
         }
     }
@@ -154,6 +193,11 @@ impl PlayoutControl {
 
     fn gain(&self) -> f32 {
         f32::from_bits(self.gain.load(Ordering::Relaxed))
+    }
+
+    /// Gain of single senders; the others play at 1.
+    pub fn set_volumes(&self, volumes: HashMap<u32, f32>) {
+        *self.volumes.lock().expect("volumes lock") = Arc::new(volumes);
     }
 
     pub fn click(&self) {
@@ -197,6 +241,8 @@ pub fn spawn_encoder(
             let mut sequence: u32 = 0;
             let mut timestamp: u32 = 0;
             let mut was_on = false;
+            let mut ear = Ear::default();
+            let mut before: VecDeque<[f32; FRAME]> = VecDeque::with_capacity(LEAD + 1);
             // Position of the next frame in 48 kHz samples.
             let mut position: u64 = 0;
             while !stop.load(Ordering::Relaxed) {
@@ -238,45 +284,59 @@ pub fn spawn_encoder(
                 }
                 position += FRAME as u64;
 
-                let on = gate.is_open();
+                let heard = ear.hears(peak, gate.threshold());
+                let on = gate.is_open(heard);
                 stats.transmitting.store(on, Ordering::Relaxed);
                 if on && !was_on {
                     epoch = epoch.wrapping_add(1);
                     let _ = encoder.reset();
                 }
                 was_on = on;
+                let voice = gate.voice.load(Ordering::Relaxed);
                 if !on {
+                    if !voice {
+                        before.clear();
+                    } else {
+                        if before.len() == LEAD {
+                            before.pop_front();
+                        }
+                        before.push_back(frame);
+                    }
                     continue;
                 }
-                if peak > SPEECH_DB || gate.ptt.load(Ordering::Relaxed) {
+                if voice || peak > SPEECH_DB || gate.ptt.load(Ordering::Relaxed) {
                     stats.spoke.store(true, Ordering::Relaxed);
                 }
-                let Ok(packet) = encoder.encode(&frame) else {
-                    continue;
-                };
-                sequence = sequence.wrapping_add(1);
-                let payload = Bytes::copy_from_slice(packet);
-                let sent = match &sink {
-                    Sink::Net(tx) => tx
-                        .try_send(Outgoing {
-                            epoch,
-                            sequence,
-                            timestamp,
-                            payload,
-                        })
-                        .is_ok(),
-                    Sink::Local(tx) => !matches!(
-                        tx.try_send(Incoming {
-                            sender: 0,
-                            epoch,
-                            sequence,
-                            payload,
-                        }),
-                        Err(TrySendError::Full(_))
-                    ),
-                };
-                if sent {
-                    stats.sent.fetch_add(1, Ordering::Relaxed);
+                before.push_back(frame);
+                while let Some(frame) = before.pop_front() {
+                    let Ok(packet) = encoder.encode(&frame) else {
+                        continue;
+                    };
+                    sequence = sequence.wrapping_add(1);
+                    let payload = Bytes::copy_from_slice(packet);
+                    let ago = (before.len() * FRAME) as u32;
+                    let sent = match &sink {
+                        Sink::Net(tx) => tx
+                            .try_send(Outgoing {
+                                epoch,
+                                sequence,
+                                timestamp: timestamp.wrapping_sub(ago),
+                                payload,
+                            })
+                            .is_ok(),
+                        Sink::Local(tx) => !matches!(
+                            tx.try_send(Incoming {
+                                sender: 0,
+                                epoch,
+                                sequence,
+                                payload,
+                            }),
+                            Err(TrySendError::Full(_))
+                        ),
+                    };
+                    if sent {
+                        stats.sent.fetch_add(1, Ordering::Relaxed);
+                    }
                 }
             }
         })?)
@@ -312,6 +372,7 @@ pub fn spawn_playout(
             let click = click_waveform();
             let mut click_at: Option<usize> = None;
             let mut heard: Vec<u32> = Vec::new();
+            let mut volumes = Arc::default();
 
             while !stop.load(Ordering::Relaxed) {
                 while let Ok(frame) = incoming.try_recv() {
@@ -332,6 +393,10 @@ pub fn spawn_playout(
                 mix.fill(0.0);
                 let mut active = 0;
                 let gain = control.gain();
+                // Never waits on the UI: the old ones are good for another frame.
+                if let Ok(v) = control.volumes.try_lock() {
+                    volumes = Arc::clone(&v);
+                }
                 heard.clear();
                 for (&id, s) in speakers.iter_mut() {
                     let ok = match s.jitter.pop(&mut packet) {
@@ -347,7 +412,8 @@ pub fn spawn_playout(
                         }
                     };
                     if ok {
-                        mixer::add(&mut mix, &pcm, gain);
+                        let own = volumes.get(&id).copied().unwrap_or(1.0);
+                        mixer::add(&mut mix, &pcm, gain * own);
                         active += 1;
                         heard.push(id);
                     }
@@ -405,4 +471,81 @@ fn speaker(
         );
     }
     speakers.get_mut(&id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Runs the encoder over `loud` frames; returns what it sent.
+    fn sent(gate: Gate, loud: &[bool]) -> Vec<Incoming> {
+        let (mut tx, rx) = rtrb::RingBuffer::new(FRAME * (loud.len() + 1));
+        let (out, received) = std::sync::mpsc::sync_channel(256);
+        let stop = Arc::new(AtomicBool::new(false));
+        let cfg = EncoderConfig {
+            device_rate: teamsay_audio::SAMPLE_RATE,
+            bitrate: teamsay_audio::codec::DEFAULT_BITRATE,
+        };
+        let stats = Arc::new(Stats::default());
+        let thread = spawn_encoder(
+            rx,
+            cfg,
+            Arc::new(gate),
+            Sink::Local(out),
+            Arc::clone(&stats),
+            Arc::clone(&stop),
+            None,
+        )
+        .unwrap();
+        for &l in loud {
+            let a = if l { 0.5 } else { 0.001 };
+            for i in 0..FRAME {
+                tx.push(if i % 48 < 24 { a } else { -a }).unwrap();
+            }
+            // Slower than the encoder reads, or it drops the backlog.
+            while tx.slots() < FRAME * loud.len() {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+        std::thread::sleep(Duration::from_millis(50));
+        stop.store(true, Ordering::Relaxed);
+        thread.join().unwrap();
+        assert_eq!(stats.capture_skipped.load(Ordering::Relaxed), 0);
+        received.try_iter().collect()
+    }
+
+    fn by_voice() -> Gate {
+        let gate = Gate::default();
+        gate.voice.store(true, Ordering::Relaxed);
+        gate.set_threshold(-40.0);
+        gate
+    }
+
+    #[test]
+    fn a_voice_opens_the_microphone_from_its_beginning_until_a_pause() {
+        let mut talk = vec![false; 10];
+        talk.extend([true; 5]);
+        talk.extend([false; 5]);
+        talk.extend([true; 5]);
+        talk.extend([false; 40]);
+        talk.extend([true; 1]);
+        let v = sent(by_voice(), &talk);
+        let hold = HOLD as usize - 1;
+        let first = v.iter().filter(|f| f.epoch == 1).count();
+        // A short pause does not close it; what was said just before is there.
+        assert!(
+            (LEAD + 15 + hold..=LEAD + 16 + hold).contains(&first),
+            "{first}"
+        );
+        assert_eq!(v.iter().filter(|f| f.epoch == 2).count(), LEAD + 1);
+        assert!(v.windows(2).all(|w| w[1].sequence == w[0].sequence + 1));
+    }
+
+    #[test]
+    fn silence_and_a_muted_microphone_send_nothing() {
+        assert!(sent(by_voice(), &[false; 20]).is_empty());
+        let gate = by_voice();
+        gate.muted.store(true, Ordering::Relaxed);
+        assert!(sent(gate, &[true; 20]).is_empty());
+    }
 }

@@ -21,8 +21,10 @@ pub struct AudioSettings {
     pub input: Option<String>,
     /// Part of the output device name; default device if `None`.
     pub output: Option<String>,
-    /// Push-to-talk key; `None` = open microphone.
+    /// Push-to-talk key; `None`: the microphone opens by voice or is always open.
     pub ptt: Option<PttKey>,
+    /// Without a key: open while it is louder than this, in dBFS; `None` = always.
+    pub voice: Option<f32>,
     /// Jitter buffer depth in 20 ms frames.
     pub jitter_frames: usize,
     pub bitrate: i32,
@@ -34,6 +36,7 @@ impl Default for AudioSettings {
             input: None,
             output: None,
             ptt: Some(PttKey::Key(device_query::Keycode::CapsLock)),
+            voice: None,
             jitter_frames: 2,
             bitrate: codec::DEFAULT_BITRATE,
         }
@@ -80,10 +83,13 @@ impl Audio {
             Err(e) => return Err((e, incoming)),
         };
         let stop = Arc::new(AtomicBool::new(false));
-        shared
-            .gate
-            .open
-            .store(settings.ptt.is_none(), Ordering::Relaxed);
+        shared.gate.open.store(
+            settings.ptt.is_none() && settings.voice.is_none(),
+            Ordering::Relaxed,
+        );
+        let voice = settings.voice.filter(|_| settings.ptt.is_none());
+        shared.gate.voice.store(voice.is_some(), Ordering::Relaxed);
+        shared.gate.set_threshold(voice.unwrap_or_default());
 
         let encoder = match pipeline::spawn_encoder(
             mic.samples,
@@ -143,6 +149,70 @@ impl Audio {
 }
 
 impl Drop for Audio {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+/// The user hears their own microphone the way others would: through the codec and with
+/// the same threshold, but without the network.
+pub struct MicCheck {
+    stop: Arc<AtomicBool>,
+    pub stats: Arc<Stats>,
+    gate: Arc<Gate>,
+    _mic: cpal::Stream,
+    _spk: cpal::Stream,
+}
+
+impl MicCheck {
+    /// `settings.ptt` is not looked at: without `voice` everything is heard.
+    pub fn start(settings: &AudioSettings) -> anyhow::Result<Self> {
+        let mic = capture::start(&devices::input(settings.input.as_deref())?)?;
+        let spk = playback::start(&devices::output(settings.output.as_deref())?)?;
+        let shared = Shared::default();
+        let stop = Arc::new(AtomicBool::new(false));
+        let (tx, rx) = std::sync::mpsc::sync_channel(64);
+        pipeline::spawn_encoder(
+            mic.samples,
+            EncoderConfig {
+                device_rate: mic.device_rate,
+                bitrate: settings.bitrate,
+            },
+            Arc::clone(&shared.gate),
+            Sink::Local(tx),
+            Arc::clone(&shared.stats),
+            Arc::clone(&stop),
+            None,
+        )?;
+        pipeline::spawn_playout(
+            spk.samples,
+            rx,
+            settings.jitter_frames,
+            Arc::default(),
+            Arc::clone(&stop),
+            shared.control,
+            shared.activity,
+        );
+        let check = Self {
+            stop,
+            stats: shared.stats,
+            gate: shared.gate,
+            _mic: mic.stream,
+            _spk: spk.stream,
+        };
+        check.set_voice(settings.voice);
+        Ok(check)
+    }
+
+    /// As in [`AudioSettings::voice`].
+    pub fn set_voice(&self, voice: Option<f32>) {
+        self.gate.set_threshold(voice.unwrap_or_default());
+        self.gate.voice.store(voice.is_some(), Ordering::Relaxed);
+        self.gate.open.store(voice.is_none(), Ordering::Relaxed);
+    }
+}
+
+impl Drop for MicCheck {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
     }

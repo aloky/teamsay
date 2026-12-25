@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::sync::mpsc::{Receiver, TryRecvError};
+use std::sync::mpsc::{Receiver, Sender as Outbox, TryRecvError};
 use std::time::{Duration, Instant};
 
 use teamsay_protocol::channel::{ChannelIcon, ChannelSettings, Password};
@@ -20,13 +20,17 @@ use teamsay_session::link::{Event, Link, Removed, Replaced, RequestError, Wake, 
 use teamsay_session::ptt::PttKey;
 use teamsay_transport::{Fingerprint, Trust};
 
-use crate::config::{Bookmark, Config, DEFAULT_PTT};
+use crate::config::{Bookmark, Config, Corner, DEFAULT_PTT, OverlayMode};
 use crate::known::KnownServers;
 use crate::lang::{self, tf, tr};
+use crate::overlay::Person;
 
 #[path = "view.rs"]
 mod view;
 use view::time_left;
+#[path = "start.rs"]
+mod start;
+use start::{Check, InviteDialog, KeyDialog, News, Update};
 
 const MAX_LOG: usize = 500;
 const PING_EVERY: Duration = Duration::from_secs(2);
@@ -42,6 +46,8 @@ enum Sheet {
     GiveRole(u32),
     Roles,
     Role(RoleId),
+    /// The user's key, to take to another computer.
+    Key,
     /// A saved server, by its address.
     Saved(String),
 }
@@ -182,8 +188,6 @@ struct ConnectForm {
     open: bool,
     address: String,
     fingerprint: String,
-    /// The fingerprint field is shown.
-    advanced: bool,
     nickname: String,
     error: Option<String>,
 }
@@ -215,6 +219,9 @@ struct SettingsForm {
     draft: Config,
     inputs: Vec<String>,
     outputs: Vec<String>,
+    /// Microphone and sound, nothing else.
+    voice_only: bool,
+    check: Option<Check>,
 }
 
 /// The password of a channel being edited. What it is now is not known here.
@@ -358,7 +365,18 @@ enum Action {
     Forget(String),
     ToggleMute,
     ToggleDeafen,
-    OpenSettings,
+    /// Only microphone and sound?
+    OpenSettings(bool),
+    CopyInvite,
+    CopyKey,
+    EnterKey,
+    InstallUpdate,
+    SetVolume {
+        user: u32,
+        percent: u16,
+        /// The slider was let go.
+        done: bool,
+    },
     Join(u32),
     Open(Sheet),
     ShowChat(bool),
@@ -432,6 +450,17 @@ pub struct App {
     cert_changed: Option<CertChanged>,
     admin_dialog: Option<AdminDialog>,
     list_window: Option<ListWindow>,
+    invite: Option<InviteDialog>,
+    key_dialog: Option<KeyDialog>,
+    /// To be copied with the next frame.
+    clipboard: Option<String>,
+    update: Update,
+    update_looked: Option<Instant>,
+    news: (Outbox<News>, Receiver<News>),
+    /// Start again with these arguments after quitting.
+    pub restart: Option<Vec<String>>,
+    /// The window is closed; TeamSay is in the tray.
+    pub hidden: bool,
 }
 
 impl App {
@@ -486,12 +515,25 @@ impl App {
             cert_changed: None,
             admin_dialog: None,
             list_window: None,
+            invite: None,
+            key_dialog: None,
+            clipboard: None,
+            update: Update::None,
+            update_looked: None,
+            news: std::sync::mpsc::channel(),
+            restart: None,
+            hidden: false,
         }
     }
 
     /// See [`crate::single::claim`]; uses the app's runtime.
-    pub fn claim_single_instance(&self, on_open: impl Fn() + Send + Sync + 'static) -> bool {
-        crate::single::claim(&self.rt, on_open)
+    pub fn claim_single_instance(
+        &self,
+        link: Option<&str>,
+        replacing: bool,
+        on_open: impl Fn(Option<String>) + Send + Sync + 'static,
+    ) -> bool {
+        crate::single::claim(&self.rt, link, replacing, on_open)
     }
 
     /// Connects as soon as the window is up (command line `--connect`).
@@ -515,6 +557,7 @@ impl App {
             } else {
                 self.cfg.ptt.parse::<PttKey>().ok()
             },
+            voice: self.cfg.voice.then(|| f32::from(self.cfg.threshold)),
             ..AudioSettings::default()
         }
     }
@@ -704,6 +747,7 @@ impl App {
             users,
         }));
         self.sync_gate();
+        self.apply_volumes();
     }
 
     fn disconnect(&mut self, log: bool) {
@@ -765,7 +809,8 @@ impl App {
     /// role or an AFK channel. The server drops such voice anyway.
     fn sync_gate(&self) {
         let silent = |o: &Online| o.server_muted() || o.mute_role() || o.afk();
-        let muted = self.cfg.muted || self.online().is_some_and(silent);
+        // Who checks the microphone talks to themselves.
+        let muted = self.cfg.muted || self.checking() || self.online().is_some_and(silent);
         self.shared.gate.muted.store(muted, Ordering::Relaxed);
     }
 
@@ -781,6 +826,7 @@ impl App {
     /// Applies results and events that arrived since the last call. Called before
     /// each frame and, while the window is closed, whenever the network wakes us.
     pub fn poll(&mut self) {
+        self.poll_update();
         if let Conn::Connecting {
             result,
             address,
@@ -1133,7 +1179,9 @@ impl App {
     fn run_actions(&mut self) {
         for a in std::mem::take(&mut self.actions) {
             // A menu is done once something is chosen in it.
-            self.sheet = None;
+            if !matches!(a, Action::SetVolume { .. }) {
+                self.sheet = None;
+            }
             match a {
                 Action::OpenConnect => {
                     if self.connect.nickname.is_empty() {
@@ -1164,7 +1212,16 @@ impl App {
                     self.send_state();
                     self.save_config();
                 }
-                Action::OpenSettings => {
+                Action::CopyInvite => self.copy_invite(),
+                Action::CopyKey => self.copy_key(),
+                Action::EnterKey => self.key_dialog = Some(KeyDialog::default()),
+                Action::InstallUpdate => self.install_update(),
+                Action::SetVolume {
+                    user,
+                    percent,
+                    done,
+                } => self.set_volume(user, percent, done),
+                Action::OpenSettings(voice_only) => {
                     let names = |v: Vec<teamsay_audio::devices::DeviceInfo>| {
                         v.into_iter().map(|d| d.name).collect()
                     };
@@ -1172,6 +1229,8 @@ impl App {
                         draft: self.cfg.clone(),
                         inputs: names(teamsay_audio::devices::list_inputs()),
                         outputs: names(teamsay_audio::devices::list_outputs()),
+                        voice_only,
+                        check: None,
                     });
                 }
                 Action::Join(ch) => {
@@ -1253,6 +1312,41 @@ impl App {
         self.online().is_some()
     }
 
+    // ----- for the overlay -----
+
+    pub fn wants_overlay(&self) -> bool {
+        self.cfg.overlay != OverlayMode::Off && self.is_online()
+    }
+
+    pub fn overlay_corner(&self) -> Corner {
+        self.cfg.overlay_corner
+    }
+
+    /// Whom to show; those who talk come first if not all fit.
+    pub fn overlay_people(&self) -> Vec<Person> {
+        let Some(o) = self.online().filter(|o| !o.afk()) else {
+            return Vec::new();
+        };
+        let everyone = self.cfg.overlay == OverlayMode::Everyone;
+        let mut people: Vec<Person> = o
+            .users
+            .values()
+            .filter(|u| u.channel == o.my_channel())
+            .map(|u| Person {
+                id: u.id,
+                name: u.nickname.clone(),
+                talking: self.speaking(o, u),
+                muted: u.muted || u.server_muted || !o.roles.can(u.role, Permission::Speak),
+            })
+            .filter(|p| everyone || p.talking)
+            .collect();
+        if people.len() > crate::overlay::MOST {
+            people.sort_by_key(|p| !p.talking);
+            people.truncate(crate::overlay::MOST);
+        }
+        people
+    }
+
     // ----- for the tray -----
 
     pub fn muted(&self) -> bool {
@@ -1302,6 +1396,12 @@ impl App {
     }
 
     pub fn note_hidden(&mut self) {
+        self.hidden = true;
+        // Nobody would know that the microphone is still being listened to.
+        if let Some(s) = &mut self.settings {
+            s.check = None;
+        }
+        self.sync_gate();
         self.info(
             tr(
                 "Window closed, TeamSay keeps running in the tray",

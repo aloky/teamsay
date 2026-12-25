@@ -66,6 +66,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: The site shows the same changes as CHANGELOG.md
+        run: python3 scripts/changes-page.py --check
       - run: sudo apt-get update && sudo apt-get install -y musl-tools
       - run: rustup target add x86_64-unknown-linux-musl
       - run: cargo test --locked -p teamsay-protocol -p teamsay-transport -p teamsay-server
@@ -99,11 +101,16 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      # To attest that these files were built here.
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/download-artifact@v4
         with: { path: dist, merge-multiple: true }
       - run: mv dist/release-notes.md .
       - run: cd dist && rm -f ./*.png && sha256sum -- * > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - uses: actions/attest-build-provenance@v4
+        with: { subject-path: dist/* }
       - run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "TeamSay ${GITHUB_REF_NAME#v}" --notes-file release-notes.md
         env:
           GH_TOKEN: ${{ github.token }}

@@ -16,6 +16,7 @@ use egui::Key;
 
 use super::*;
 use crate::icon;
+use crate::invite::Invite;
 
 struct Server {
     rt: tokio::runtime::Runtime,
@@ -641,7 +642,7 @@ fn a_server_is_added_kept_and_removed() {
     s.wait("Nickname: 1 to 32 characters, no control characters");
     s.fill("how others see you", "Tester");
     s.click("Connect");
-    s.wait("Enter the server address");
+    s.wait("Enter an invite link or the server address");
     s.fill("example.org", "voice.test:1");
     s.app.cfg.bookmarks.push(Bookmark {
         name: "Friends".into(),
@@ -650,11 +651,11 @@ fn a_server_is_added_kept_and_removed() {
     });
     s.wait("Friends");
     s.click("New server");
-    s.wait("Server address");
+    s.wait("Invite link or server address");
     s.click(icon::CARET_LEFT);
     s.press("Friends", PointerButton::Secondary);
     s.click("Remove");
-    s.wait("Server address");
+    s.wait("Invite link or server address");
     assert!(s.app.cfg.bookmarks.is_empty());
 }
 
@@ -732,4 +733,154 @@ fn a_sheet_is_swiped_away() {
     s.close_sheet();
     swipe(&mut s, 160.0);
     assert!(s.app.no_sheet());
+}
+
+impl Screen {
+    /// Without a server.
+    fn offline() -> Self {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let app = App::with(Config::default(), KnownServers::default(), Arc::new(|| {}));
+        let mut s = Self {
+            app,
+            ctx,
+            time: 0.0,
+            texts: Vec::new(),
+        };
+        s.frame(vec![]);
+        s
+    }
+}
+
+#[test]
+fn an_invite_link_asks_and_then_connects_to_the_right_server() {
+    let server = Server::start(Store::open_in_memory().unwrap());
+    let invite = |fingerprint| Invite {
+        address: server.address.clone(),
+        fingerprint: Some(fingerprint),
+    };
+    let mut s = Screen::offline();
+    s.app.open_invite("teamsay://join/nothing here");
+    s.wait("This invite link is damaged");
+
+    let link = invite(server.id.fingerprint()).link();
+    s.app
+        .open_invite(&link.replace("https://teamsay.novo.kg/join#", "teamsay://join/"));
+    s.wait("Join this server?");
+    s.click("Join");
+    s.wait("Nickname: 1 to 32 characters, no control characters");
+    s.settle();
+    assert!(!s.app.is_online());
+    // The form behind the sheet has the same hint; the sheet is on top.
+    s.fill("how others see you", "Tester");
+    s.click("Join");
+    s.wait("Lobby");
+    // Alone here: the way to change that is on the screen.
+    s.click("Invite friends");
+    s.wait("Invite link copied. It works only inside your network");
+
+    // Someone else's certificate in the link stops a first connection.
+    let mut s = Screen::offline();
+    s.app.cfg.nickname = "Tester".into();
+    s.app
+        .open_invite(&invite("ab".repeat(32).parse().unwrap()).link());
+    s.click("Join");
+    s.wait("The server's certificate has changed");
+}
+
+#[test]
+fn an_invite_link_fits_into_the_address_field() {
+    let server = Server::start(Store::open_in_memory().unwrap());
+    let link = Invite {
+        address: server.address.clone(),
+        fingerprint: Some(server.id.fingerprint()),
+    }
+    .link();
+    let mut s = Screen::offline();
+    s.fill("how others see you", "Tester");
+    s.fill("example.org", &link);
+    s.click("Connect");
+    s.wait("Lobby");
+    assert_eq!(s.app.cfg.bookmarks[0].address, server.address);
+}
+
+#[test]
+fn the_volume_of_one_person_is_kept() {
+    let server = Server::start(Store::open_in_memory().unwrap());
+    let mut s = Screen::online(&server, "Tester");
+    let _guest = server.link("Guest", &key()).unwrap();
+    s.click("Guest");
+    s.wait("Volume for you: 100 %");
+    s.settle();
+    let label = s
+        .texts
+        .iter()
+        .find(|(t, _)| t.starts_with("Volume for you"));
+    let below = label.unwrap().1.left_bottom() + vec2(80.0, 24.0);
+    s.press_at(below, PointerButton::Primary);
+    let kept = s.app.cfg.volumes.clone();
+    assert!(kept.len() == 1 && kept[0].percent < 100, "{kept:?}");
+    // The sheet stays open while the slider is moved.
+    s.wait(&format!("Volume for you: {} %", kept[0].percent));
+    s.app.set_volume(kept[0].user, 100, true);
+    assert!(s.app.cfg.volumes.is_empty());
+}
+
+#[test]
+fn a_key_from_another_computer_replaces_this_one() {
+    let server = Server::start(Store::open_in_memory().unwrap());
+    let mut s = Screen::online(&server, "Tester");
+    s.menu();
+    s.click("My key…");
+    s.click("Copy my key");
+    let mine = s.app.identity.as_ref().unwrap().key.public_key();
+    s.menu();
+    s.click("My key…");
+    s.click("Use a key from another computer…");
+    s.fill("teamsay-key-…", "teamsay-key-123");
+    s.click("Replace");
+    s.wait("This is not a complete key. Copy it again on the other computer.");
+    let other = key();
+    s.app
+        .key_dialog
+        .as_mut()
+        .unwrap()
+        .set(&other.to_code().unwrap());
+    s.click("Replace");
+    s.settle();
+    let now = s.app.identity.as_ref().unwrap().key.public_key();
+    assert!(now == other.public_key() && now != mine);
+}
+
+#[test]
+fn the_way_the_microphone_opens_is_chosen_in_the_settings() {
+    let mut s = Screen::offline();
+    s.menu();
+    s.click("Settings");
+    s.click("Push-to-talk");
+    s.click("When I talk");
+    s.wait("Louder than the mark: others hear you");
+    s.click("Save");
+    let c = &s.app.cfg;
+    assert!(c.ptt.is_empty() && c.voice);
+    assert_eq!(s.app.audio_settings().voice, Some(-40.0));
+}
+
+#[test]
+fn a_new_version_is_offered() {
+    let mut s = Screen::offline();
+    let v = crate::update::Version::current();
+    s.app.news.0.send(News::Found(v)).unwrap();
+    s.wait(&format!("Update to {v}"));
+    s.app.update = Update::Loading(v);
+    s.app
+        .news
+        .0
+        .send(News::Failed("no network".into()))
+        .unwrap();
+    s.wait(&format!("Update to {v}"));
+    // Installed: the program starts again.
+    s.app.news.0.send(News::Installed).unwrap();
+    s.frame(vec![]);
+    assert!(s.app.quit && s.app.restart == Some(vec![]));
 }

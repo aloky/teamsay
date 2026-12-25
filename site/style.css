@@ -172,3 +172,26 @@ footer a{color:var(--dim);text-decoration:none}
 .bench p strong{color:#fff}
 @media (max-width:700px){.bench{padding:20px 12px}.bench tbody tr>:first-child{padding:10px 14px 10px 10px}.bench thead th:first-child{padding-left:10px}.bench tbody td:nth-child(2){border-radius:0 22px 22px 0}.bench th:last-child,.bench td:last-child{display:none}.app{gap:10px;font-size:1rem}.app i{width:42px;height:42px;border-radius:13px}.app img{width:24px;height:24px}.us .app img{width:30px;height:30px}.level{height:26px;width:calc((100% - 95px)*var(--n,1));margin-right:10px}.bench td b{font-size:1.15rem}.bench p{padding-inline:10px}}
 .made{display:flex;justify-content:center;align-items:center;gap:8px;margin-bottom:16px;color:var(--dim)}
+.join{min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:40px 20px;gap:18px}
+.join h1{font-size:clamp(2.1rem,5vw,3.6rem)}
+.join [hidden]{display:none}
+.join-server{font:600 1.15rem var(--mono);color:var(--accent3);background:var(--card);border-radius:14px;padding:12px 20px;margin:0;overflow-wrap:anywhere}
+.join .button{margin-top:10px}
+.join-help{margin-top:44px;color:var(--dim);max-width:60ch}
+.join-help strong{color:#fff}
+.join-help button{font:inherit;color:#ffbe8a;background:none;border:0;padding:0;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+.changes{max-width:1040px;margin-top:clamp(48px,6vw,88px)}
+.changes h1{text-align:center;margin-bottom:clamp(40px,5vw,72px)}
+.changes article{display:grid;grid-template-columns:210px 1fr;gap:clamp(20px,4vw,56px);align-items:start;background:var(--card);border-radius:32px;padding:clamp(24px,4vw,48px);margin-bottom:14px;scroll-margin-top:100px}
+.changes article>header{display:grid;gap:8px;justify-items:start;color:var(--dim)}
+.changes h2{display:flex;flex-wrap:wrap;align-items:center;gap:12px;color:#fff;font-size:2.6rem}
+.changes h2 em{font:600 .9rem Onest,system-ui,sans-serif;letter-spacing:0;background:#ff6a00;color:#0e0e0e;border-radius:99px;padding:6px 13px}
+.changes h3{color:var(--accent2);font-size:1.3rem;margin:32px 0 14px}
+.changes article>div>:first-child{margin-top:0}
+.changes ul{list-style:none;padding:0}
+.changes li{color:var(--dim);margin-bottom:14px;max-width:68ch}
+.changes li strong{color:#fff;font-weight:600}
+@media (max-width:760px){.changes article{grid-template-columns:1fr;border-radius:24px}}
+nav{gap:clamp(18px,3vw,42px)}
+nav a{white-space:nowrap}
+@media (max-width:980px){nav{display:none}}

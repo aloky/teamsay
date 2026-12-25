@@ -1102,6 +1102,55 @@ pub fn switch(ui: &mut Ui, on: &mut bool, text: &str) {
     }
 }
 
+const TRACK: f32 = 12.0;
+
+/// The track of a slider or a meter, filled up to `at`.
+fn track(ui: &Ui, rect: Rect, at: f32, fill: Color32) {
+    let bar = Rect::from_center_size(rect.center(), vec2(rect.width(), TRACK));
+    let p = ui.painter();
+    p.rect_filled(bar, TRACK / 2.0, c::BUTTON_SIDE);
+    let full = bar.with_max_x(egui::lerp(bar.x_range(), at));
+    if full.width() >= TRACK {
+        p.rect_filled(full, TRACK / 2.0, fill);
+    }
+}
+
+/// How loud the microphone is, 0 to 1.
+pub fn meter(ui: &mut Ui, level: f32) {
+    let size = vec2(ui.available_width(), 28.0);
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    track(ui, rect, level, c::GREEN);
+}
+
+/// A value from 0 to 1. With `level` the track shows that instead, and the knob is the
+/// mark it is compared with.
+pub fn slider(ui: &mut Ui, value: &mut f32, level: Option<f32>) -> Response {
+    const KNOB: f32 = 11.0;
+    let size = vec2(ui.available_width(), 34.0);
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
+    // The knob stays inside at both ends.
+    let run = rect.shrink2(vec2(KNOB, 0.0));
+    if let Some(p) = resp.interact_pointer_pos()
+        && (resp.dragged() || resp.clicked())
+    {
+        *value = ((p.x - run.left()) / run.width()).clamp(0.0, 1.0);
+    }
+    let x = egui::lerp(run.x_range(), *value);
+    match level {
+        Some(l) => {
+            let heard = egui::lerp(run.x_range(), l);
+            let fill = if l >= *value { c::GREEN } else { c::CONTROL };
+            track(ui, rect, (heard - rect.left()) / rect.width(), fill);
+        }
+        None => track(ui, rect, (x - rect.left()) / rect.width(), c::ACCENT),
+    }
+    let at = egui::pos2(x, rect.center().y);
+    let p = ui.painter();
+    p.circle_filled(at + vec2(0.0, 2.0), KNOB, c::BLACK);
+    p.circle_filled(at, KNOB, c::TEXT);
+    clickable(resp)
+}
+
 pub fn enter_pressed(ui: &Ui) -> bool {
     ui.input(|i| i.key_pressed(Key::Enter))
 }
