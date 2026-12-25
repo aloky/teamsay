@@ -34,6 +34,8 @@ pub async fn write_frames(send: &mut SendStream, frames: &[u8]) -> Result<(), Tr
 pub struct Welcome {
     pub user_id: u32,
     pub server_name: String,
+    /// Revision of `channels` and `users` (ADR-0011).
+    pub revision: u64,
     pub channels: Vec<teamsay_protocol::control::Channel>,
     pub users: Vec<teamsay_protocol::control::User>,
 }
@@ -87,16 +89,16 @@ pub async fn hello(
             version: CONTROL_VERSION,
             user_id,
             server_name,
-            channels,
-            users,
+            snapshot,
         } => Ok((
             send,
             recv,
             Welcome {
                 user_id,
                 server_name,
-                channels,
-                users,
+                revision: snapshot.revision,
+                channels: snapshot.channels,
+                users: snapshot.users,
             },
         )),
         ServerMsg::Welcome { .. } => Err(TransportError::Refused(

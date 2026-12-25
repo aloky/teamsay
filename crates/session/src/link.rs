@@ -3,22 +3,35 @@
 
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::Receiver;
+use std::time::{Duration, Instant};
 
 use bytes::Bytes;
-use teamsay_protocol::control::{ClientMsg, ServerMsg};
+use teamsay_protocol::control::{ChatTarget, ErrorCode, Request, ServerMsg, Snapshot, StateEvent};
 use teamsay_protocol::voice::{ClientVoice, SERVER_HEADER_LEN, ServerVoice};
 use teamsay_transport::auth::ClientKey;
 use teamsay_transport::control::{Welcome, read_frame, write_frames};
 use teamsay_transport::quinn::{Connection, RecvStream, SendStream};
 use teamsay_transport::{Fingerprint, Trust};
 
+use crate::control::{ControlState, PING_INTERVAL};
 use crate::pipeline::{Incoming, Outgoing, Stats};
 
 /// From the network task to the UI.
 #[derive(Debug)]
 pub enum Event {
-    Server(ServerMsg),
+    /// A change to the channels and users known so far.
+    State(StateEvent),
+    /// Replaces all channels and users: an event was missed.
+    Snapshot(Snapshot),
+    Chat {
+        from: u32,
+        target: ChatTarget,
+        text: String,
+    },
+    /// The server did not carry out a request.
+    RequestFailed { request: Request, code: ErrorCode },
     /// The connection ended; no more events follow.
     Closed(String),
 }
@@ -32,7 +45,9 @@ pub struct Link {
     pub conn: Connection,
     /// The server certificate's fingerprint, to remember on first use.
     pub fingerprint: Fingerprint,
-    commands: tokio::sync::mpsc::UnboundedSender<ClientMsg>,
+    commands: tokio::sync::mpsc::UnboundedSender<Request>,
+    /// Microseconds; 0 before the first answered ping.
+    control_rtt: Arc<AtomicU64>,
     /// For the audio encoder.
     pub outgoing: tokio::sync::mpsc::Sender<Outgoing>,
     /// For the audio playout; taken by the first [`crate::audio::Audio`].
@@ -69,10 +84,13 @@ impl Link {
         let (outgoing, out_rx) = tokio::sync::mpsc::channel(64);
         let (in_tx, in_rx) = std::sync::mpsc::sync_channel(256);
         let (ev_tx, events) = std::sync::mpsc::channel();
+        let control_rtt = Arc::new(AtomicU64::new(0));
         let task = tokio::spawn(run(
             conn.clone(),
             send,
             recv,
+            ControlState::new(welcome.revision),
+            Arc::clone(&control_rtt),
             cmd_rx,
             out_rx,
             in_tx,
@@ -85,6 +103,7 @@ impl Link {
             conn,
             fingerprint,
             commands,
+            control_rtt,
             outgoing,
             incoming: Some(in_rx),
             events,
@@ -92,8 +111,17 @@ impl Link {
         })
     }
 
-    pub fn send(&self, msg: ClientMsg) {
-        let _ = self.commands.send(msg);
+    pub fn send(&self, request: Request) {
+        let _ = self.commands.send(request);
+    }
+
+    /// Round trip of the last ping on the control stream, server handling included
+    /// (`conn.rtt()` is the network alone).
+    pub fn control_rtt(&self) -> Option<Duration> {
+        match self.control_rtt.load(Ordering::Relaxed) {
+            0 => None,
+            us => Some(Duration::from_micros(us)),
+        }
     }
 
     pub fn disconnect(self) {
@@ -136,7 +164,9 @@ async fn run(
     conn: Connection,
     mut send: SendStream,
     recv: RecvStream,
-    mut commands: tokio::sync::mpsc::UnboundedReceiver<ClientMsg>,
+    mut control: ControlState,
+    control_rtt: Arc<AtomicU64>,
+    mut commands: tokio::sync::mpsc::UnboundedReceiver<Request>,
     mut outgoing: tokio::sync::mpsc::Receiver<Outgoing>,
     incoming: std::sync::mpsc::SyncSender<Incoming>,
     events: std::sync::mpsc::Sender<Event>,
@@ -153,7 +183,11 @@ async fn run(
 
     let mut buf = Vec::with_capacity(teamsay_protocol::MAX_DATAGRAM_SIZE);
     let mut frame = Vec::new();
+    let mut ticker = tokio::time::interval(PING_INTERVAL);
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let reason = loop {
+        // Control messages to send after this turn.
+        frame.clear();
         tokio::select! {
             f = outgoing.recv() => {
                 let Some(f) = f else { continue };
@@ -181,22 +215,41 @@ async fn run(
                 };
                 // Playout behind or not running: drop, the jitter buffer conceals it.
                 if incoming.try_send(frame).is_err() {
-                    stats.incoming_dropped.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    stats.incoming_dropped.fetch_add(1, Ordering::Relaxed);
                 }
             }
             m = ctl_rx.recv() => match m {
-                Some(Ok(m)) => emit(Event::Server(m)),
+                Some(Ok(m)) => match control.receive(m, Instant::now()) {
+                    Ok(o) => {
+                        if let Some(rtt) = control.rtt() {
+                            let us = u64::try_from(rtt.as_micros()).unwrap_or(u64::MAX);
+                            control_rtt.store(us.max(1), Ordering::Relaxed);
+                        }
+                        if let Some(e) = o.event {
+                            emit(e);
+                        }
+                        if let Some(m) = o.send {
+                            m.encode_frame(&mut frame);
+                        }
+                    }
+                    Err(e) => break e,
+                },
                 Some(Err(e)) => break e,
                 None => break "control stream closed".into(),
             },
             c = commands.recv() => {
                 let Some(c) = c else { break "closed".into() };
-                frame.clear();
-                c.encode_frame(&mut frame);
-                if let Err(e) = write_frames(&mut send, &frame).await {
-                    break e.to_string();
-                }
+                control.request(c).encode_frame(&mut frame);
             }
+            _ = ticker.tick() => match control.tick(Instant::now()) {
+                Ok(due) => due.iter().for_each(|m| m.encode_frame(&mut frame)),
+                Err(e) => break e,
+            },
+        }
+        if !frame.is_empty()
+            && let Err(e) = write_frames(&mut send, &frame).await
+        {
+            break e.to_string();
         }
     };
     reader.abort();

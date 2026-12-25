@@ -8,6 +8,10 @@
 //! events as users join, leave, move, mute or chat. A new session of a user who is
 //! already online replaces the old one (reconnects after a dead connection).
 //!
+//! Each request is answered with a `Reply`: ok or an error code. State events carry a
+//! server-wide revision, so a client can tell that it missed one and ask for a
+//! snapshot (ADR-0011).
+//!
 //! Each valid voice datagram is re-encoded once with the sender's user id and sent,
 //! without decoding the audio, to the other users of the sender's channel who are
 //! not deafened. Voice from muted users and from connections without `Welcome` is
@@ -22,8 +26,8 @@ use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use teamsay_protocol::control::{
-    CONTROL_VERSION, Channel, ChatTarget, ClientMsg, PublicKey, RefuseReason, ServerMsg, User,
-    hello_version, validate_chat, validate_nickname,
+    CONTROL_VERSION, Channel, ChatTarget, ClientMsg, ErrorCode, PublicKey, RefuseReason, Request,
+    ServerMsg, Snapshot, StateEvent, User, hello_version, validate_chat, validate_nickname,
 };
 use teamsay_protocol::voice::ClientVoice;
 use teamsay_transport::auth;
@@ -36,6 +40,9 @@ use crate::store::Store;
 pub const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
 /// Control frames queued for one user before the server gives up on it.
 const CONTROL_QUEUE: usize = 256;
+/// Pings answered per user per second, apart from the request limit so that a burst
+/// of requests cannot make the server look dead. The rest are ignored.
+const MAX_PINGS_PER_SEC: u32 = 5;
 
 #[derive(Debug, Clone)]
 pub struct RelayConfig {
@@ -44,7 +51,7 @@ pub struct RelayConfig {
     /// Voice datagrams accepted per user per second; the rest are dropped.
     /// Nominal rate is 50 (20 ms frames).
     pub max_packets_per_sec: u32,
-    /// Control messages accepted per user per second; the rest are dropped.
+    /// Requests accepted per user per second; the rest get `RateLimited`.
     pub max_control_per_sec: u32,
     pub server_name: String,
     /// Channel names in display order; ids are 1, 2, ... New users join the first.
@@ -81,10 +88,43 @@ impl Member {
     }
 }
 
+/// Everyone online and the revision of that state, under one lock so that every
+/// client sees the same events in the same order.
+#[derive(Default)]
+struct Members {
+    by_id: HashMap<u32, Member>,
+    /// Revision of the last state event.
+    revision: u64,
+}
+
+impl Members {
+    /// Sends the next state event to everyone in `by_id`.
+    fn announce(&mut self, event: StateEvent) {
+        self.revision += 1;
+        let f = frame(&ServerMsg::Event {
+            revision: self.revision,
+            event,
+        });
+        for m in self.by_id.values() {
+            m.send(&f);
+        }
+    }
+
+    fn snapshot(&self, channels: &[Channel]) -> Snapshot {
+        let mut users: Vec<User> = self.by_id.values().map(|m| m.user.clone()).collect();
+        users.sort_by_key(|u| u.id);
+        Snapshot {
+            revision: self.revision,
+            channels: channels.to_vec(),
+            users,
+        }
+    }
+}
+
 pub struct Relay {
     cfg: RelayConfig,
     channels: Vec<Channel>,
-    members: RwLock<HashMap<u32, Member>>,
+    members: RwLock<Members>,
     /// Connections accepted or in handshake; bounds work before a user is registered.
     active: AtomicUsize,
     next_session: AtomicU64,
@@ -107,7 +147,7 @@ impl Relay {
         Arc::new(Self {
             cfg,
             channels,
-            members: RwLock::new(HashMap::new()),
+            members: RwLock::new(Members::default()),
             active: AtomicUsize::new(0),
             next_session: AtomicU64::new(1),
             store: Arc::new(Mutex::new(store)),
@@ -116,7 +156,7 @@ impl Relay {
 
     /// Registered users, i.e. connections past `Welcome`.
     pub fn peer_count(&self) -> usize {
-        self.members.read().expect("members lock").len()
+        self.members.read().expect("members lock").by_id.len()
     }
 
     /// Accepts connections until the endpoint is closed.
@@ -192,7 +232,7 @@ impl Relay {
         let writer = tokio::spawn(write_loop(send, rx));
 
         let reason = tokio::select! {
-            r = self.control_loop(id, &mut recv) => r,
+            r = self.control_loop(id, session, &mut recv) => r,
             e = self.voice_loop(id, &conn) => e.to_string(),
         };
 
@@ -279,21 +319,19 @@ impl Relay {
         let mut members = self.members.write().expect("members lock");
         let lower = nickname.to_lowercase();
         if members
+            .by_id
             .iter()
             .any(|(&other, m)| other != id && m.user.nickname.to_lowercase() == lower)
         {
             return Err(RefuseReason::NicknameTaken);
         }
-        if !members.contains_key(&id) && members.len() >= self.cfg.max_peers {
+        if !members.by_id.contains_key(&id) && members.by_id.len() >= self.cfg.max_peers {
             return Err(RefuseReason::ServerFull);
         }
-        if let Some(old) = members.remove(&id) {
+        if let Some(old) = members.by_id.remove(&id) {
             tracing::info!(user = id, "new session replaces the old one");
             old.conn.close(2u32.into(), b"replaced by a new session");
-            let left = frame(&ServerMsg::UserLeft { user: id });
-            for m in members.values() {
-                m.send(&left);
-            }
+            members.announce(StateEvent::UserLeft { user: id });
         }
         let user = User {
             id,
@@ -303,48 +341,40 @@ impl Relay {
             deafened: false,
         };
         let (tx, rx) = tokio::sync::mpsc::channel(CONTROL_QUEUE);
-        let mut users: Vec<User> = members.values().map(|m| m.user.clone()).collect();
-        users.push(user.clone());
-        users.sort_by_key(|u| u.id);
-        let welcome = frame(&ServerMsg::Welcome {
-            version: CONTROL_VERSION,
-            user_id: id,
-            server_name: self.cfg.server_name.clone(),
-            channels: self.channels.clone(),
-            users,
-        });
-        tx.try_send(welcome).expect("fresh queue has room");
-        let joined = frame(&ServerMsg::UserJoined(user.clone()));
-        for m in members.values() {
-            m.send(&joined);
-        }
-        members.insert(
+        // Announced before the user is in the map: its own join is in the snapshot.
+        members.announce(StateEvent::UserJoined(user.clone()));
+        members.by_id.insert(
             id,
             Member {
                 user,
                 session,
                 conn: conn.clone(),
-                tx,
+                tx: tx.clone(),
             },
         );
+        let welcome = frame(&ServerMsg::Welcome {
+            version: CONTROL_VERSION,
+            user_id: id,
+            server_name: self.cfg.server_name.clone(),
+            snapshot: members.snapshot(&self.channels),
+        });
+        tx.try_send(welcome).expect("fresh queue has room");
         Ok((id, rx))
     }
 
     /// Removes the user if `session` is still its current one.
     fn unregister(&self, id: u32, session: u64) {
         let mut members = self.members.write().expect("members lock");
-        if members.get(&id).is_some_and(|m| m.session == session) {
-            members.remove(&id);
-            let left = frame(&ServerMsg::UserLeft { user: id });
-            for m in members.values() {
-                m.send(&left);
-            }
+        if members.by_id.get(&id).is_some_and(|m| m.session == session) {
+            members.by_id.remove(&id);
+            members.announce(StateEvent::UserLeft { user: id });
         }
     }
 
     /// Handles control messages until the stream ends; returns why.
-    async fn control_loop(&self, id: u32, recv: &mut RecvStream) -> String {
+    async fn control_loop(&self, id: u32, session: u64, recv: &mut RecvStream) -> String {
         let mut limiter = RateLimiter::new(self.cfg.max_control_per_sec);
+        let mut pings = RateLimiter::new(MAX_PINGS_PER_SEC);
         let mut body = Vec::new();
         loop {
             match read_frame(recv, &mut body).await {
@@ -352,50 +382,74 @@ impl Relay {
                 Ok(false) => return "control stream closed".into(),
                 Err(e) => return e.to_string(),
             }
-            if !limiter.allow(Instant::now()) {
-                tracing::debug!(user = id, "control rate limited, dropping message");
-                continue;
-            }
             match ClientMsg::decode(&body) {
                 Ok(ClientMsg::Hello { .. } | ClientMsg::Authenticate { .. }) => {
                     return "handshake message after Welcome".into();
                 }
-                Ok(msg) => self.apply(id, msg),
+                Ok(ClientMsg::Ping { token }) => {
+                    if pings.allow(Instant::now()) {
+                        self.send_to(id, session, &ServerMsg::Pong { token });
+                    }
+                }
+                Ok(ClientMsg::Request {
+                    id: request_id,
+                    request,
+                }) => {
+                    let result = if limiter.allow(Instant::now()) {
+                        self.apply(id, session, request)
+                    } else {
+                        tracing::debug!(user = id, "control rate limited, refusing request");
+                        Err(ErrorCode::RateLimited)
+                    };
+                    let reply = ServerMsg::Reply {
+                        id: request_id,
+                        result,
+                    };
+                    self.send_to(id, session, &reply);
+                }
                 Err(e) => return format!("malformed control message: {e}"),
             }
         }
     }
 
-    fn apply(&self, id: u32, msg: ClientMsg) {
+    /// Queues a message for one session, unless it is no longer the user's current one.
+    fn send_to(&self, id: u32, session: u64, msg: &ServerMsg) {
+        let members = self.members.read().expect("members lock");
+        if let Some(m) = members.by_id.get(&id).filter(|m| m.session == session) {
+            m.send(&frame(msg));
+        }
+    }
+
+    /// Carries out a request. One that changes nothing is a success without an event.
+    fn apply(&self, id: u32, session: u64, request: Request) -> Result<(), ErrorCode> {
         let mut members = self.members.write().expect("members lock");
-        let Some(me) = members.get_mut(&id) else {
-            return;
+        let Some(me) = members.by_id.get_mut(&id).filter(|m| m.session == session) else {
+            // Replaced by a newer session: this one is closed, nobody reads the reply.
+            return Ok(());
         };
-        let event = match msg {
-            ClientMsg::Hello { .. } | ClientMsg::Authenticate { .. } => return,
-            ClientMsg::Join { channel } => {
-                if channel == me.user.channel || !self.channels.iter().any(|c| c.id == channel) {
-                    return;
+        match request {
+            Request::Join { channel } => {
+                if !self.channels.iter().any(|c| c.id == channel) {
+                    return Err(ErrorCode::UnknownChannel);
                 }
-                me.user.channel = channel;
-                ServerMsg::UserMoved { user: id, channel }
-            }
-            ClientMsg::SetState { muted, deafened } => {
-                if (muted, deafened) == (me.user.muted, me.user.deafened) {
-                    return;
-                }
-                me.user.muted = muted;
-                me.user.deafened = deafened;
-                ServerMsg::UserState {
-                    user: id,
-                    muted,
-                    deafened,
+                if channel != me.user.channel {
+                    me.user.channel = channel;
+                    members.announce(StateEvent::UserMoved { user: id, channel });
                 }
             }
-            ClientMsg::Chat { target, text } => {
-                let Some(text) = validate_chat(&text) else {
-                    return;
-                };
+            Request::SetState { muted, deafened } => {
+                if (muted, deafened) != (me.user.muted, me.user.deafened) {
+                    me.user.muted = muted;
+                    me.user.deafened = deafened;
+                    members.announce(StateEvent::UserState {
+                        user: id,
+                        muted,
+                        deafened,
+                    });
+                }
+            }
+            Request::Chat { target, text } => {
+                let text = validate_chat(&text).ok_or(ErrorCode::InvalidText)?;
                 let channel = me.user.channel;
                 let f = frame(&ServerMsg::Chat {
                     from: id,
@@ -403,18 +457,20 @@ impl Relay {
                     text,
                 });
                 // The sender gets its own message back as confirmation.
-                for m in members.values() {
+                for m in members.by_id.values() {
                     if target == ChatTarget::Server || m.user.channel == channel {
                         m.send(&f);
                     }
                 }
-                return;
             }
-        };
-        let f = frame(&event);
-        for m in members.values() {
-            m.send(&f);
+            Request::Snapshot => {
+                let f = frame(&ServerMsg::Snapshot(members.snapshot(&self.channels)));
+                if let Some(m) = members.by_id.get(&id) {
+                    m.send(&f);
+                }
+            }
         }
+        Ok(())
     }
 
     async fn voice_loop(
@@ -447,14 +503,14 @@ impl Relay {
 
     fn fan_out(&self, from: u32, packet: Bytes) {
         let members = self.members.read().expect("members lock");
-        let Some(sender) = members.get(&from) else {
+        let Some(sender) = members.by_id.get(&from) else {
             return;
         };
         if sender.user.muted {
             return;
         }
         let channel = sender.user.channel;
-        for (&id, m) in members.iter() {
+        for (&id, m) in members.by_id.iter() {
             if id == from || m.user.channel != channel || m.user.deafened {
                 continue;
             }

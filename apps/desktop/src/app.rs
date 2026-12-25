@@ -13,7 +13,7 @@ use egui::{
 };
 use egui_phosphor::fill as icon;
 use teamsay_protocol::control::{
-    Channel, ChatTarget, ClientMsg, ServerMsg, User, validate_chat, validate_nickname,
+    Channel, ChatTarget, ErrorCode, Request, StateEvent, User, validate_chat, validate_nickname,
 };
 use teamsay_session::audio::{Audio, AudioSettings, Shared};
 use teamsay_session::link::{Event, Link, Wake, server_key};
@@ -342,7 +342,7 @@ impl App {
             }
         }
         if self.cfg.muted || self.cfg.deafened {
-            link.send(ClientMsg::SetState {
+            link.send(Request::SetState {
                 muted: self.cfg.muted,
                 deafened: self.cfg.deafened,
             });
@@ -407,7 +407,7 @@ impl App {
 
     fn send_state(&self) {
         if let Some(o) = self.online() {
-            o.link.send(ClientMsg::SetState {
+            o.link.send(Request::SetState {
                 muted: self.cfg.muted,
                 deafened: self.cfg.deafened,
             });
@@ -472,7 +472,34 @@ impl App {
         };
         for e in events {
             match e {
-                Event::Server(m) => self.apply(m),
+                Event::State(e) => self.apply(e),
+                Event::Snapshot(s) => {
+                    if let Conn::Online(o) = &mut self.conn {
+                        o.channels = s.channels;
+                        o.users = s.users.into_iter().map(|u| (u.id, u)).collect();
+                        let gone = match self.selected {
+                            Selected::Server => false,
+                            Selected::Channel(id) => !o.channels.iter().any(|c| c.id == id),
+                            Selected::User(id) => !o.users.contains_key(&id),
+                        };
+                        if gone {
+                            self.selected = Selected::Server;
+                        }
+                    }
+                }
+                Event::Chat { from, target, text } => {
+                    let Some(nick) = self.online().map(|o| o.nick(from)) else {
+                        continue;
+                    };
+                    self.push(chat_tab(target), Kind::Chat, Some(nick), text);
+                }
+                Event::RequestFailed { request, code } => {
+                    let tab = match &request {
+                        Request::Chat { target, .. } => chat_tab(*target),
+                        _ => Tab::Server,
+                    };
+                    self.push(tab, Kind::Error, None, request_error(&request, code));
+                }
                 Event::Closed(reason) => {
                     self.disconnect(false);
                     self.error(format!("Соединение потеряно: {reason}"));
@@ -481,37 +508,36 @@ impl App {
         }
     }
 
-    fn apply(&mut self, m: ServerMsg) {
+    fn apply(&mut self, e: StateEvent) {
         let Conn::Online(o) = &mut self.conn else {
             return;
         };
-        let (tab, kind, from, text) = match m {
-            ServerMsg::UserJoined(u) => {
+        let text = match e {
+            StateEvent::UserJoined(u) => {
                 let t = format!("{} подключился", u.nickname);
                 o.users.insert(u.id, u);
-                (Tab::Server, Kind::Info, None, t)
+                t
             }
-            ServerMsg::UserLeft { user } => {
+            StateEvent::UserLeft { user } => {
                 let t = format!("{} отключился", o.nick(user));
                 o.users.remove(&user);
                 if self.selected == Selected::User(user) {
                     self.selected = Selected::Server;
                 }
-                (Tab::Server, Kind::Info, None, t)
+                t
             }
-            ServerMsg::UserMoved { user, channel } => {
+            StateEvent::UserMoved { user, channel } => {
                 if let Some(u) = o.users.get_mut(&user) {
                     u.channel = channel;
                 }
                 let ch = o.channel_name(channel).to_owned();
-                let t = if user == o.me {
+                if user == o.me {
                     format!("Вы перешли в «{ch}»")
                 } else {
                     format!("{} перешёл в «{ch}»", o.nick(user))
-                };
-                (Tab::Server, Kind::Info, None, t)
+                }
             }
-            ServerMsg::UserState {
+            StateEvent::UserState {
                 user,
                 muted,
                 deafened,
@@ -522,18 +548,8 @@ impl App {
                 }
                 return;
             }
-            ServerMsg::Chat { from, target, text } => {
-                let tab = match target {
-                    ChatTarget::Server => Tab::Server,
-                    ChatTarget::Channel => Tab::Channel,
-                };
-                (tab, Kind::Chat, Some(o.nick(from)), text)
-            }
-            ServerMsg::Welcome { .. } | ServerMsg::Refused { .. } | ServerMsg::Challenge { .. } => {
-                return;
-            }
         };
-        self.push(tab, kind, from, text);
+        self.info(text);
     }
 
     fn run_actions(&mut self) {
@@ -589,7 +605,7 @@ impl App {
                     if let Some(o) = self.online()
                         && o.my_channel() != ch
                     {
-                        o.link.send(ClientMsg::Join { channel: ch });
+                        o.link.send(Request::Join { channel: ch });
                     }
                 }
                 Action::Select(s) => self.selected = s,
@@ -600,7 +616,7 @@ impl App {
                     };
                     if let (Some(o), Some(text)) = (self.online(), validate_chat(&self.chat_input))
                     {
-                        o.link.send(ClientMsg::Chat { target, text });
+                        o.link.send(Request::Chat { target, text });
                         self.chat_input.clear();
                     }
                 }
@@ -687,6 +703,28 @@ impl App {
 /// First four bytes of a fingerprint, enough to recognise it in the log.
 fn short_fp(fp: &Fingerprint) -> String {
     fp.to_string().chars().take(11).collect()
+}
+
+fn chat_tab(target: ChatTarget) -> Tab {
+    match target {
+        ChatTarget::Server => Tab::Server,
+        ChatTarget::Channel => Tab::Channel,
+    }
+}
+
+fn request_error(request: &Request, code: ErrorCode) -> String {
+    let what = match request {
+        Request::Join { .. } => "Не удалось перейти в канал",
+        Request::SetState { .. } => "Сервер не принял состояние микрофона и звука",
+        Request::Chat { .. } => "Сообщение не отправлено",
+        Request::Snapshot => "Не удалось обновить список пользователей",
+    };
+    let why = match code {
+        ErrorCode::RateLimited => "слишком много запросов, повторите через секунду",
+        ErrorCode::UnknownChannel => "такого канала нет",
+        ErrorCode::InvalidText => "недопустимый текст",
+    };
+    format!("{what}: {why}")
 }
 
 fn connect_error(e: &anyhow::Error) -> String {
@@ -1131,6 +1169,9 @@ impl App {
                 ui.add_space(8.0);
                 kv(ui, "Адрес", &o.address);
                 kv(ui, "Пинг", &format!("{} мс", o.link.conn.rtt().as_millis()));
+                if let Some(rtt) = o.link.control_rtt() {
+                    kv(ui, "Отклик", &format!("{} мс", rtt.as_millis()));
+                }
                 kv(ui, "В сети", &o.users.len().to_string());
                 kv(ui, "Каналов", &o.channels.len().to_string());
                 kv(ui, "Вы", &o.nick(o.me));

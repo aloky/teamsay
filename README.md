@@ -11,7 +11,8 @@ Self-hosted desktop voice chat for gaming teams. Client and server in Rust.
 P0 (technical spike) in progress. Done so far:
 
 - `crates/protocol` — voice datagrams, control messages: nickname, channels, users, chat
-  ([ADR-0005](docs/adr/0005-control-protocol.md)).
+  ([ADR-0005](docs/adr/0005-control-protocol.md),
+  [ADR-0011](docs/adr/0011-control-replies-and-revisions.md)).
 - `crates/transport` — QUIC (Quinn), TLS 1.3, pinned server certificate, client identity
   keys and challenge signatures.
 - `crates/audio` — capture, resampling, Opus, jitter buffer, mixer, playback.

@@ -22,5 +22,8 @@ cpal = "0.18"
 # window is in the background without a keyboard hook.
 device_query = "4"
 
+[dev-dependencies]
+teamsay-server = { path = "../../apps/server" }
+
 [lints]
 workspace = true

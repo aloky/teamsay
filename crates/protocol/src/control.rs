@@ -17,6 +17,15 @@
 //! datagrams are relayed only between users in the same channel and only after
 //! `Welcome`.
 //!
+//! After `Welcome` (ADR-0011):
+//!
+//! - Every client request carries a `request_id` and gets exactly one `Reply` with the
+//!   same id: ok, or an [`ErrorCode`]. Events caused by a request precede its reply.
+//! - Every state event ([`StateEvent`]) carries a server-wide `revision`, one higher
+//!   than the previous. `Welcome` and `Snapshot` give the full state at a revision; a
+//!   client that sees a gap asks for a snapshot. Chat is not state and has no revision.
+//! - `Ping { token }` is answered by `Pong` with the same token.
+//!
 //! Frame: `len: u32 BE` (body length, at most [`MAX_CONTROL_FRAME_SIZE`]), then the
 //! body: `tag: u8` and the fields in order. Integers are big-endian, `bool` is one
 //! byte 0/1, strings are `len: u16 BE` + UTF-8, lists are `count: u16 BE` + items.
@@ -25,7 +34,8 @@
 use crate::MAX_CONTROL_FRAME_SIZE;
 
 /// Control protocol version, sent in `Hello` and `Welcome`. 2: authentication.
-pub const CONTROL_VERSION: u16 = 2;
+/// 3: request ids and replies, event revisions, snapshots, ping.
+pub const CONTROL_VERSION: u16 = 3;
 /// Length prefix of a control frame.
 pub const FRAME_HEADER_LEN: usize = 4;
 
@@ -123,6 +133,21 @@ pub enum ClientMsg {
     Authenticate {
         signature: Signature,
     },
+    /// Answered by [`ServerMsg::Reply`] with the same id.
+    Request {
+        /// Chosen by the client; the server only echoes it.
+        id: u32,
+        request: Request,
+    },
+    /// Answered by [`ServerMsg::Pong`] with the same token.
+    Ping {
+        token: u32,
+    },
+}
+
+/// What a client can ask for after `Welcome`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Request {
     Join {
         channel: u32,
     },
@@ -134,25 +159,33 @@ pub enum ClientMsg {
         target: ChatTarget,
         text: String,
     },
+    /// The full state again; [`ServerMsg::Snapshot`] arrives before the reply.
+    Snapshot,
 }
 
+/// Why a request was not carried out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ErrorCode {
+    /// Too many requests; try again in a second.
+    RateLimited,
+    UnknownChannel,
+    /// Chat text empty, too long or with control characters.
+    InvalidText,
+}
+
+/// Channels and users at a revision.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ServerMsg {
-    Welcome {
-        version: u16,
-        /// The receiving user's id.
-        user_id: u32,
-        server_name: String,
-        channels: Vec<Channel>,
-        /// Everyone online, the receiving user included.
-        users: Vec<User>,
-    },
-    Refused {
-        reason: RefuseReason,
-    },
-    Challenge {
-        nonce: Nonce,
-    },
+pub struct Snapshot {
+    /// The last state event included; the next event has `revision + 1`.
+    pub revision: u64,
+    pub channels: Vec<Channel>,
+    /// Everyone online, the receiving user included.
+    pub users: Vec<User>,
+}
+
+/// A change to the state in [`Snapshot`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StateEvent {
     UserJoined(User),
     UserLeft {
         user: u32,
@@ -166,10 +199,39 @@ pub enum ServerMsg {
         muted: bool,
         deafened: bool,
     },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ServerMsg {
+    Welcome {
+        version: u16,
+        /// The receiving user's id.
+        user_id: u32,
+        server_name: String,
+        snapshot: Snapshot,
+    },
+    Refused {
+        reason: RefuseReason,
+    },
+    Challenge {
+        nonce: Nonce,
+    },
+    Event {
+        revision: u64,
+        event: StateEvent,
+    },
     Chat {
         from: u32,
         target: ChatTarget,
         text: String,
+    },
+    Reply {
+        id: u32,
+        result: Result<(), ErrorCode>,
+    },
+    Snapshot(Snapshot),
+    Pong {
+        token: u32,
     },
 }
 
@@ -193,6 +255,8 @@ mod tag {
     pub const SET_STATE: u8 = 0x03;
     pub const CHAT: u8 = 0x04;
     pub const AUTHENTICATE: u8 = 0x05;
+    pub const GET_SNAPSHOT: u8 = 0x06;
+    pub const PING: u8 = 0x07;
 
     pub const WELCOME: u8 = 0x81;
     pub const REFUSED: u8 = 0x82;
@@ -202,6 +266,9 @@ mod tag {
     pub const USER_STATE: u8 = 0x86;
     pub const S_CHAT: u8 = 0x87;
     pub const CHALLENGE: u8 = 0x88;
+    pub const PONG: u8 = 0x89;
+    pub const REPLY: u8 = 0x8A;
+    pub const SNAPSHOT: u8 = 0x8B;
 }
 
 impl ClientMsg {
@@ -222,19 +289,32 @@ impl ClientMsg {
                 w.u8(tag::AUTHENTICATE);
                 w.bytes(signature);
             }
-            Self::Join { channel } => {
-                w.u8(tag::JOIN);
-                w.u32(*channel);
-            }
-            Self::SetState { muted, deafened } => {
-                w.u8(tag::SET_STATE);
-                w.bool(*muted);
-                w.bool(*deafened);
-            }
-            Self::Chat { target, text } => {
-                w.u8(tag::CHAT);
-                w.target(*target);
-                w.str(text);
+            Self::Request { id, request } => match request {
+                Request::Join { channel } => {
+                    w.u8(tag::JOIN);
+                    w.u32(*id);
+                    w.u32(*channel);
+                }
+                Request::SetState { muted, deafened } => {
+                    w.u8(tag::SET_STATE);
+                    w.u32(*id);
+                    w.bool(*muted);
+                    w.bool(*deafened);
+                }
+                Request::Chat { target, text } => {
+                    w.u8(tag::CHAT);
+                    w.u32(*id);
+                    w.target(*target);
+                    w.str(text);
+                }
+                Request::Snapshot => {
+                    w.u8(tag::GET_SNAPSHOT);
+                    w.u32(*id);
+                }
+            },
+            Self::Ping { token } => {
+                w.u8(tag::PING);
+                w.u32(*token);
             }
         });
     }
@@ -251,15 +331,29 @@ impl ClientMsg {
             tag::AUTHENTICATE => Self::Authenticate {
                 signature: r.array()?,
             },
-            tag::JOIN => Self::Join { channel: r.u32()? },
-            tag::SET_STATE => Self::SetState {
-                muted: r.bool()?,
-                deafened: r.bool()?,
+            tag::JOIN => Self::Request {
+                id: r.u32()?,
+                request: Request::Join { channel: r.u32()? },
             },
-            tag::CHAT => Self::Chat {
-                target: r.target()?,
-                text: r.str()?,
+            tag::SET_STATE => Self::Request {
+                id: r.u32()?,
+                request: Request::SetState {
+                    muted: r.bool()?,
+                    deafened: r.bool()?,
+                },
             },
+            tag::CHAT => Self::Request {
+                id: r.u32()?,
+                request: Request::Chat {
+                    target: r.target()?,
+                    text: r.str()?,
+                },
+            },
+            tag::GET_SNAPSHOT => Self::Request {
+                id: r.u32()?,
+                request: Request::Snapshot,
+            },
+            tag::PING => Self::Ping { token: r.u32()? },
             t => return Err(ControlError::UnknownTag(t)),
         };
         r.finish()?;
@@ -275,22 +369,13 @@ impl ServerMsg {
                 version,
                 user_id,
                 server_name,
-                channels,
-                users,
+                snapshot,
             } => {
                 w.u8(tag::WELCOME);
                 w.u16(*version);
                 w.u32(*user_id);
                 w.str(server_name);
-                w.u16(len_u16(channels.len()));
-                for c in channels {
-                    w.u32(c.id);
-                    w.str(&c.name);
-                }
-                w.u16(len_u16(users.len()));
-                for u in users {
-                    w.user(u);
-                }
+                w.snapshot(snapshot);
             }
             Self::Refused { reason } => {
                 w.u8(tag::REFUSED);
@@ -309,34 +394,58 @@ impl ServerMsg {
                 w.u8(tag::CHALLENGE);
                 w.bytes(nonce);
             }
-            Self::UserJoined(u) => {
-                w.u8(tag::USER_JOINED);
-                w.user(u);
-            }
-            Self::UserLeft { user } => {
-                w.u8(tag::USER_LEFT);
-                w.u32(*user);
-            }
-            Self::UserMoved { user, channel } => {
-                w.u8(tag::USER_MOVED);
-                w.u32(*user);
-                w.u32(*channel);
-            }
-            Self::UserState {
-                user,
-                muted,
-                deafened,
-            } => {
-                w.u8(tag::USER_STATE);
-                w.u32(*user);
-                w.bool(*muted);
-                w.bool(*deafened);
-            }
+            Self::Event { revision, event } => match event {
+                StateEvent::UserJoined(u) => {
+                    w.u8(tag::USER_JOINED);
+                    w.u64(*revision);
+                    w.user(u);
+                }
+                StateEvent::UserLeft { user } => {
+                    w.u8(tag::USER_LEFT);
+                    w.u64(*revision);
+                    w.u32(*user);
+                }
+                StateEvent::UserMoved { user, channel } => {
+                    w.u8(tag::USER_MOVED);
+                    w.u64(*revision);
+                    w.u32(*user);
+                    w.u32(*channel);
+                }
+                StateEvent::UserState {
+                    user,
+                    muted,
+                    deafened,
+                } => {
+                    w.u8(tag::USER_STATE);
+                    w.u64(*revision);
+                    w.u32(*user);
+                    w.bool(*muted);
+                    w.bool(*deafened);
+                }
+            },
             Self::Chat { from, target, text } => {
                 w.u8(tag::S_CHAT);
                 w.u32(*from);
                 w.target(*target);
                 w.str(text);
+            }
+            Self::Reply { id, result } => {
+                w.u8(tag::REPLY);
+                w.u32(*id);
+                w.u8(match result {
+                    Ok(()) => 0,
+                    Err(ErrorCode::RateLimited) => 1,
+                    Err(ErrorCode::UnknownChannel) => 2,
+                    Err(ErrorCode::InvalidText) => 3,
+                });
+            }
+            Self::Snapshot(s) => {
+                w.u8(tag::SNAPSHOT);
+                w.snapshot(s);
+            }
+            Self::Pong { token } => {
+                w.u8(tag::PONG);
+                w.u32(*token);
             }
         });
     }
@@ -345,31 +454,12 @@ impl ServerMsg {
     pub fn decode(body: &[u8]) -> Result<Self, ControlError> {
         let mut r = Reader(body);
         let msg = match r.u8()? {
-            tag::WELCOME => {
-                let version = r.u16()?;
-                let user_id = r.u32()?;
-                let server_name = r.str()?;
-                let n = r.u16()?;
-                let mut channels = Vec::with_capacity(usize::from(n).min(256));
-                for _ in 0..n {
-                    channels.push(Channel {
-                        id: r.u32()?,
-                        name: r.str()?,
-                    });
-                }
-                let n = r.u16()?;
-                let mut users = Vec::with_capacity(usize::from(n).min(256));
-                for _ in 0..n {
-                    users.push(r.user()?);
-                }
-                Self::Welcome {
-                    version,
-                    user_id,
-                    server_name,
-                    channels,
-                    users,
-                }
-            }
+            tag::WELCOME => Self::Welcome {
+                version: r.u16()?,
+                user_id: r.u32()?,
+                server_name: r.str()?,
+                snapshot: r.snapshot()?,
+            },
             tag::REFUSED => Self::Refused {
                 reason: match r.u8()? {
                     1 => RefuseReason::VersionMismatch,
@@ -384,22 +474,46 @@ impl ServerMsg {
                 },
             },
             tag::CHALLENGE => Self::Challenge { nonce: r.array()? },
-            tag::USER_JOINED => Self::UserJoined(r.user()?),
-            tag::USER_LEFT => Self::UserLeft { user: r.u32()? },
-            tag::USER_MOVED => Self::UserMoved {
-                user: r.u32()?,
-                channel: r.u32()?,
+            tag::USER_JOINED => Self::Event {
+                revision: r.u64()?,
+                event: StateEvent::UserJoined(r.user()?),
             },
-            tag::USER_STATE => Self::UserState {
-                user: r.u32()?,
-                muted: r.bool()?,
-                deafened: r.bool()?,
+            tag::USER_LEFT => Self::Event {
+                revision: r.u64()?,
+                event: StateEvent::UserLeft { user: r.u32()? },
+            },
+            tag::USER_MOVED => Self::Event {
+                revision: r.u64()?,
+                event: StateEvent::UserMoved {
+                    user: r.u32()?,
+                    channel: r.u32()?,
+                },
+            },
+            tag::USER_STATE => Self::Event {
+                revision: r.u64()?,
+                event: StateEvent::UserState {
+                    user: r.u32()?,
+                    muted: r.bool()?,
+                    deafened: r.bool()?,
+                },
             },
             tag::S_CHAT => Self::Chat {
                 from: r.u32()?,
                 target: r.target()?,
                 text: r.str()?,
             },
+            tag::REPLY => Self::Reply {
+                id: r.u32()?,
+                result: match r.u8()? {
+                    0 => Ok(()),
+                    1 => Err(ErrorCode::RateLimited),
+                    2 => Err(ErrorCode::UnknownChannel),
+                    3 => Err(ErrorCode::InvalidText),
+                    _ => return Err(ControlError::InvalidValue),
+                },
+            },
+            tag::SNAPSHOT => Self::Snapshot(r.snapshot()?),
+            tag::PONG => Self::Pong { token: r.u32()? },
             t => return Err(ControlError::UnknownTag(t)),
         };
         r.finish()?;
@@ -466,6 +580,9 @@ impl Writer<'_> {
     fn u32(&mut self, v: u32) {
         self.0.extend_from_slice(&v.to_be_bytes());
     }
+    fn u64(&mut self, v: u64) {
+        self.0.extend_from_slice(&v.to_be_bytes());
+    }
     fn bool(&mut self, v: bool) {
         self.0.push(u8::from(v));
     }
@@ -489,6 +606,18 @@ impl Writer<'_> {
         self.u32(u.channel);
         self.bool(u.muted);
         self.bool(u.deafened);
+    }
+    fn snapshot(&mut self, s: &Snapshot) {
+        self.u64(s.revision);
+        self.u16(len_u16(s.channels.len()));
+        for c in &s.channels {
+            self.u32(c.id);
+            self.str(&c.name);
+        }
+        self.u16(len_u16(s.users.len()));
+        for u in &s.users {
+            self.user(u);
+        }
     }
 }
 
@@ -515,6 +644,9 @@ impl Reader<'_> {
         Ok(u32::from_be_bytes(
             self.take(4)?.try_into().expect("4 bytes"),
         ))
+    }
+    fn u64(&mut self) -> Result<u64, ControlError> {
+        Ok(u64::from_be_bytes(self.array()?))
     }
     fn bool(&mut self) -> Result<bool, ControlError> {
         match self.u8()? {
@@ -545,6 +677,27 @@ impl Reader<'_> {
             channel: self.u32()?,
             muted: self.bool()?,
             deafened: self.bool()?,
+        })
+    }
+    fn snapshot(&mut self) -> Result<Snapshot, ControlError> {
+        let revision = self.u64()?;
+        let n = self.u16()?;
+        let mut channels = Vec::with_capacity(usize::from(n).min(256));
+        for _ in 0..n {
+            channels.push(Channel {
+                id: self.u32()?,
+                name: self.str()?,
+            });
+        }
+        let n = self.u16()?;
+        let mut users = Vec::with_capacity(usize::from(n).min(256));
+        for _ in 0..n {
+            users.push(self.user()?);
+        }
+        Ok(Snapshot {
+            revision,
+            channels,
+            users,
         })
     }
     fn finish(&self) -> Result<(), ControlError> {
@@ -585,15 +738,29 @@ mod tests {
                 public_key: [7; 32],
             },
             ClientMsg::Authenticate { signature: [9; 64] },
-            ClientMsg::Join { channel: 7 },
-            ClientMsg::SetState {
-                muted: true,
-                deafened: false,
+            ClientMsg::Request {
+                id: 1,
+                request: Request::Join { channel: 7 },
             },
-            ClientMsg::Chat {
-                target: ChatTarget::Channel,
-                text: "привет".into(),
+            ClientMsg::Request {
+                id: 2,
+                request: Request::SetState {
+                    muted: true,
+                    deafened: false,
+                },
             },
+            ClientMsg::Request {
+                id: u32::MAX,
+                request: Request::Chat {
+                    target: ChatTarget::Channel,
+                    text: "привет".into(),
+                },
+            },
+            ClientMsg::Request {
+                id: 4,
+                request: Request::Snapshot,
+            },
+            ClientMsg::Ping { token: 5 },
         ] {
             let mut out = Vec::new();
             msg.encode_frame(&mut out);
@@ -603,23 +770,32 @@ mod tests {
 
     #[test]
     fn server_messages_round_trip() {
+        let event = |event| ServerMsg::Event {
+            revision: u64::MAX - 1,
+            event,
+        };
+        let snapshot = Snapshot {
+            revision: 1 << 40,
+            channels: vec![
+                Channel {
+                    id: 1,
+                    name: "Лобби".into(),
+                },
+                Channel {
+                    id: 2,
+                    name: "Рейд".into(),
+                },
+            ],
+            users: vec![user(3, "Вы"), user(4, "Ерлан")],
+        };
         for msg in [
             ServerMsg::Welcome {
                 version: CONTROL_VERSION,
                 user_id: 3,
                 server_name: "Северный ветер".into(),
-                channels: vec![
-                    Channel {
-                        id: 1,
-                        name: "Лобби".into(),
-                    },
-                    Channel {
-                        id: 2,
-                        name: "Рейд".into(),
-                    },
-                ],
-                users: vec![user(3, "Вы"), user(4, "Ерлан")],
+                snapshot: snapshot.clone(),
             },
+            ServerMsg::Snapshot(snapshot),
             ServerMsg::Refused {
                 reason: RefuseReason::NicknameTaken,
             },
@@ -627,17 +803,34 @@ mod tests {
                 reason: RefuseReason::AuthFailed,
             },
             ServerMsg::Challenge { nonce: [5; 32] },
-            ServerMsg::UserJoined(user(9, "x")),
-            ServerMsg::UserLeft { user: 9 },
-            ServerMsg::UserMoved {
+            event(StateEvent::UserJoined(user(9, "x"))),
+            event(StateEvent::UserLeft { user: 9 }),
+            event(StateEvent::UserMoved {
                 user: 9,
                 channel: 1,
-            },
-            ServerMsg::UserState {
+            }),
+            event(StateEvent::UserState {
                 user: 9,
                 muted: false,
                 deafened: true,
+            }),
+            ServerMsg::Reply {
+                id: 7,
+                result: Ok(()),
             },
+            ServerMsg::Reply {
+                id: 8,
+                result: Err(ErrorCode::RateLimited),
+            },
+            ServerMsg::Reply {
+                id: 9,
+                result: Err(ErrorCode::UnknownChannel),
+            },
+            ServerMsg::Reply {
+                id: 10,
+                result: Err(ErrorCode::InvalidText),
+            },
+            ServerMsg::Pong { token: 5 },
             ServerMsg::Chat {
                 from: 4,
                 target: ChatTarget::Server,
@@ -664,12 +857,12 @@ mod tests {
         );
         // Trailing byte.
         assert_eq!(
-            ClientMsg::decode(&[0x02, 0, 0, 0, 1, 0]),
+            ClientMsg::decode(&[0x02, 0, 0, 0, 9, 0, 0, 0, 1, 0]),
             Err(ControlError::Trailing)
         );
         // Bool other than 0/1.
         assert_eq!(
-            ClientMsg::decode(&[0x03, 2, 0]),
+            ClientMsg::decode(&[0x03, 0, 0, 0, 9, 2, 0]),
             Err(ControlError::InvalidValue)
         );
         // String longer than the body.
@@ -693,8 +886,13 @@ mod tests {
         );
         // A huge list count with no items is truncated, not a huge allocation.
         assert_eq!(
-            ServerMsg::decode(&[0x81, 0, 1, 0, 0, 0, 1, 0, 0, 0xFF, 0xFF]),
+            ServerMsg::decode(&[0x8B, 0, 0, 0, 0, 0, 0, 0, 1, 0xFF, 0xFF]),
             Err(ControlError::Truncated)
+        );
+        // Unknown error code in a reply.
+        assert_eq!(
+            ServerMsg::decode(&[0x8A, 0, 0, 0, 1, 0xEE]),
+            Err(ControlError::InvalidValue)
         );
     }
 

@@ -3,10 +3,12 @@
 //! - [`pipeline`]: encoder and playout threads, transmit gate, speaking activity.
 //! - [`audio`]: a running pipeline on chosen devices, restartable while connected.
 //! - [`link`]: QUIC connection, control stream and voice datagrams.
+//! - [`control`]: request ids, revisions and ping on the control stream, without I/O.
 //! - [`net`]: bare voice pump over given connections (latency test).
 //! - [`ptt`]: push-to-talk by polling key state.
 
 pub mod audio;
+pub mod control;
 pub mod link;
 pub mod net;
 pub mod pipeline;

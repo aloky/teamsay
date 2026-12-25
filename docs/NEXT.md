@@ -1,19 +1,15 @@
 # What's next
 
-Work status as of 2026-12-19. P0 is done (see ADR-0008 for measurements); P1 is in progress.
+Work status as of 2026-12-25. P0 is done (see ADR-0008 for measurements); P1 is in progress.
 
 ## Done in P1
 
 1. **Client identity**: Ed25519 key in the OS keyring, challenge bound to the TLS exporter, persistent user ids in SQLite (ADR-0009).
 2. **TOFU**: the first connection remembers the server certificate in `known_servers`; a changed certificate is blocked with a warning (ADR-0010).
+3. **Protocol hardening**: control protocol v3 with request ids and error codes, event revisions, snapshots, Ping/Pong (ADR-0011).
 
 ## Next P1 stages, in order
 
-3. **Protocol hardening** (control protocol v3):
-   - a `request_id` on client requests, and a reply that carries it (ok / error code);
-   - error codes instead of silent drops;
-   - Ping/Pong for keep-alive and RTT on the control stream;
-   - event revisions plus a full snapshot after join or reconnect.
 4. **Auto-reconnect** (US-05): bounded exponential backoff with jitter; recover in 10 s or less after a network blip; show the state in the UI; keep the identity and the channel.
 5. **Server state in SQLite**: channels and server settings in migrations; channel create/rename/delete.
 

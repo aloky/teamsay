@@ -5,7 +5,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
-use teamsay_protocol::control::{ChatTarget, ClientMsg, RefuseReason, ServerMsg};
+use teamsay_protocol::control::{
+    ChatTarget, ClientMsg, ErrorCode, RefuseReason, Request, ServerMsg, StateEvent,
+};
 use teamsay_protocol::voice::{ClientVoice, ServerVoice};
 use teamsay_server::relay::{Relay, RelayConfig};
 use teamsay_server::store::Store;
@@ -64,14 +66,50 @@ impl Client {
         self.welcome.user_id
     }
 
-    async fn say(&mut self, msg: ClientMsg) {
+    async fn write(&mut self, msg: ClientMsg) {
         let mut f = Vec::new();
         msg.encode_frame(&mut f);
         write_frames(&mut self.send, &f).await.unwrap();
     }
 
-    /// Next control event, or `None` after 300 ms of silence.
+    /// Sends a request without waiting; its reply is skipped by [`Client::event`].
+    async fn say(&mut self, request: Request) {
+        self.write(ClientMsg::Request { id: 0, request }).await;
+    }
+
+    /// Sends a request and returns what arrives up to its reply, and the reply.
+    async fn ask(&mut self, id: u32, request: Request) -> (Vec<ServerMsg>, Result<(), ErrorCode>) {
+        self.write(ClientMsg::Request { id, request }).await;
+        let mut before = Vec::new();
+        loop {
+            match self.message().await.expect("no reply") {
+                ServerMsg::Reply { id: got, result } if got == id => return (before, result),
+                m => before.push(m),
+            }
+        }
+    }
+
+    /// Next state event, revision dropped, or `None` after silence.
+    async fn state(&mut self) -> Option<StateEvent> {
+        loop {
+            if let ServerMsg::Event { event, .. } = self.event().await? {
+                return Some(event);
+            }
+        }
+    }
+
+    /// Next message that is not a reply, or `None` after 300 ms of silence.
     async fn event(&mut self) -> Option<ServerMsg> {
+        loop {
+            match self.message().await? {
+                ServerMsg::Reply { .. } => {}
+                m => return Some(m),
+            }
+        }
+    }
+
+    /// Next control message, or `None` after 300 ms of silence.
+    async fn message(&mut self) -> Option<ServerMsg> {
         let mut body = Vec::new();
         let got = tokio::time::timeout(
             Duration::from_millis(300),
@@ -83,10 +121,10 @@ impl Client {
         got.then(|| ServerMsg::decode(&body).unwrap())
     }
 
-    /// Skips events until one matches.
-    async fn expect(&mut self, want: impl Fn(&ServerMsg) -> bool) -> ServerMsg {
+    /// Skips state events until one matches.
+    async fn expect(&mut self, want: impl Fn(&StateEvent) -> bool) -> StateEvent {
         loop {
-            let e = self.event().await.expect("expected event did not arrive");
+            let e = self.state().await.expect("expected event did not arrive");
             if want(&e) {
                 return e;
             }
@@ -153,8 +191,8 @@ async fn welcome_lists_channels_and_users_and_others_hear_of_the_join() {
 
     let b = join(&s, "Ерлан").await;
     assert_eq!(b.welcome.users.len(), 2);
-    match a.event().await {
-        Some(ServerMsg::UserJoined(u)) => {
+    match a.state().await {
+        Some(StateEvent::UserJoined(u)) => {
             assert_eq!(u.id, b.id());
             assert_eq!(u.nickname, "Ерлан");
         }
@@ -162,8 +200,8 @@ async fn welcome_lists_channels_and_users_and_others_hear_of_the_join() {
     }
 
     b.conn.close(0u32.into(), b"bye");
-    let left = a.expect(|e| matches!(e, ServerMsg::UserLeft { .. })).await;
-    assert_eq!(left, ServerMsg::UserLeft { user: b.id() });
+    let left = a.expect(|e| matches!(e, StateEvent::UserLeft { .. })).await;
+    assert_eq!(left, StateEvent::UserLeft { user: b.id() });
     wait_peers(&s, 1).await;
 }
 
@@ -203,11 +241,13 @@ async fn voice_reaches_only_the_senders_channel() {
     assert_eq!(recv(&a.conn).await, None, "a sender never hears itself");
 
     // a moves to the raid channel: b and c no longer hear it.
-    a.say(ClientMsg::Join { channel: RAID }).await;
-    let moved = a.expect(|e| matches!(e, ServerMsg::UserMoved { .. })).await;
+    a.say(Request::Join { channel: RAID }).await;
+    let moved = a
+        .expect(|e| matches!(e, StateEvent::UserMoved { .. }))
+        .await;
     assert_eq!(
         moved,
-        ServerMsg::UserMoved {
+        StateEvent::UserMoved {
             user: a.id(),
             channel: RAID
         }
@@ -215,9 +255,6 @@ async fn voice_reaches_only_the_senders_channel() {
     a.conn.send_datagram(voice(10)).unwrap();
     assert_eq!(recv(&b.conn).await, None);
     assert_eq!(recv(&c.conn).await, None);
-    // Joining an unknown channel is ignored.
-    a.say(ClientMsg::Join { channel: 99 }).await;
-    assert_eq!(a.event().await, None);
 }
 
 #[tokio::test]
@@ -227,27 +264,27 @@ async fn muted_senders_and_deafened_listeners_get_no_voice() {
     let mut b = join(&s, "b").await;
     let c = join(&s, "c").await;
 
-    a.say(ClientMsg::SetState {
+    a.say(Request::SetState {
         muted: true,
         deafened: false,
     })
     .await;
-    b.expect(|e| matches!(e, ServerMsg::UserState { muted: true, .. }))
+    b.expect(|e| matches!(e, StateEvent::UserState { muted: true, .. }))
         .await;
     a.conn.send_datagram(voice(1)).unwrap();
     assert_eq!(recv(&b.conn).await, None, "muted user is not relayed");
 
-    a.say(ClientMsg::SetState {
+    a.say(Request::SetState {
         muted: false,
         deafened: false,
     })
     .await;
-    b.say(ClientMsg::SetState {
+    b.say(Request::SetState {
         muted: false,
         deafened: true,
     })
     .await;
-    a.expect(|e| matches!(e, ServerMsg::UserState { deafened: true, .. }))
+    a.expect(|e| matches!(e, StateEvent::UserState { deafened: true, .. }))
         .await;
     a.conn.send_datagram(voice(2)).unwrap();
     assert_eq!(recv(&c.conn).await, Some((a.id(), 2)));
@@ -260,12 +297,13 @@ async fn channel_chat_stays_in_the_channel_and_server_chat_reaches_all() {
     let mut a = join(&s, "a").await;
     let mut b = join(&s, "b").await;
     let mut c = join(&s, "c").await;
-    c.say(ClientMsg::Join { channel: RAID }).await;
+    c.say(Request::Join { channel: RAID }).await;
     for x in [&mut a, &mut b, &mut c] {
-        x.expect(|e| matches!(e, ServerMsg::UserMoved { .. })).await;
+        x.expect(|e| matches!(e, StateEvent::UserMoved { .. }))
+            .await;
     }
 
-    a.say(ClientMsg::Chat {
+    a.say(Request::Chat {
         target: ChatTarget::Channel,
         text: "  в лобби  ".into(),
     })
@@ -279,7 +317,7 @@ async fn channel_chat_stays_in_the_channel_and_server_chat_reaches_all() {
     assert_eq!(b.event().await.as_ref(), Some(&want));
     assert_eq!(c.event().await, None, "other channel does not see it");
 
-    c.say(ClientMsg::Chat {
+    c.say(Request::Chat {
         target: ChatTarget::Server,
         text: "всем".into(),
     })
@@ -392,11 +430,11 @@ async fn same_key_keeps_its_id_and_a_new_session_replaces_the_old() {
     tokio::time::timeout(Duration::from_secs(1), a.conn.closed())
         .await
         .expect("old session is closed");
-    b.expect(|e| *e == ServerMsg::UserLeft { user: a.id() })
+    b.expect(|e| *e == StateEvent::UserLeft { user: a.id() })
         .await;
-    let joined = b.expect(|e| matches!(e, ServerMsg::UserJoined(_))).await;
+    let joined = b.expect(|e| matches!(e, StateEvent::UserJoined(_))).await;
     assert!(
-        matches!(joined, ServerMsg::UserJoined(u) if u.id == a.id() && u.nickname == "Айдин-2")
+        matches!(joined, StateEvent::UserJoined(u) if u.id == a.id() && u.nickname == "Айдин-2")
     );
     wait_peers(&s, 2).await;
     // The old session ending must not remove the new one.
@@ -455,4 +493,95 @@ async fn other_protocol_versions_are_refused_as_mismatch() {
             reason: RefuseReason::VersionMismatch
         }
     );
+}
+
+#[tokio::test]
+async fn every_request_gets_a_reply_with_its_id() {
+    let s = start(config());
+    let mut a = join(&s, "a").await;
+
+    let (events, result) = a.ask(7, Request::Join { channel: RAID }).await;
+    assert_eq!(result, Ok(()));
+    assert!(
+        matches!(
+            events[..],
+            [ServerMsg::Event {
+                event: StateEvent::UserMoved { channel: RAID, .. },
+                ..
+            }]
+        ),
+        "the event precedes the reply: {events:?}"
+    );
+    // Already there: fine, but nothing to announce.
+    let same = a.ask(8, Request::Join { channel: RAID }).await;
+    assert_eq!(same, (vec![], Ok(())));
+    let unknown = a.ask(9, Request::Join { channel: 99 }).await;
+    assert_eq!(unknown, (vec![], Err(ErrorCode::UnknownChannel)));
+    for text in ["  ".to_owned(), "a\u{1b}b".into(), "я".repeat(1001)] {
+        let target = ChatTarget::Server;
+        let bad = a.ask(10, Request::Chat { target, text }).await;
+        assert_eq!(bad, (vec![], Err(ErrorCode::InvalidText)));
+    }
+}
+
+#[tokio::test]
+async fn requests_over_the_limit_are_refused_but_pings_still_answered() {
+    let s = start(RelayConfig {
+        max_control_per_sec: 2,
+        ..config()
+    });
+    let mut a = join(&s, "a").await;
+    let mut limited = 0;
+    for id in 1..=10 {
+        match a.ask(id, Request::Join { channel: LOBBY }).await.1 {
+            Ok(()) => {}
+            Err(ErrorCode::RateLimited) => limited += 1,
+            Err(e) => panic!("unexpected {e:?}"),
+        }
+    }
+    assert!(limited > 0);
+    a.write(ClientMsg::Ping { token: 77 }).await;
+    assert_eq!(a.message().await, Some(ServerMsg::Pong { token: 77 }));
+}
+
+#[tokio::test]
+async fn revisions_have_no_gaps_and_a_snapshot_matches_them() {
+    let s = start(config());
+    let mut a = join(&s, "a").await;
+    let mut b = join(&s, "b").await;
+    assert_eq!(b.welcome.revision, a.welcome.revision + 1);
+    let c = join(&s, "c").await;
+    assert_eq!(b.ask(1, Request::Join { channel: RAID }).await.1, Ok(()));
+    // Channel chat that a does not get must not look like a missed event.
+    let (target, text) = (ChatTarget::Channel, "рейд".to_owned());
+    assert_eq!(b.ask(2, Request::Chat { target, text }).await.1, Ok(()));
+    let (muted, deafened) = (true, false);
+    assert_eq!(
+        b.ask(3, Request::SetState { muted, deafened }).await.1,
+        Ok(())
+    );
+    c.conn.close(0u32.into(), b"bye");
+    a.expect(|e| matches!(e, StateEvent::UserJoined(_))).await;
+
+    let mut last = a.welcome.revision + 1;
+    while let Some(m) = a.event().await {
+        let ServerMsg::Event { revision, .. } = m else {
+            panic!("unexpected {m:?}");
+        };
+        assert_eq!(revision, last + 1);
+        last = revision;
+    }
+    // b and c joined, b moved, b muted, c left.
+    assert_eq!(last, a.welcome.revision + 5);
+
+    let (before, result) = a.ask(4, Request::Snapshot).await;
+    assert_eq!(result, Ok(()));
+    let [ServerMsg::Snapshot(snap)] = &before[..] else {
+        panic!("expected a snapshot, got {before:?}");
+    };
+    assert_eq!(snap.revision, last);
+    assert_eq!(snap.channels, a.welcome.channels);
+    let ids: Vec<_> = snap.users.iter().map(|u| u.id).collect();
+    assert_eq!(ids, [a.id(), b.id()]);
+    assert_eq!((snap.users[1].channel, snap.users[1].muted), (RAID, true));
 }

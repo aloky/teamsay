@@ -3127,6 +3127,7 @@ dependencies = [
  "rtrb",
  "teamsay-audio",
  "teamsay-protocol",
+ "teamsay-server",
  "teamsay-transport",
  "tokio",
 ]
