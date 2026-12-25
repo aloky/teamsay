@@ -31,7 +31,7 @@ uninstall() {
 }
 
 open_port() {
-    if command -v ufw > /dev/null && ufw status | grep -q '^Status: active'; then
+    if command -v ufw > /dev/null && [[ $(ufw status) == *"Status: active"* ]]; then
         ufw allow "$PORT/udp" > /dev/null
         echo "Opened UDP port $PORT in ufw."
     elif command -v firewall-cmd > /dev/null && firewall-cmd --state > /dev/null 2>&1; then

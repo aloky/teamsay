@@ -8,7 +8,14 @@ cp dist/teamsay-server-linux-x64.tar.gz "$from"
 (cd "$from" && sha256sum -- * > SHA256SUMS.txt)
 export TEAMSAY_FROM="file://$from"
 staff() { sudo -u teamsay teamsay-server staff --data-dir /var/lib/teamsay; }
-is_up() { systemctl is-active teamsay && ss -Hlun 'sport = 7443' | grep -q 7443; }
+is_up() {
+    local _
+    for _ in 1 2 3 4 5; do
+        if systemctl is-active teamsay && [[ $(ss -Hlun 'sport = 7443') == *7443* ]]; then return; fi
+        sleep 1
+    done
+    return 1
+}
 
 echo "== first installation, through a pipe and without root"
 bash -s -- --name 'Test "server"' < site/install.sh | tee out.txt
@@ -29,7 +36,7 @@ test "$before" = "$(sudo sha256sum /var/lib/teamsay/server-key.der)"
 staff
 
 echo "== a backup brings the server back"
-sudo -u teamsay teamsay-server backup --data-dir /var/lib/teamsay > server.backup
+sudo -u teamsay teamsay-server backup --data-dir /var/lib/teamsay | cat > server.backup
 sudo -u teamsay teamsay-server set-name "Renamed" --data-dir /var/lib/teamsay
 sudo systemctl stop teamsay
 sudo rm /var/lib/teamsay/server-key.der
