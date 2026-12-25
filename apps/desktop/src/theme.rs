@@ -68,6 +68,8 @@ pub mod c {
 /// Spacing and shape, in points.
 pub mod size {
     pub const PAGE: i8 = 12;
+    /// Between the lowest thing and the edge of the window.
+    pub const BOTTOM: i8 = 18;
     /// Cards, buttons and fields are rounded squares; people and the main buttons are
     /// circles.
     pub const CARD_RADIUS: u8 = 18;

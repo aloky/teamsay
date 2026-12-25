@@ -28,15 +28,15 @@ Windows 10, release build, connected to a server on the same computer, audio run
 
 | | OpenGL (ADR-0006) | Now |
 |---|---:|---:|
-| Window open, Task Manager | 17–22 MiB | 3–5 MiB |
+| Window open, Task Manager | 17–22 MiB | 3–6 MiB |
 | Window open, commit | 84–87 MiB | 7–9 MiB |
 | Tray, Task Manager | 1.4–2.6 MiB | 1.3–1.5 MiB |
 | Tray, commit | 63–71 MiB | 6–7 MiB |
 | Window open and idle, CPU | not measured the same way | 0–0.6 % of a core |
 | Size of the program | 14.4 MB | 10.7 MB |
 
-With the pointer moving over the window it repaints and takes more, 10–14 % of a core in one
-measurement.
+While the pointer moves over the window it repaints and takes more: 8–14 % of a core in two
+measurements. Left alone it painted twice in 12 s.
 
 ## Consequences
 

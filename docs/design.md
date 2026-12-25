@@ -73,7 +73,7 @@ People are characters, things are rounded squares, actions are circles or wide b
 Inter (SIL OFL): SemiBold for names, headings and buttons, Regular for the rest. Headings
 17–22, names and buttons 13–15, text 14, secondary 12–13.
 
-Window 360×640, at least 300×440. Margin 12, cards 18, rows 14, fields 12, sheets 24 px radius.
+Window 360×640, at least 300×440. Margin 12, below the lowest thing 18; cards 18, rows 14, fields 12, sheets 24 px radius.
 Wide buttons 48 px high, the microphone 64 px wide. Scrolled content fades out at the edges.
 
 ## Icons

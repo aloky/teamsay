@@ -74,7 +74,7 @@ impl App {
         let mut asked = None;
         Panel::top("frame")
             .resizable(false)
-            .exact_size(42.0)
+            .exact_size(48.0)
             .show_separator_line(false)
             .frame(Frame::new().fill(c::BG))
             .show(ui, |ui| {
@@ -371,7 +371,7 @@ impl App {
         };
         Panel::bottom("voice")
             .resizable(false)
-            .exact_size(112.0)
+            .exact_size(120.0)
             .show_separator_line(false)
             .frame(Frame::new().fill(c::BG))
             .show(ui, |ui| {
@@ -435,7 +435,7 @@ impl App {
         ui.ctx()
             .request_repaint_after(TOAST.saturating_sub(first.since.elapsed()));
         // Above the buttons or the message.
-        let above = if self.chat_open { 72.0 } else { 116.0 };
+        let above = if self.chat_open { 80.0 } else { 124.0 };
         egui::Area::new(Id::unique("toasts"))
             .order(Order::Middle)
             .anchor(Align2::CENTER_BOTTOM, vec2(0.0, -above))
@@ -469,13 +469,14 @@ impl App {
         self.unread[self.tab as usize] = false;
         Panel::bottom("message")
             .resizable(false)
-            .exact_size(60.0)
+            .exact_size(74.0)
             .show_separator_line(false)
-            .frame(
-                Frame::new()
-                    .fill(c::BG)
-                    .inner_margin(Margin::symmetric(size::PAGE, 2)),
-            )
+            .frame(Frame::new().fill(c::BG).inner_margin(Margin {
+                left: size::PAGE,
+                right: size::PAGE,
+                top: 8,
+                bottom: size::BOTTOM,
+            }))
             .show(ui, |ui| {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     // Lights up when there is something to send.
@@ -1291,6 +1292,7 @@ fn page(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
             ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 8.0;
                 add(ui);
+                ui.add_space(f32::from(size::BOTTOM) - 8.0);
             });
         });
 }

@@ -845,7 +845,7 @@ fn sheet_with<R>(
                     left: 14,
                     right: 14,
                     top: 8,
-                    bottom: 16,
+                    bottom: size::BOTTOM,
                 }),
         )
         .show(ctx, |ui| {
