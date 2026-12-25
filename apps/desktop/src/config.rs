@@ -21,6 +21,64 @@ pub struct Bookmark {
     pub fingerprint: String,
 }
 
+/// Whom the overlay shows over other programs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OverlayMode {
+    #[default]
+    Off,
+    Talking,
+    /// Everyone in the channel.
+    Everyone,
+}
+
+impl OverlayMode {
+    pub const ALL: [Self; 3] = [Self::Off, Self::Talking, Self::Everyone];
+
+    fn code(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Talking => "talking",
+            Self::Everyone => "everyone",
+        }
+    }
+}
+
+/// Of the screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Corner {
+    #[default]
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
+impl Corner {
+    pub const ALL: [Self; 4] = [
+        Self::TopLeft,
+        Self::TopRight,
+        Self::BottomLeft,
+        Self::BottomRight,
+    ];
+
+    fn code(self) -> &'static str {
+        match self {
+            Self::TopLeft => "top-left",
+            Self::TopRight => "top-right",
+            Self::BottomLeft => "bottom-left",
+            Self::BottomRight => "bottom-right",
+        }
+    }
+
+    pub fn right(self) -> bool {
+        matches!(self, Self::TopRight | Self::BottomRight)
+    }
+
+    pub fn bottom(self) -> bool {
+        matches!(self, Self::BottomLeft | Self::BottomRight)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Config {
     pub language: Lang,
@@ -36,6 +94,8 @@ pub struct Config {
     pub close_to_tray: bool,
     /// Minimizing closes the window (and frees its memory), leaving the tray icon.
     pub minimize_to_tray: bool,
+    pub overlay: OverlayMode,
+    pub overlay_corner: Corner,
     pub bookmarks: Vec<Bookmark>,
 }
 
@@ -51,6 +111,8 @@ impl Default for Config {
             deafened: false,
             close_to_tray: true,
             minimize_to_tray: true,
+            overlay: OverlayMode::default(),
+            overlay_corner: Corner::default(),
             bookmarks: Vec::new(),
         }
     }
@@ -126,6 +188,14 @@ impl Config {
                 (None, "deafened") => c.deafened = v == "true",
                 (None, "close_to_tray") => c.close_to_tray = v == "true",
                 (None, "minimize_to_tray") => c.minimize_to_tray = v == "true",
+                (None, "overlay") => {
+                    let found = OverlayMode::ALL.into_iter().find(|m| m.code() == v);
+                    c.overlay = found.unwrap_or_default();
+                }
+                (None, "overlay_corner") => {
+                    let found = Corner::ALL.into_iter().find(|x| x.code() == v);
+                    c.overlay_corner = found.unwrap_or_default();
+                }
                 _ => {}
             }
         }
@@ -138,7 +208,7 @@ impl Config {
         let clean = |s: &str| s.replace(['\r', '\n'], " ");
         let mut out = format!(
             "language={}\nnickname={}\ninput={}\noutput={}\nptt={}\nmuted={}\ndeafened={}\n\
-             close_to_tray={}\nminimize_to_tray={}\n",
+             close_to_tray={}\nminimize_to_tray={}\noverlay={}\noverlay_corner={}\n",
             self.language.code(),
             clean(&self.nickname),
             clean(&self.input),
@@ -148,6 +218,8 @@ impl Config {
             self.deafened,
             self.close_to_tray,
             self.minimize_to_tray,
+            self.overlay.code(),
+            self.overlay_corner.code(),
         );
         for b in &self.bookmarks {
             out += &format!(
@@ -177,6 +249,8 @@ mod tests {
             deafened: false,
             close_to_tray: false,
             minimize_to_tray: true,
+            overlay: OverlayMode::Everyone,
+            overlay_corner: Corner::BottomRight,
             bookmarks: vec![
                 Bookmark {
                     name: "Дом".into(),

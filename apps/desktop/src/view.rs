@@ -12,6 +12,7 @@ use egui::{
 };
 
 use super::*;
+use crate::config::{Corner, OverlayMode};
 use crate::icon;
 use crate::lang::Lang;
 use crate::theme::{c, regular, semibold, size};
@@ -1416,6 +1417,9 @@ impl App {
                 &mut form.draft.minimize_to_tray,
                 tr("Minimize to the tray", "Сворачивать в трей"),
             );
+            if cfg!(windows) {
+                overlay_form(ui, &mut form.draft);
+            }
             nick_ok
         });
         if chosen == Some(Answer::No) {
@@ -1437,12 +1441,54 @@ impl App {
             self.cfg.ptt = draft.ptt;
             self.cfg.close_to_tray = draft.close_to_tray;
             self.cfg.minimize_to_tray = draft.minimize_to_tray;
+            self.cfg.overlay = draft.overlay;
+            self.cfg.overlay_corner = draft.overlay_corner;
             self.save_config();
             if audio_changed {
                 self.restart_audio();
             }
         }
     }
+}
+
+/// Names over games and other programs.
+fn overlay_form(ui: &mut Ui, draft: &mut Config) {
+    ui.add_space(10.0);
+    ui.label(secondary(tr("Overlay in games", "Оверлей в играх")));
+    let mode = |m: OverlayMode| match m {
+        OverlayMode::Off => tr("Off", "Выключен"),
+        OverlayMode::Talking => tr("Those who are talking", "Кто говорит"),
+        OverlayMode::Everyone => tr("Everyone in the channel", "Все в канале"),
+    };
+    widgets::choice(ui, mode(draft.overlay), |ui| {
+        for m in OverlayMode::ALL {
+            if widgets::option(ui, mode(m), draft.overlay == m).clicked() {
+                draft.overlay = m;
+            }
+        }
+    });
+    if draft.overlay == OverlayMode::Off {
+        return;
+    }
+    let corner = |x: Corner| match x {
+        Corner::TopLeft => tr("Top left", "Слева сверху"),
+        Corner::TopRight => tr("Top right", "Справа сверху"),
+        Corner::BottomLeft => tr("Bottom left", "Слева снизу"),
+        Corner::BottomRight => tr("Bottom right", "Справа снизу"),
+    };
+    ui.push_id("corner", |ui| {
+        widgets::choice(ui, corner(draft.overlay_corner), |ui| {
+            for x in Corner::ALL {
+                if widgets::option(ui, corner(x), draft.overlay_corner == x).clicked() {
+                    draft.overlay_corner = x;
+                }
+            }
+        });
+    });
+    ui.label(secondary(tr(
+        "Shown while another program is in front. In the game choose a borderless window: exclusive full screen covers it.",
+        "Виден, пока открыта другая программа. В игре выберите окно без рамки: полноэкранный режим его закроет.",
+    )));
 }
 
 /// Top line of a screen.

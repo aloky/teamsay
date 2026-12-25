@@ -17,6 +17,7 @@ Work status as of 2026-12-26. P0 is done (see ADR-0008 for measurements); the pl
 9. **Channel settings and passwords**: icons, limits, order, AFK channel, passwords of the server and of
    channels (ADR-0017).
 10. **Roles of the server's own**, a default role, channels for some roles only (ADR-0018).
+11. **Overlay** over games on Windows (ADR-0019).
 
 ## Next
 
@@ -26,6 +27,7 @@ Work status as of 2026-12-26. P0 is done (see ADR-0008 for measurements); the pl
 
 ## Waiting on manual tests
 
+- The overlay in real games, borderless.
 - The macOS client on a real Mac: first start, microphone and Accessibility permissions, push-to-talk, tray.
 - The window by hand: moving, resizing at the edges, snapping, several monitors with different scales.
 - Kazakh, Kyrgyz and the other new translations: read by a native speaker.

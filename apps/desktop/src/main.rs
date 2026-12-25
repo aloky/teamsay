@@ -18,6 +18,7 @@ mod icon;
 mod identity;
 mod known;
 mod lang;
+mod overlay;
 mod platform;
 mod raster;
 mod single;
@@ -45,7 +46,7 @@ const TRIM_AFTER_OPEN: Duration = Duration::from_secs(3);
 /// other animations run; without vsync nothing else would limit them (ADR-0006).
 const MIN_FRAME: Duration = Duration::from_micros(16_667);
 
-/// How often to look who is talking while the window is open.
+/// How often to look who is talking while the window or the overlay shows it.
 const LOOK_EVERY: Duration = Duration::from_millis(100);
 
 enum UserEvent {
@@ -67,6 +68,8 @@ struct Shell {
     shown: bool,
     last_frame: Option<Instant>,
     tray: Option<Tray>,
+    /// Exists while it is switched on and there is a connection.
+    overlay: Option<overlay::Overlay>,
     repaint_at: Option<Instant>,
     look_at: Option<Instant>,
     /// One working-set trim after the window opens: startup touches memory
@@ -241,6 +244,19 @@ impl Shell {
         self.sync(event_loop);
     }
 
+    fn update_overlay(&mut self) {
+        if !self.app.wants_overlay() {
+            self.overlay = None;
+            return;
+        }
+        if self.overlay.is_none() {
+            self.overlay = overlay::Overlay::new();
+        }
+        if let Some(o) = &mut self.overlay {
+            o.update(self.app.overlay_people(), self.app.overlay_corner());
+        }
+    }
+
     fn request_redraw(&self) {
         if let Some(g) = &self.gui {
             g.window.request_redraw();
@@ -338,9 +354,10 @@ impl ApplicationHandler<UserEvent> for Shell {
         }
         if self.look_at.is_some_and(|at| at <= now) {
             self.look_at = None;
-            if self.app.stale() {
+            if self.gui.is_some() && self.app.stale() {
                 self.request_redraw();
             }
+            self.update_overlay();
         }
         if self.trim_at.is_some_and(|at| at <= now) {
             self.trim_at = None;
@@ -349,8 +366,10 @@ impl ApplicationHandler<UserEvent> for Shell {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        if self.gui.is_none() || !self.app.is_online() {
+        let looking = self.gui.is_some() && self.app.is_online();
+        if !looking && !self.app.wants_overlay() {
             self.look_at = None;
+            self.overlay = None;
         } else if self.look_at.is_none() {
             self.look_at = Instant::now().checked_add(LOOK_EVERY);
         }
@@ -358,10 +377,7 @@ impl ApplicationHandler<UserEvent> for Shell {
             .into_iter()
             .flatten()
             .min();
-        event_loop.set_control_flow(match (self.gui.is_some(), next) {
-            (true, Some(at)) => ControlFlow::WaitUntil(at),
-            _ => ControlFlow::Wait,
-        });
+        event_loop.set_control_flow(next.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
 }
 
@@ -461,6 +477,7 @@ fn main() -> anyhow::Result<()> {
         shown: false,
         last_frame: None,
         tray: None,
+        overlay: None,
         repaint_at: None,
         look_at: None,
         trim_at: None,

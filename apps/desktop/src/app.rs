@@ -20,9 +20,10 @@ use teamsay_session::link::{Event, Link, Removed, Replaced, RequestError, Wake, 
 use teamsay_session::ptt::PttKey;
 use teamsay_transport::{Fingerprint, Trust};
 
-use crate::config::{Bookmark, Config, DEFAULT_PTT};
+use crate::config::{Bookmark, Config, Corner, DEFAULT_PTT, OverlayMode};
 use crate::known::KnownServers;
 use crate::lang::{self, tf, tr};
+use crate::overlay::Person;
 
 #[path = "view.rs"]
 mod view;
@@ -1251,6 +1252,41 @@ impl App {
 
     pub fn is_online(&self) -> bool {
         self.online().is_some()
+    }
+
+    // ----- for the overlay -----
+
+    pub fn wants_overlay(&self) -> bool {
+        self.cfg.overlay != OverlayMode::Off && self.is_online()
+    }
+
+    pub fn overlay_corner(&self) -> Corner {
+        self.cfg.overlay_corner
+    }
+
+    /// Whom to show; those who talk come first if not all fit.
+    pub fn overlay_people(&self) -> Vec<Person> {
+        let Some(o) = self.online().filter(|o| !o.afk()) else {
+            return Vec::new();
+        };
+        let everyone = self.cfg.overlay == OverlayMode::Everyone;
+        let mut people: Vec<Person> = o
+            .users
+            .values()
+            .filter(|u| u.channel == o.my_channel())
+            .map(|u| Person {
+                id: u.id,
+                name: u.nickname.clone(),
+                talking: self.speaking(o, u),
+                muted: u.muted || u.server_muted || !o.roles.can(u.role, Permission::Speak),
+            })
+            .filter(|p| everyone || p.talking)
+            .collect();
+        if people.len() > crate::overlay::MOST {
+            people.sort_by_key(|p| !p.talking);
+            people.truncate(crate::overlay::MOST);
+        }
+        people
     }
 
     // ----- for the tray -----

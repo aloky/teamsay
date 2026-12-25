@@ -2982,3 +2982,93 @@ tr “{target}” rolünü sildi
 uk видалення ролі «{target}»
 kk «{target}» рөлін жою
 ky «{target}» ролун өчүрүү
+
+= Overlay in games
+de Overlay in Spielen
+es Superposición en juegos
+fr Superposition dans les jeux
+pt Sobreposição nos jogos
+tr Oyunlarda katman
+uk Оверлей в іграх
+kk Ойындардағы оверлей
+ky Оюндардагы оверлей
+
+= Off
+de Aus
+es Desactivada
+fr Désactivée
+pt Desativada
+tr Kapalı
+uk Вимкнено
+kk Өшірулі
+ky Өчүк
+
+= Those who are talking
+de Wer gerade spricht
+es Quienes están hablando
+fr Ceux qui parlent
+pt Quem está falando
+tr Konuşanlar
+uk Хто говорить
+kk Сөйлеп жатқандар
+ky Сүйлөп жаткандар
+
+= Everyone in the channel
+de Alle im Kanal
+es Todos en el canal
+fr Tout le salon
+pt Todos no canal
+tr Kanaldaki herkes
+uk Усі в каналі
+kk Арнадағылардың бәрі
+ky Каналдагылардын баары
+
+= Top left
+de Oben links
+es Arriba a la izquierda
+fr En haut à gauche
+pt Em cima à esquerda
+tr Sol üst
+uk Ліворуч угорі
+kk Сол жақ жоғарыда
+ky Сол жак өйдөдө
+
+= Top right
+de Oben rechts
+es Arriba a la derecha
+fr En haut à droite
+pt Em cima à direita
+tr Sağ üst
+uk Праворуч угорі
+kk Оң жақ жоғарыда
+ky Оң жак өйдөдө
+
+= Bottom left
+de Unten links
+es Abajo a la izquierda
+fr En bas à gauche
+pt Embaixo à esquerda
+tr Sol alt
+uk Ліворуч унизу
+kk Сол жақ төменде
+ky Сол жак ылдыйда
+
+= Bottom right
+de Unten rechts
+es Abajo a la derecha
+fr En bas à droite
+pt Embaixo à direita
+tr Sağ alt
+uk Праворуч унизу
+kk Оң жақ төменде
+ky Оң жак ылдыйда
+
+= Shown while another program is in front. In the game choose a borderless window: exclusive full screen covers it.
+de Sichtbar, solange ein anderes Programm vorne ist. Wähle im Spiel ein randloses Fenster: Der exklusive Vollbildmodus verdeckt es.
+es Se ve mientras otro programa está delante. En el juego elige ventana sin bordes: la pantalla completa exclusiva la tapa.
+fr Visible tant qu'un autre programme est au premier plan. Dans le jeu, choisissez la fenêtre sans bordure : le plein écran exclusif la recouvre.
+pt Aparece enquanto outro programa está na frente. No jogo, escolha janela sem bordas: a tela cheia exclusiva a cobre.
+tr Başka bir program öndeyken görünür. Oyunda kenarlıksız pencere seçin: özel tam ekran onu kapatır.
+uk Видно, поки відкрито іншу програму. У грі виберіть вікно без рамки: ексклюзивний повний екран його закриє.
+kk Басқа бағдарлама алда тұрғанда көрінеді. Ойында жиексіз терезені таңдаңыз: толық экран режимі оны жауып қалады.
+ky Башка программа алдыда турганда көрүнөт. Оюнда алкаксыз терезени тандаңыз: толук экран режими аны жаап калат.
