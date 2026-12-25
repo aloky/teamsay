@@ -9,12 +9,6 @@ if (parts) {
   $('invited').hidden = false;
   $('broken').hidden = true;
   $('open').href = `teamsay://join/${invite}`;
-  if (/Mac/.test(navigator.userAgent)) {
-    // The Mac app does not open links itself yet.
-    $('open').hidden = true;
-    $('paste').querySelector('strong').textContent = 'Have TeamSay?';
-    $('paste').parentElement.prepend($('paste'));
-  }
   $('copy').addEventListener('click', async () => {
     try {
       await navigator.clipboard.writeText(location.href);

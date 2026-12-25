@@ -488,6 +488,19 @@ fn main() -> anyhow::Result<()> {
     // Not while developing: links should open the installed program.
     #[cfg(all(windows, not(debug_assertions)))]
     platform::register_links();
+    #[cfg(target_os = "macos")]
+    {
+        let proxy = proxy.clone();
+        platform::on_link(move |link| {
+            eprintln!("opened by a link");
+            if link.starts_with(invite::SCHEME) {
+                let _ = proxy.send_event(UserEvent::Open(Some(link)));
+            }
+        });
+        if updated {
+            update::forget_permission();
+        }
+    }
     update::clean_up();
     if updated {
         app.note_updated();

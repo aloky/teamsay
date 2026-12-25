@@ -5,6 +5,7 @@
 #
 # It asks for root rights itself. Options go after "bash -s --":
 #   --name "Our team"   server name, otherwise it asks
+#   --restore FILE      puts the server from a backup in place, see "teamsay-server backup"
 #   --uninstall         removes the server, keeps its data in /var/lib/teamsay
 set -euo pipefail
 
@@ -30,7 +31,7 @@ uninstall() {
 }
 
 open_port() {
-    if command -v ufw > /dev/null && ufw status | grep -q '^Status: active'; then
+    if command -v ufw > /dev/null && [[ $(ufw status) == *"Status: active"* ]]; then
         ufw allow "$PORT/udp" > /dev/null
         echo "Opened UDP port $PORT in ufw."
     elif command -v firewall-cmd > /dev/null && firewall-cmd --state > /dev/null 2>&1; then
@@ -42,11 +43,15 @@ open_port() {
 
 # Everything is in a function, so that a download cut short runs nothing.
 main() {
-    local name='' remove='' args=("$@")
+    local name='' remove='' backup='' args=("$@")
     while [ $# -gt 0 ]; do
         case $1 in
             --name)
                 name=${2:?--name needs a server name}
+                shift 2
+                ;;
+            --restore)
+                backup=${2:?--restore needs a backup file}
                 shift 2
                 ;;
             --uninstall)
@@ -58,6 +63,7 @@ main() {
     done
 
     [ "$(uname -s)" = Linux ] || fail "This script is for Linux. For Windows see https://teamsay.novo.kg/#server"
+    [ -z "$backup" ] || [ -r "$backup" ] || fail "Cannot read $backup."
     if [ "$(id -u)" != 0 ]; then
         command -v sudo > /dev/null || fail "Run this command as root."
         echo "Installing needs root rights."
@@ -83,7 +89,7 @@ main \"\$@\"" install.sh ${args[@]+"${args[@]}"}
 
     local fresh=1
     [ -f "$DATA/teamsay.db" ] && fresh=''
-    if [ -n "$fresh" ] && [ -z "$name" ] && { : < /dev/tty; } 2> /dev/null; then
+    if [ -n "$fresh" ] && [ -z "$name$backup" ] && { : < /dev/tty; } 2> /dev/null; then
         read -r -p "Server name [TeamSay]: " name < /dev/tty || true
         name=${name:-TeamSay}
     fi
@@ -104,6 +110,13 @@ main \"\$@\"" install.sh ${args[@]+"${args[@]}"}
     install -d -m 700 -o teamsay -g teamsay "$DATA"
     install -m 755 "$tmp/files/teamsay-server" "$BIN"
     install -m 644 "$tmp/files/teamsay.service" "$UNIT"
+    if [ -n "$backup" ]; then
+        systemctl stop teamsay 2> /dev/null || true
+        server restore --replace < "$backup" || {
+            systemctl start teamsay 2> /dev/null || true
+            fail "The backup was not restored."
+        }
+    fi
     [ -z "$name" ] || server set-name "$name" > /dev/null
     open_port
     systemctl daemon-reload

@@ -10,8 +10,8 @@ use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 
 use crate::TransportError;
 
-const CERT_FILE: &str = "server-cert.der";
-const KEY_FILE: &str = "server-key.der";
+pub const CERT_FILE: &str = "server-cert.der";
+pub const KEY_FILE: &str = "server-key.der";
 
 /// SHA-256 of a DER-encoded certificate.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]

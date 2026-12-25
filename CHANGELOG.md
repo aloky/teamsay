@@ -2,6 +2,21 @@
 
 What is new in every version, for the people who use it. The text of a version is also the text of its [release](https://github.com/aloky/teamsay/releases).
 
+## 0.4.0 - 2026-12-26
+
+The Mac app catches up, and a server is easy to move. This version works with 0.2.0 and 0.3.0 servers.
+
+### New
+
+- **Invite links open the Mac app.** Press the button on the invite page, nothing has to be copied any more.
+- **Update with one click on a Mac.** This version is the last one to download by hand. TeamSay has to be in Applications. After an update macOS asks once more for the microphone and, for the push-to-talk key, for Accessibility.
+- **Server in Docker.** The image is `ghcr.io/aloky/teamsay-server`, for 64-bit x86.
+- **Backup of a server in one file.** `teamsay-server backup` saves channels, roles, people and the server's key while the server is running, `teamsay-server restore` brings it back, here or on another computer. Everybody's app sees the same server. The install script does it with `--restore`.
+
+### Fixed
+
+- The server's install script no longer offers an owner token when the server already has an owner.
+
 ## 0.3.0 - 2026-12-26
 
 Getting in is easier. This version works with 0.2.0 servers.

@@ -82,6 +82,8 @@ jobs:
           pkg/teamsay-server version
       - name: The installer sets up a working server
         run: bash packaging/install-test.sh
+      - name: The Docker image works
+        run: shellcheck packaging/docker/test.sh && bash packaging/docker/test.sh teamsay-server
       - uses: actions/upload-artifact@v4
         with: { name: linux, path: dist }
 
@@ -104,7 +106,9 @@ jobs:
       # To attest that these files were built here.
       id-token: write
       attestations: write
+      packages: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { path: dist, merge-multiple: true }
       - run: mv dist/release-notes.md .
@@ -114,3 +118,13 @@ jobs:
       - run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "TeamSay ${GITHUB_REF_NAME#v}" --notes-file release-notes.md
         env:
           GH_TOKEN: ${{ github.token }}
+      - name: Docker image
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          image="ghcr.io/$GITHUB_REPOSITORY_OWNER/teamsay-server"
+          bash packaging/docker/test.sh "$image:${GITHUB_REF_NAME#v}"
+          docker tag "$image:${GITHUB_REF_NAME#v}" "$image:latest"
+          docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$GH_TOKEN"
+          docker push "$image:${GITHUB_REF_NAME#v}"
+          docker push "$image:latest"

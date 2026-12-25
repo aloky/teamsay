@@ -89,41 +89,144 @@ fn version_in(out: &str) -> Option<Version> {
     Version::parse(url.strip_prefix(RELEASES)?.strip_prefix("/tag/v")?)
 }
 
+/// Whether [`install`] works on this system.
+pub const CAN_INSTALL: bool = cfg!(any(windows, target_os = "macos"));
+
+/// Downloads `file` of `version` to `to` and compares its checksum.
+#[cfg(any(windows, target_os = "macos"))]
+fn download(version: Version, file: &str, to: &std::path::Path) -> anyhow::Result<()> {
+    let from = format!("{RELEASES}/download/v{version}");
+    let sums = run(&["-L", "--max-time", "60", &format!("{from}/SHA256SUMS.txt")])?;
+    let path = to.to_string_lossy().into_owned();
+    run(&[
+        "-L",
+        "--max-time",
+        "900",
+        "-o",
+        &path,
+        &format!("{from}/{file}"),
+    ])?;
+    if !checksum_matches(&String::from_utf8_lossy(&sums), file, &std::fs::read(to)?) {
+        anyhow::bail!("the checksum does not match");
+    }
+    Ok(())
+}
+
 /// Downloads `version` and puts it in the place of the running program, which goes on
 /// running until it is restarted. Takes as long as the download.
 #[cfg(windows)]
 pub fn install(version: Version) -> anyhow::Result<()> {
-    const FILE: &str = "TeamSay.exe";
     let exe = std::env::current_exe()?;
     let new = exe.with_extension("new");
-    let from = format!("{RELEASES}/download/v{version}");
-    let load = || -> anyhow::Result<()> {
-        let sums = run(&["-L", "--max-time", "60", &format!("{from}/SHA256SUMS.txt")])?;
-        let sums = String::from_utf8_lossy(&sums).into_owned();
-        let path = new.to_string_lossy().into_owned();
-        run(&[
-            "-L",
-            "--max-time",
-            "900",
-            "-o",
-            &path,
-            &format!("{from}/{FILE}"),
-        ])?;
-        if !checksum_matches(&sums, FILE, &std::fs::read(&new)?) {
-            anyhow::bail!("the checksum does not match");
-        }
-        swap(&exe, &new)
-    };
-    load().inspect_err(|_| drop(std::fs::remove_file(&new)))
+    download(version, "TeamSay.exe", &new)
+        .and_then(|()| swap(&exe, &new))
+        .inspect_err(|_| drop(std::fs::remove_file(&new)))
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+pub fn install(version: Version) -> anyhow::Result<()> {
+    let app = running_app()?;
+    in_work_dir(&app, |work| {
+        let image = work.join("TeamSay.dmg");
+        download(version, "TeamSay-macos.dmg", &image)?;
+        replace_app(&app, &image, work)
+    })
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn install(_version: Version) -> anyhow::Result<()> {
-    anyhow::bail!("only on Windows")
+    anyhow::bail!("not on this system")
+}
+
+/// The `TeamSay.app` this program runs from.
+#[cfg(target_os = "macos")]
+fn running_app() -> anyhow::Result<std::path::PathBuf> {
+    let exe = std::env::current_exe()?;
+    // TeamSay.app/Contents/MacOS/teamsay
+    match exe.ancestors().nth(3) {
+        // An app started where it was downloaded runs from a read-only copy.
+        Some(app) if app.extension().is_some_and(|e| e == "app") => {
+            anyhow::ensure!(
+                !app.components()
+                    .any(|c| c.as_os_str() == "AppTranslocation")
+                    && !app.starts_with("/Volumes"),
+                "move TeamSay to Applications first"
+            );
+            Ok(app.to_owned())
+        }
+        _ => anyhow::bail!("this is not TeamSay.app"),
+    }
+}
+
+/// Runs `work` with a directory beside the app: on the same disk, so that moving is a
+/// single step, and only there if the user may write there.
+#[cfg(target_os = "macos")]
+fn in_work_dir(
+    app: &std::path::Path,
+    work: impl FnOnce(&std::path::Path) -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
+    let dir = app.with_file_name(format!(".teamsay-update-{}", std::process::id()));
+    std::fs::create_dir(&dir)?;
+    let done = work(&dir);
+    let _ = std::fs::remove_dir_all(&dir);
+    done
+}
+
+/// Puts the app from the disk image `image` in the place of `app`.
+#[cfg(target_os = "macos")]
+fn replace_app(
+    app: &std::path::Path,
+    image: &std::path::Path,
+    work: &std::path::Path,
+) -> anyhow::Result<()> {
+    use anyhow::Context as _;
+    use std::ffi::OsStr;
+
+    let tool = |program: &str, args: &[&OsStr]| -> anyhow::Result<()> {
+        let out = Command::new(program)
+            .args(args)
+            .stdin(Stdio::null())
+            .output()?;
+        let why = String::from_utf8_lossy(&out.stderr);
+        anyhow::ensure!(out.status.success(), "{program}: {}", why.trim());
+        Ok(())
+    };
+    let (mount, new, old) = (
+        work.join("image"),
+        work.join("new.app"),
+        work.join("old.app"),
+    );
+    std::fs::create_dir(&mount)?;
+    let attach = ["attach", "-nobrowse", "-readonly", "-quiet", "-mountpoint"];
+    let mut attach: Vec<&OsStr> = attach.iter().map(OsStr::new).collect();
+    attach.extend([mount.as_os_str(), image.as_os_str()]);
+    tool("/usr/bin/hdiutil", &attach)?;
+    let copied = tool(
+        "/usr/bin/ditto",
+        &[mount.join("TeamSay.app").as_os_str(), new.as_os_str()],
+    );
+    let detach = ["detach", "-force", "-quiet"].map(OsStr::new);
+    let detached = tool(
+        "/usr/bin/hdiutil",
+        &[&detach[..], &[mount.as_os_str()]].concat(),
+    );
+    copied?;
+    detached?;
+    let verify = ["--verify", "--strict"].map(OsStr::new);
+    tool(
+        "/usr/bin/codesign",
+        &[&verify[..], &[new.as_os_str()]].concat(),
+    )?;
+
+    // The running program keeps its files open, so they may be moved and removed.
+    std::fs::rename(app, &old)?;
+    std::fs::rename(&new, app)
+        .inspect_err(|_| drop(std::fs::rename(&old, app)))
+        .context("cannot put the new version in its place")
 }
 
 /// `sums` is what `sha256sum` prints.
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "macos", test))]
 fn checksum_matches(sums: &str, file: &str, data: &[u8]) -> bool {
     use std::fmt::Write as _;
     let mut hex = String::new();
@@ -158,7 +261,33 @@ pub fn clean_up() {
     }
 }
 
+/// Without an Apple certificate every version is another program to macOS, and the old
+/// permission to see the push-to-talk key only stands in the way of a new one.
+#[cfg(target_os = "macos")]
+pub fn forget_permission() {
+    let _ = Command::new("/usr/bin/tccutil")
+        .args(["reset", "Accessibility", "kg.novo.teamsay"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
 /// Starts the program again; this process has to end.
+#[cfg(target_os = "macos")]
+pub fn restart(args: &[String]) -> std::io::Result<()> {
+    let app = running_app().map_err(std::io::Error::other)?;
+    // Through the system, so that it is a program of its own, and when this one is gone.
+    Command::new("/bin/sh")
+        .args(["-c", "sleep 1; exec /usr/bin/open -n \"$0\" --args \"$@\""])
+        .arg(app)
+        .arg(UPDATED)
+        .args(args)
+        .spawn()
+        .map(drop)
+}
+
+/// Starts the program again; this process has to end.
+#[cfg(not(target_os = "macos"))]
 pub fn restart(args: &[String]) -> std::io::Result<()> {
     Command::new(std::env::current_exe()?)
         .arg(UPDATED)
@@ -211,6 +340,25 @@ mod tests {
         assert_eq!(std::fs::read(exe.with_extension("old")).unwrap(), before);
         assert!(!exe.with_extension("new").exists());
         println!("{v} is in place");
+    }
+
+    /// `packaging/macos/smoke.sh` runs it with the image it has built.
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "needs a disk image in TEAMSAY_DMG"]
+    fn the_app_is_replaced_from_an_image() {
+        let image = std::env::var("TEAMSAY_DMG").unwrap();
+        let image = std::path::Path::new(&image);
+        let dir = std::env::temp_dir().join(format!("teamsay-app-{}", std::process::id()));
+        let app = dir.join("TeamSay.app");
+        std::fs::create_dir_all(&app).unwrap();
+        std::fs::write(app.join("old"), "").unwrap();
+        let bad = in_work_dir(&app, |w| replace_app(&app, &dir.join("missing.dmg"), w));
+        assert!(bad.is_err() && app.join("old").exists());
+        in_work_dir(&app, |w| replace_app(&app, image, w)).unwrap();
+        assert!(!app.join("old").exists() && app.join("Contents/MacOS/teamsay").exists());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

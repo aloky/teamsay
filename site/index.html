@@ -49,7 +49,7 @@
     </div>
     <p class="or">Your own server, in one command on Linux:</p>
     <pre class="line"><code>curl -fsSL https://teamsay.novo.kg/install.sh | bash</code></pre>
-    <p class="note">The app: Windows 10 and 11 (x64), macOS 11 or newer. Early version 0.3, <a href="/changes">see what’s new</a>.</p>
+    <p class="note">The app: Windows 10 and 11 (x64), macOS 11 or newer. Early version 0.4, <a href="/changes">see what’s new</a>.</p>
   </section>
 
   <div class="wrap">
@@ -171,6 +171,7 @@
     <div class="tabs" role="tablist" aria-label="Server system">
       <button role="tab" id="tab-linux" aria-controls="linux" aria-selected="true">Linux</button>
       <button role="tab" id="tab-windows" aria-controls="windows" aria-selected="false" tabindex="-1">Windows</button>
+      <button role="tab" id="tab-docker" aria-controls="docker" aria-selected="false" tabindex="-1">Docker</button>
     </div>
 
     <div id="linux" role="tabpanel" aria-labelledby="tab-linux">
@@ -191,6 +192,12 @@ sudo -u teamsay teamsay-server owner-token --data-dir /var/lib/teamsay
 
 # Log
 journalctl -u teamsay
+
+# Save the server in one file, keep it secret
+sudo -u teamsay teamsay-server backup --data-dir /var/lib/teamsay &gt; teamsay.backup
+
+# Bring it back, also on another computer
+curl -fsSL https://teamsay.novo.kg/install.sh | bash -s -- --restore teamsay.backup
 
 # Remove the server, keep its data
 curl -fsSL https://teamsay.novo.kg/install.sh | bash -s -- --uninstall</code></pre>
@@ -224,12 +231,35 @@ sudo -u teamsay teamsay-server owner-token --data-dir /var/lib/teamsay</code></p
 .\teamsay-server.exe owner-token --data-dir data</code></pre>
     </div>
 
+    <div id="docker" role="tabpanel" aria-labelledby="tab-docker">
+      <p>For 64-bit x86. Take <a href="https://github.com/aloky/teamsay/blob/main/packaging/docker/compose.yaml">compose.yaml</a> and start it:</p>
+      <pre><code>curl -fsSLO https://raw.githubusercontent.com/aloky/teamsay/main/packaging/docker/compose.yaml
+docker compose up -d</code></pre>
+      <p>Allow UDP&nbsp;7443 in the firewall. Then get the owner token and enter it in the client under ⋯ → Become owner…</p>
+      <pre><code>docker compose exec teamsay teamsay-server owner-token</code></pre>
+      <h3>Useful later</h3>
+      <pre><code># Update
+docker compose pull &amp;&amp; docker compose up -d
+
+# New name
+docker compose exec teamsay teamsay-server set-name "Our team"
+docker compose restart
+
+# Save the server in one file, keep it secret
+docker compose exec -T teamsay teamsay-server backup &gt; teamsay.backup
+
+# Bring it back, also on another computer
+docker compose stop
+docker compose run --rm -T teamsay restore --replace &lt; teamsay.backup
+docker compose up -d</code></pre>
+    </div>
+
     <h3>After the setup</h3>
     <ul>
       <li><strong>Invite friends:</strong> ⋯ → Invite friends copies a link, they open it and press one button. They can also type the server's IP or domain. If the domain is on Cloudflare, turn the proxy off for that record (grey cloud): voice uses UDP and does not pass through the proxy.</li>
       <li><strong>Channels and roles:</strong> the owner manages them in the client: a right click on a channel or a person, and ⋯ → Roles…</li>
-      <li><strong>Update:</strong> on Linux run the install command again, on Windows replace the server file and restart it. The Windows app offers its updates itself, under ⋯.</li>
-      <li><strong>Backup:</strong> stop the server and copy the whole data folder. It holds the channels, the roles and the server's key, so keep it private.</li>
+      <li><strong>Update:</strong> on Linux run the install command again, on Windows replace the server file and restart it. The app offers its updates itself, under ⋯.</li>
+      <li><strong>Backup:</strong> <code>teamsay-server backup</code> saves channels, roles and the server's key in one file, and <code>restore</code> brings them back. Keep the file private. On Windows add <code>--data-dir data</code> and a file name.</li>
     </ul>
   </section>
 

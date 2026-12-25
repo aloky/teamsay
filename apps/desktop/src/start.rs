@@ -323,7 +323,7 @@ impl App {
         let Update::Found(v) = self.update else {
             return;
         };
-        if !cfg!(windows) {
+        if !update::CAN_INSTALL {
             crate::platform::open_page(update::SITE);
             return;
         }
@@ -340,6 +340,15 @@ impl App {
     pub fn note_updated(&mut self) {
         let v = Version::current();
         self.info(tf!("TeamSay is updated to {v}", "TeamSay обновлён до {v}"; v));
+        if cfg!(target_os = "macos") && !self.cfg.ptt.is_empty() {
+            self.info(
+                tr(
+                    "For the push-to-talk key allow TeamSay under Accessibility once more.",
+                    "Для клавиши разговора снова разрешите TeamSay в «Универсальном доступе».",
+                )
+                .into(),
+            );
+        }
     }
 
     pub(super) fn update_waits(&self) -> bool {

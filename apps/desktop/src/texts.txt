@@ -3180,6 +3180,16 @@ uk Не вдалося оновити: {e}. Нова версія є на teamsa
 kk Жаңарту мүмкін болмады: {e}. Жаңа нұсқа teamsay.novo.kg сайтында
 ky Жаңыртуу мүмкүн болгон жок: {e}. Жаңы версия teamsay.novo.kg сайтында
 
+= For the push-to-talk key allow TeamSay under Accessibility once more.
+de Erlaube TeamSay für die Sprechtaste noch einmal unter „Bedienungshilfen“.
+es Para la tecla de hablar, vuelve a permitir TeamSay en Accesibilidad.
+fr Pour la touche de conversation, autorisez de nouveau TeamSay dans Accessibilité.
+pt Para a tecla de falar, permita o TeamSay de novo em Acessibilidade.
+tr Konuşma tuşu için Erişilebilirlik altında TeamSay'e yeniden izin verin.
+uk Для клавіші розмови знову дозвольте TeamSay у «Доступності».
+kk Сөйлеу пернесі үшін «Арнайы мүмкіндіктерде» TeamSay-ге қайта рұқсат беріңіз.
+ky Сүйлөө баскычы үчүн «Атайын мүмкүнчүлүктөрдө» TeamSay'ге кайра уруксат бериңиз.
+
 = TeamSay is updated to {v}
 de TeamSay wurde auf {v} aktualisiert
 es TeamSay se ha actualizado a {v}
