@@ -155,8 +155,9 @@ footer a{color:var(--dim);text-decoration:none}
 .bench td:nth-child(2){width:100%}
 .bench th:last-child,.bench td:last-child{text-align:right;color:var(--dim);padding-left:28px}
 .bench td b{font-size:1.12rem;font-weight:600}
-.level{display:inline-block;vertical-align:middle;height:26px;width:calc((100% - 90px)*var(--n));min-width:6px;margin-right:14px;border-radius:8px;background:#55555b}
-.us .level{background:#ff6a00}
+.level{display:inline-block;vertical-align:middle;height:26px;width:calc((100% - 90px)*var(--n,1));min-width:6px;margin-right:14px;border-radius:8px;background:#55555b}
+.us .level{--n:.011;background:#ff6a00}
+.us+tr .level{--n:.209}
 .us td b{color:var(--accent2)}
 .bench p{color:var(--dim);margin:0 0 10px;max-width:none}
 .bench p strong{color:#fff}
