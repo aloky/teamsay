@@ -732,22 +732,14 @@ impl App {
             &mut f.address,
             "example.org",
         );
-        if f.advanced || !f.fingerprint.is_empty() {
-            f.advanced = true;
+        // Invite links bring it; it is typed only to correct it.
+        if !f.fingerprint.is_empty() {
             field(
                 ui,
                 tr("Certificate fingerprint", "Отпечаток сертификата"),
                 &mut f.fingerprint,
                 tr("may stay empty", "можно не заполнять"),
             );
-        } else if widgets::link(ui, tr("I have a fingerprint", "У меня есть отпечаток"))
-            .on_hover_text(tr(
-                "The server's administrator can give you its certificate fingerprint to check on the first connection",
-                "Администратор сервера может дать отпечаток сертификата для проверки при первом подключении",
-            ))
-            .clicked()
-        {
-            f.advanced = true;
         }
         ui.add_space(8.0);
         let go = primary_button(ui, tr("Connect", "Подключиться")).clicked();

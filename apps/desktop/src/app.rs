@@ -188,8 +188,6 @@ struct ConnectForm {
     open: bool,
     address: String,
     fingerprint: String,
-    /// The fingerprint field is shown.
-    advanced: bool,
     nickname: String,
     error: Option<String>,
 }

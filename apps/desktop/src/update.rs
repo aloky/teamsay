@@ -194,6 +194,25 @@ mod tests {
         assert_eq!(at(""), None);
     }
 
+    /// Replaces the program it runs in, so run a copy of the test program:
+    /// `COPY --ignored update::tests::live`.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "downloads the latest release"]
+    fn live() {
+        let latest = format!("{RELEASES}/latest");
+        let out = run(&["--head", "-w", "\n%{redirect_url}", &latest]).unwrap();
+        let v = version_in(&String::from_utf8_lossy(&out)).expect("a release");
+        assert!(install(Version(0, 0, 1)).is_err());
+        let exe = std::env::current_exe().unwrap();
+        let before = std::fs::read(&exe).unwrap();
+        install(v).unwrap();
+        assert_ne!(std::fs::read(&exe).unwrap(), before);
+        assert_eq!(std::fs::read(exe.with_extension("old")).unwrap(), before);
+        assert!(!exe.with_extension("new").exists());
+        println!("{v} is in place");
+    }
+
     #[test]
     fn a_download_is_checked_and_takes_the_place_of_the_program() {
         // SHA-256 of "new".

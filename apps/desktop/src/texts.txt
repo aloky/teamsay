@@ -1252,26 +1252,6 @@ uk можна не заповнювати
 kk бос қалдыруға болады
 ky бош калтырса болот
 
-= I have a fingerprint
-de Ich habe einen Fingerabdruck
-es Tengo una huella
-fr J'ai une empreinte
-pt Tenho uma impressão digital
-tr Parmak izim var
-uk У мене є відбиток
-kk Менде сертификат ізі бар
-ky Менде сертификаттын изи бар
-
-= The server's administrator can give you its certificate fingerprint to check on the first connection
-de Der Administrator des Servers kann dir den Fingerabdruck des Zertifikats geben, um ihn bei der ersten Verbindung zu prüfen
-es El administrador del servidor puede darte la huella del certificado para comprobarla en la primera conexión
-fr L'administrateur du serveur peut vous donner l'empreinte du certificat pour la vérifier à la première connexion
-pt O administrador do servidor pode fornecer a impressão digital do certificado para conferir na primeira conexão
-tr Sunucunun yöneticisi, ilk bağlantıda kontrol etmeniz için sertifika parmak izini verebilir
-uk Адміністратор сервера може дати відбиток сертифіката для перевірки під час першого підключення
-kk Алғашқы қосылғанда тексеру үшін сертификат ізін сервер әкімшісі бере алады
-ky Биринчи туташууда текшерүү үчүн сертификаттын изин сервердин администратору бере алат
-
 = Connect
 de Verbinden
 es Conectar
