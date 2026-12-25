@@ -134,7 +134,7 @@ main \"\$@\"" install.sh ${args[@]+"${args[@]}"}
         print=$(server fingerprint | tail -n 1 | tr -d ':' | tr 'A-F' 'a-f')
         echo "  Invite link:          https://teamsay.novo.kg/join#$ip:$PORT/$print"
     fi
-    if ! server staff | awk -F "\t" '$2 == "owner" { found = 1 } END { exit !found }'; then
+    if ! server staff | awk -F "\t" '$2 == "(owner)" || $2 == "owner" { found = 1 } END { exit !found }'; then
         echo "  Owner token:          $(server owner-token | tail -n 1)"
         echo
         echo "Connect with the app, open the menu (three dots), choose \"Become owner\" and enter"

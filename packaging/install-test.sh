@@ -19,8 +19,12 @@ sudo journalctl -u teamsay --no-pager | grep -F 'Test "server"'
 
 echo "== update keeps the data"
 before=$(sudo sha256sum /var/lib/teamsay/server-key.der)
-bash < site/install.sh
+sudo -u teamsay sqlite3 /var/lib/teamsay/teamsay.db "INSERT INTO users
+    (public_key, display_name, created_at, last_seen_at, is_owner) VALUES (randomblob(32), 'Boss', 0, 0, 1)"
+bash < site/install.sh | tee out.txt
 is_up
+# It has an owner now, so nobody needs a token.
+if grep -q 'Owner token' out.txt; then exit 1; fi
 test "$before" = "$(sudo sha256sum /var/lib/teamsay/server-key.der)"
 staff
 
