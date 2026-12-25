@@ -32,7 +32,7 @@ impl Server {
         };
         let address = ep.local_addr().unwrap().to_string();
         let cfg = RelayConfig {
-            server_name: "Проверка".into(),
+            server_name: "Test".into(),
             ..RelayConfig::default()
         };
         rt.spawn(Relay::new(cfg, store).unwrap().serve(ep));
@@ -188,73 +188,73 @@ fn an_owner_moderates_from_the_window() {
     let mut store = Store::open_in_memory().unwrap();
     let token = store.new_owner_token(Duration::from_secs(60)).unwrap();
     let server = Server::start(store);
-    let mut s = Screen::online(&server, "Тестер");
+    let mut s = Screen::online(&server, "Tester");
     let guest_key = key();
-    let guest = server.link("Гость", &guest_key).unwrap();
-    s.wait("Гость");
-    assert!(!s.shows("Баны…") && !s.shows("Создать канал…"));
+    let guest = server.link("Guest", &guest_key).unwrap();
+    s.wait("Guest");
+    assert!(!s.shows("Bans…") && !s.shows("Create channel…"));
 
-    s.click("Я");
-    s.click("Стать владельцем…");
-    s.fill("32 символа", &token);
-    s.click("Подтвердить");
-    s.wait("Ваша роль теперь: владелец");
-    s.wait("Баны…");
+    s.click("Me");
+    s.click("Become owner…");
+    s.fill("32 characters", &token);
+    s.click("Confirm");
+    s.wait("Your role is now: owner");
+    s.wait("Bans…");
 
     // From the context menu, then from the panel on the right.
-    s.press("Гость", PointerButton::Secondary);
-    s.click("Заглушить для всех");
-    s.wait("Гость заглушён модератором");
-    s.click("Гость");
-    s.click("Вернуть голос");
-    s.wait("Гость снова может говорить");
-    s.click("Сделать модератором");
-    s.wait("Гость: новая роль — модератор");
-    s.click("Сделать администратором");
-    s.wait("Гость: новая роль — администратор");
+    s.press("Guest", PointerButton::Secondary);
+    s.click("Mute for everyone");
+    s.wait("Guest was muted by a moderator");
+    s.click("Guest");
+    s.click("Unmute");
+    s.wait("Guest can talk again");
+    s.click("Make moderator");
+    s.wait("Guest: new role, moderator");
+    s.click("Make administrator");
+    s.wait("Guest: new role, administrator");
 
-    s.click("Отключить…");
-    s.fill("её увидит участник", "шум");
-    s.click("Отключить");
+    s.click("Kick…");
+    s.fill("the user will see it", "noise");
+    s.click("Kick");
     let want = Removed {
         banned: false,
-        reason: "шум".into(),
+        reason: "noise".into(),
     };
     assert_eq!(closed(&guest).downcast_ref(), Some(&want));
-    s.wait("Гость отключён модератором");
+    s.wait("Guest was kicked by a moderator");
 
-    let guest = server.link("Гость", &guest_key).unwrap();
-    s.click("Гость");
-    s.click("Забанить…");
-    s.click("навсегда");
-    s.click("Забанить");
-    assert_eq!(connect_error(&closed(&guest)), "вас забанили");
-    s.wait("Гость забанен");
-    let refused = server.link("Гость", &guest_key).err().unwrap();
-    assert_eq!(connect_error(&refused), "вы забанены на этом сервере");
+    let guest = server.link("Guest", &guest_key).unwrap();
+    s.click("Guest");
+    s.click("Ban…");
+    s.click("forever");
+    s.click("Ban");
+    assert_eq!(connect_error(&closed(&guest)), "you were banned");
+    s.wait("Guest was banned");
+    let refused = server.link("Guest", &guest_key).err().unwrap();
+    assert_eq!(connect_error(&refused), "you are banned on this server");
 
-    s.click("Баны…");
-    s.wait("навсегда · забанил Тестер");
-    s.click("Снять бан");
-    s.wait("Банов нет");
-    s.click("Закрыть");
-    let guest = server.link("Гость", &guest_key).unwrap();
+    s.click("Bans…");
+    s.wait("forever · banned by Tester");
+    s.click("Unban");
+    s.wait("No bans");
+    s.click("Close");
+    let guest = server.link("Guest", &guest_key).unwrap();
 
-    s.click("Журнал…");
-    s.wait("снятие бана с Гость");
-    s.wait("бан Гость навсегда");
-    s.wait("отключение Гость, причина: шум");
-    s.wait("роль для Гость: администратор");
-    s.click("Закрыть");
+    s.click("Audit log…");
+    s.wait("unbanned Guest");
+    s.wait("banned Guest forever");
+    s.wait("kicked Guest, reason: noise");
+    s.wait("role for Guest: administrator");
+    s.click("Close");
 
-    s.click("Гость");
-    s.click("Передать сервер…");
-    s.click("Передать");
-    s.wait("Ваша роль теперь: администратор");
-    s.wait("Гость: новая роль — владелец");
+    s.click("Guest");
+    s.click("Transfer the server…");
+    s.click("Transfer");
+    s.wait("Your role is now: administrator");
+    s.wait("Guest: new role, owner");
     // The new owner is out of reach.
     s.frame(vec![]);
-    assert!(!s.shows("Отключить…") && !s.shows("Заглушить для всех"));
+    assert!(!s.shows("Kick…") && !s.shows("Mute for everyone"));
     drop(guest);
 }
 
@@ -263,17 +263,17 @@ fn a_silenced_user_sees_it_and_stops_sending() {
     let mut store = Store::open_in_memory().unwrap();
     let token = store.new_owner_token(Duration::from_secs(60)).unwrap();
     let server = Server::start(store);
-    let owner = server.link("Владелец", &key()).unwrap();
+    let owner = server.link("Owner", &key()).unwrap();
     owner.send(Request::ClaimOwner {
         token: OwnerToken(token),
     });
-    let mut s = Screen::online(&server, "Тестер");
+    let mut s = Screen::online(&server, "Tester");
     let user = s.app.online().unwrap().me;
     let gate = |s: &Screen| s.app.shared.gate.muted.load(Ordering::Relaxed);
     assert!(!gate(&s));
 
     owner.send(Request::SetServerMute { user, muted: true });
-    s.wait("Модератор заглушил вас: вас никто не слышит");
+    s.wait("A moderator muted you: nobody hears you");
     assert!(gate(&s));
     // One's own button does not open the microphone.
     s.app.cfg.muted = false;
@@ -281,7 +281,7 @@ fn a_silenced_user_sees_it_and_stops_sending() {
     assert!(gate(&s));
 
     owner.send(Request::SetServerMute { user, muted: false });
-    s.wait("Модератор вернул вам голос");
+    s.wait("A moderator unmuted you");
     assert!(!gate(&s));
 }
 
@@ -290,19 +290,19 @@ fn channels_are_managed_from_the_window() {
     let mut store = Store::open_in_memory().unwrap();
     let token = store.new_owner_token(Duration::from_secs(60)).unwrap();
     let server = Server::start(store);
-    let mut s = Screen::online(&server, "Тестер");
+    let mut s = Screen::online(&server, "Tester");
     s.app.online().unwrap().link.send(Request::ClaimOwner {
         token: OwnerToken(token),
     });
 
-    s.click("Создать канал…");
-    s.fill("до 40 символов", "Рейд");
-    s.click("Создать");
-    s.wait("Создан канал «Рейд»");
+    s.click("Create channel…");
+    s.fill("up to 40 characters", "Raid");
+    s.click("Create");
+    s.wait("Channel “Raid” created");
 
-    s.press("Рейд", PointerButton::Secondary);
-    s.click("Переименовать…");
-    s.click("Рейд");
+    s.press("Raid", PointerButton::Secondary);
+    s.click("Rename…");
+    s.click("Raid");
     let end = |pressed| Input::Key {
         key: Key::End,
         physical_key: None,
@@ -311,13 +311,25 @@ fn channels_are_managed_from_the_window() {
         modifiers: Modifiers::NONE,
     };
     s.frame(vec![end(true), end(false), Input::Text("2".into())]);
-    s.click("Сохранить");
-    s.wait("Канал «Рейд» теперь «Рейд2»");
+    s.click("Save");
+    s.wait("Channel “Raid” is now “Raid2”");
 
-    s.press("Рейд2", PointerButton::Secondary);
-    s.click("Удалить…");
-    s.click("Удалить");
-    s.wait("Канал «Рейд2» удалён");
+    s.press("Raid2", PointerButton::Secondary);
+    s.click("Delete…");
+    s.click("Delete");
+    s.wait("Channel “Raid2” deleted");
     s.frame(vec![]);
-    assert!(!s.shows("Рейд2"));
+    assert!(!s.shows("Raid2"));
+}
+
+#[test]
+fn the_language_is_chosen_in_the_settings() {
+    let server = Server::start(Store::open_in_memory().unwrap());
+    let mut s = Screen::online(&server, "Tester");
+    s.click("Settings");
+    s.click("Audio, push-to-talk, language…");
+    s.click("Русский");
+    s.click("Save");
+    s.wait("Настройки");
+    assert!(s.shows("Подключения") && !s.shows("Settings"));
 }

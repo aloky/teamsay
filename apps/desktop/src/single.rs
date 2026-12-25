@@ -1,4 +1,4 @@
-//! One instance per user: starting Team Say again opens the running one's window.
+//! One instance per user: starting TeamSay again opens the running one's window.
 //!
 //! Windows: a named pipe `\\.\pipe\teamsay-<user>`. The first instance listens; a
 //! later one connects, sends `open` and exits. Only that one command exists, so a

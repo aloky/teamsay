@@ -1,5 +1,6 @@
 //! Tray icon: stays while the window is closed (ADR-0006).
 
+use crate::lang::{self, Lang, tr};
 use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
@@ -17,14 +18,15 @@ pub struct Tray {
     deafen: MenuItem,
     quit: MenuItem,
     shown: (bool, bool, String),
+    language: Lang,
 }
 
 impl Tray {
     pub fn new(muted: bool, deafened: bool, tooltip: &str) -> anyhow::Result<Self> {
-        let open = MenuItem::new("Открыть Team Say", true, None);
+        let open = MenuItem::new(open_text(), true, None);
         let mute = MenuItem::new(mute_text(muted), true, None);
         let deafen = MenuItem::new(deafen_text(deafened), true, None);
-        let quit = MenuItem::new("Выход", true, None);
+        let quit = MenuItem::new(quit_text(), true, None);
         let menu = Menu::new();
         menu.append_items(&[
             &open,
@@ -48,6 +50,7 @@ impl Tray {
             deafen,
             quit,
             shown: (muted, deafened, tooltip.to_owned()),
+            language: lang::get(),
         })
     }
 
@@ -83,13 +86,19 @@ impl Tray {
 
     /// Updates texts, icon and tooltip when the state changed.
     pub fn update(&mut self, muted: bool, deafened: bool, tooltip: &str) {
-        if self.shown.0 != muted {
+        let translate = self.language != lang::get();
+        if translate {
+            self.language = lang::get();
+            self.open.set_text(open_text());
+            self.quit.set_text(quit_text());
+        }
+        if self.shown.0 != muted || translate {
             self.mute.set_text(mute_text(muted));
             if let Ok(i) = tray_icon(muted) {
                 let _ = self.icon.set_icon(Some(i));
             }
         }
-        if self.shown.1 != deafened {
+        if self.shown.1 != deafened || translate {
             self.deafen.set_text(deafen_text(deafened));
         }
         if self.shown.2 != tooltip {
@@ -99,19 +108,27 @@ impl Tray {
     }
 }
 
+fn open_text() -> &'static str {
+    tr("Open TeamSay", "Открыть TeamSay")
+}
+
+fn quit_text() -> &'static str {
+    tr("Quit", "Выход")
+}
+
 fn mute_text(muted: bool) -> &'static str {
     if muted {
-        "Включить микрофон"
+        tr("Unmute microphone", "Включить микрофон")
     } else {
-        "Выключить микрофон"
+        tr("Mute microphone", "Выключить микрофон")
     }
 }
 
 fn deafen_text(deafened: bool) -> &'static str {
     if deafened {
-        "Включить звук"
+        tr("Turn sound on", "Включить звук")
     } else {
-        "Выключить звук"
+        tr("Turn sound off", "Выключить звук")
     }
 }
 
@@ -120,47 +137,50 @@ fn tray_icon(muted: bool) -> anyhow::Result<Icon> {
     Ok(Icon::from_rgba(rgba, size, size)?)
 }
 
-/// The logo's mark (`assets/logo/mark.svg`): lavender, red when the microphone is off.
-/// Drawn with signed distances so it needs no image asset and stays sharp at any size.
+/// The logo's mark (`assets/logo/mark.svg`): a black character with an orange shadow, itself
+/// red when the microphone is off. Drawn with distances so it needs no image asset and
+/// stays sharp at any size.
 pub fn icon_rgba(muted: bool, size: u32) -> (Vec<u8>, u32) {
-    let body = if muted {
-        [0xFF, 0x62, 0x59]
+    let (back, front): ([f32; 3], [f32; 3]) = if muted {
+        ([255.0, 170.0, 160.0], [226.0, 32.0, 40.0])
     } else {
-        [0x9A, 0xA2, 0xFA]
+        ([255.0, 106.0, 0.0], [14.0, 14.0, 14.0])
     };
-    let eyes = [0x0B, 0x0B, 0x0C];
-    // The transform in the SVG, inverted: skewed by 8° and scaled about the centre.
-    let slant = 8f32.to_radians().tan();
-    let zoom = 1.12;
-    let px_per_unit = size as f32 / 120.0;
+    let scale = size as f32 / 120.0;
+    let (sin, cos) = 6f32.to_radians().sin_cos();
     let mut out = Vec::with_capacity((size * size * 4) as usize);
     for y in 0..size {
         for x in 0..size {
-            // Pixel centre from the middle of the 120×120 design grid.
-            let dx = (x as f32 + 0.5) / px_per_unit - 60.0;
-            let dy = (y as f32 + 0.5) / px_per_unit - 60.0;
-            let (u, v) = ((dx + slant * dy) / zoom + 60.0, dy / zoom + 51.25);
-            let capsule = rounded_rect(u, v, (60.0, 42.0), (27.0, 38.0), 25.0);
-            let cradle = if v >= 53.0 {
-                ((u - 60.0).hypot(v - 53.0) - 41.0).abs()
-            } else {
-                // Its two ends, straight and with round caps.
-                ((u - 60.0).abs() - 41.0).hypot((50.0 - v).max(0.0))
-            } - 4.5;
-            let eye = rounded_rect((u - 60.0).abs(), v, (11.0, 37.5), (6.0, 9.5), 4.5);
-            let scale = zoom * px_per_unit;
-            let alpha = coverage(capsule.min(cradle) * scale);
-            let dark = coverage(eye * scale);
-            let mix = |b: u8, e: u8| (b as f32 * (1.0 - dark) + e as f32 * dark).round() as u8;
-            out.extend_from_slice(&[
-                mix(body[0], eyes[0]),
-                mix(body[1], eyes[1]),
-                mix(body[2], eyes[2]),
-                (alpha * 255.0).round() as u8,
-            ]);
+            // Pixel centre in the 120×120 design grid.
+            let u = (x as f32 + 0.5) / scale;
+            let v = (y as f32 + 0.5) / scale;
+            let behind = coverage(blob(u - 64.0, v - 59.0, 48.0, (3.0, 2.4), (5.0, 5.5)) * scale);
+            let front_edge = blob(u - 56.0, v - 61.0, 45.0, (1.5, 0.4), (2.2, 1.2));
+            let body = coverage(front_edge * scale);
+            // A thin rim, so that the black body stands out on a black taskbar.
+            let rim = coverage((front_edge - 3.0) * scale);
+            // The eyes are turned by 6° around (57, 57).
+            let (dx, dy) = (u - 57.0, v - 57.0);
+            let (ex, ey) = (dx * cos + dy * sin, dy * cos - dx * sin);
+            let eye = rounded_rect(ex.abs(), ey, (11.0, 0.0), (6.0, 14.0), 6.0);
+            let white = coverage(eye * scale);
+            for (b, f) in back.into_iter().zip(front) {
+                let c = b + (f - b) * body;
+                out.push((c + (255.0 - c) * white).round() as u8);
+            }
+            out.push((behind.max(rim) * 255.0).round() as u8);
         }
     }
     (out, size)
+}
+
+/// Distance from a point to a round shape whose radius changes with the angle: two and
+/// three soft corners, each given by its height and direction. Near enough for drawing.
+fn blob(x: f32, y: f32, radius: f32, two: (f32, f32), three: (f32, f32)) -> f32 {
+    let angle = y.atan2(x);
+    let edge =
+        radius + two.0 * (2.0 * angle - two.1).cos() + three.0 * (3.0 * angle - three.1).cos();
+    x.hypot(y) - edge
 }
 
 /// Distance from a point to a rectangle with rounded corners, given by its centre,

@@ -1,10 +1,10 @@
-//! Team Say desktop client.
+//! TeamSay desktop client.
 //!
 //! TeamSpeak-like layout in the novo-auto style (`docs/design.md`), on top of the
 //! `teamsay-session` engine: QUIC to the server, Opus voice, push-to-talk.
 //!
 //! Own winit loop instead of eframe, so the window and its OpenGL context can be
-//! destroyed while Team Say sits in the tray and recreated when opened (ADR-0006).
+//! destroyed while TeamSay sits in the tray and recreated when opened (ADR-0006).
 //!
 //! ```text
 //! teamsay [--connect ADDRESS [FINGERPRINT] [--nick NICK]] [--tray]
@@ -17,6 +17,7 @@ mod config;
 mod gl;
 mod identity;
 mod known;
+mod lang;
 mod platform;
 mod single;
 mod theme;
@@ -46,7 +47,7 @@ enum UserEvent {
     Repaint(Duration),
     /// Network or connect result arrived.
     Wake,
-    /// Another start of Team Say asked for the window.
+    /// Another start of TeamSay asked for the window.
     Open,
     Tray(tray_icon::TrayIconEvent),
     Menu(tray_icon::menu::MenuEvent),

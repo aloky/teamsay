@@ -1,4 +1,4 @@
-//! Visual theme: tokens from `docs/design.md` (sampled from novo-auto).
+//! Visual theme: tokens from `docs/design.md` (orange on black).
 
 use std::sync::Arc;
 
@@ -17,41 +17,41 @@ pub mod c {
         Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
     }
 
-    pub const BG: Color32 = hex(0x0D0D0D);
-    pub const SECTION: Color32 = hex(0x141414);
-    pub const NAV: Color32 = hex(0x1E1E1E);
-    pub const ROW: Color32 = hex(0x202020);
-    pub const PILL: Color32 = hex(0x232323);
-    pub const RAISED: Color32 = hex(0x2A2A2A);
-    pub const CONTROL: Color32 = hex(0x363636);
-    pub const LINE: Color32 = hex(0x303030);
+    pub const BG: Color32 = hex(0x0E0E0E);
+    pub const SECTION: Color32 = hex(0x1A1919);
+    pub const NAV: Color32 = hex(0x242323);
+    pub const ROW: Color32 = hex(0x242323);
+    pub const PILL: Color32 = hex(0x2B2A2A);
+    pub const RAISED: Color32 = hex(0x302F2F);
+    pub const CONTROL: Color32 = hex(0x3F3E3E);
+    pub const LINE: Color32 = hex(0x363535);
 
-    pub const ACCENT: Color32 = hex(0x9AA2FA);
-    pub const ON_ACCENT: Color32 = hex(0x0B0B0C);
-    pub const ACCENT_TEXT: Color32 = hex(0xCFD7FF);
-    pub const ACCENT_DEEP: Color32 = hex(0x6471E8);
-    pub const ACCENT_TINT: Color32 = hex(0x272834);
-    pub const ACCENT_CIRCLE: Color32 = hex(0x2D2F46);
+    pub const ACCENT: Color32 = hex(0xFF6A00);
+    pub const ON_ACCENT: Color32 = hex(0x0E0E0E);
+    pub const ACCENT_TEXT: Color32 = hex(0xFFFFFF);
+    pub const ACCENT_DEEP: Color32 = hex(0xC74600);
+    pub const ACCENT_TINT: Color32 = hex(0x45200A);
+    pub const ACCENT_CIRCLE: Color32 = hex(0x4A2204);
 
-    pub const GREEN: Color32 = hex(0x12C76F);
-    pub const GREEN_CIRCLE: Color32 = hex(0x1D3E2E);
-    pub const GREEN_CARD: Color32 = hex(0x142D21);
-    pub const GREEN_CHIP: Color32 = hex(0x143F2A);
-    pub const BLUE: Color32 = hex(0x4DA3FF);
-    pub const BLUE_CIRCLE: Color32 = hex(0x1E2D3D);
-    pub const BLUE_CARD: Color32 = hex(0x1C2835);
-    pub const BLUE_TRACK: Color32 = hex(0x27333F);
-    pub const ORANGE: Color32 = hex(0xF5A30A);
-    pub const ORANGE_CIRCLE: Color32 = hex(0x46381C);
-    pub const RED: Color32 = hex(0xFF6259);
-    pub const RED_CIRCLE: Color32 = hex(0x3E2220);
-    pub const GREY: Color32 = hex(0x8E8E93);
-    pub const GREY_CIRCLE: Color32 = hex(0x2E2E30);
+    pub const GREEN: Color32 = hex(0x10B866);
+    pub const GREEN_CIRCLE: Color32 = hex(0x153A28);
+    pub const GREEN_CARD: Color32 = hex(0x14291F);
+    pub const GREEN_CHIP: Color32 = hex(0x17402B);
+    pub const BLUE: Color32 = hex(0x3186FF);
+    pub const BLUE_CIRCLE: Color32 = hex(0x0C2458);
+    pub const BLUE_CARD: Color32 = hex(0x101D3D);
+    pub const BLUE_TRACK: Color32 = hex(0x1B2C55);
+    pub const ORANGE: Color32 = hex(0xF8BD14);
+    pub const ORANGE_CIRCLE: Color32 = hex(0x453813);
+    pub const RED: Color32 = hex(0xFF5A59);
+    pub const RED_CIRCLE: Color32 = hex(0x471D1E);
+    pub const GREY: Color32 = hex(0x99A0AD);
+    pub const GREY_CIRCLE: Color32 = hex(0x302F2F);
 
-    pub const TEXT: Color32 = hex(0xF2F2F2);
+    pub const TEXT: Color32 = hex(0xFFFFFF);
     pub const TEXT_STRONG: Color32 = hex(0xFFFFFF);
-    pub const TEXT_SECONDARY: Color32 = hex(0x8E8E8E);
-    pub const TEXT_SECTION: Color32 = hex(0x929298);
+    pub const TEXT_SECONDARY: Color32 = hex(0xB5B5B5);
+    pub const TEXT_SECTION: Color32 = hex(0x99A0AD);
 }
 
 /// Spacing and shape (desktop px).

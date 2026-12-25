@@ -1,6 +1,6 @@
 [package]
 name = "teamsay-protocol"
-description = "Team Say wire protocol: message types, versions and limits"
+description = "TeamSay wire protocol: message types, versions and limits"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -45,7 +45,7 @@ pub fn server_endpoint(
         .with_no_client_auth()
         .with_single_cert(identity.cert_chain(), identity.private_key())?;
     tls.alpn_protocols = vec![teamsay_protocol::ALPN.to_vec()];
-    // 0-RTT data could be replayed; nothing in Team Say needs it.
+    // 0-RTT data could be replayed; nothing in TeamSay needs it.
     tls.max_early_data_size = 0;
 
     let quic = QuicServerConfig::try_from(tls)

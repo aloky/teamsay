@@ -1,6 +1,6 @@
 [package]
 name = "teamsay-transport"
-description = "Team Say transport: QUIC endpoints, TLS 1.3, certificate pinning"
+description = "TeamSay transport: QUIC endpoints, TLS 1.3, certificate pinning"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

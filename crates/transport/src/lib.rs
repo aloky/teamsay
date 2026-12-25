@@ -1,4 +1,4 @@
-//! Team Say transport (PRD §7.1, §10).
+//! TeamSay transport (PRD §7.1, §10).
 //!
 //! - QUIC (Quinn) on one UDP port; voice as DATAGRAM frames, control on streams.
 //! - TLS 1.3 only, ALPN `teamsay/1`.

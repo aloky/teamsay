@@ -1,4 +1,4 @@
-//! Team Say wire protocol (PRD §9).
+//! TeamSay wire protocol (PRD §9).
 //!
 //! - [`voice`]: voice datagrams (ADR-0001) and wrapping sequence arithmetic ([`seq`]).
 //! - [`control`]: authentication, nickname, channels, users and chat on the reliable

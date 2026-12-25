@@ -1,4 +1,4 @@
-//! Team Say P0 console voice client.
+//! TeamSay P0 console voice client.
 //!
 //! ```text
 //! teamsay-spike devices
@@ -33,7 +33,7 @@ use teamsay_session::ptt::{self, PttKey};
 use crate::latency::{Detector, Event};
 
 #[derive(Parser)]
-#[command(name = "teamsay-spike", version, about = "Team Say P0 voice client")]
+#[command(name = "teamsay-spike", version, about = "TeamSay P0 voice client")]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -45,7 +45,7 @@ enum Command {
     Devices,
     /// Hear yourself through the full codec and jitter path, without a server.
     Local(TalkArgs),
-    /// Talk through a Team Say server.
+    /// Talk through a TeamSay server.
     Connect {
         /// Server address, e.g. 203.0.113.5:7443.
         addr: SocketAddr,

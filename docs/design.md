@@ -1,69 +1,68 @@
-# Team Say — design system
+# TeamSay — design system
 
-The desktop client copies the visual language of **novo-auto** (the same author's iOS
-app): near-black page, nested dark cards, one lavender accent, coloured icons in tinted
-circles, generous corner radii, large bold numbers. Reference screenshots:
-`novo-auto/store/screens/raw/ru` (private repository).
-
-All colours below were **sampled from the reference screenshots' pixels**, not estimated.
-Sizes are converted from the 3× iPhone screenshots to desktop pixels at 100 % scale and
+The layout follows **novo-auto** (the same author's iOS app): near-black page, nested
+dark cards, coloured icons in tinted circles, generous corner radii, large bold numbers.
+Sizes are converted from its 3× iPhone screenshots to desktop pixels at 100 % scale and
 slightly tightened for a desktop window.
+
+The colours are shared by the client, the logo and the site (`site/`): black and neutral
+greys, an orange accent, white main buttons.
 
 ## Colours
 
 ### Surfaces (darkest → lightest)
-| Token | Hex | Where in novo-auto | Team Say use |
+| Token | Hex | Role | TeamSay use |
 |---|---|---|---|
-| `bg` | `#0D0D0D` | page background | window background |
-| `section` | `#141414` | outer section cards, sheets, list rows on sub-pages | panels, section cards |
-| `nav` | `#1E1E1E` | round header buttons | round icon buttons, control bar |
-| `row` | `#202020` | tiles and rows inside a section | channel/user rows, tiles |
-| `pill` | `#232323` | period selector pill | dropdown pills, status pill |
-| `raised` | `#2A2A2A` | row inside a bottom sheet, secondary button | secondary buttons, inputs |
-| `control` | `#363636` | "+" buttons, inactive chart bars, progress tracks | small controls, tracks |
-| `line` | `#303030` | chart grid lines | separators (use sparingly) |
+| `bg` | `#0E0E0E` | page background | window background |
+| `section` | `#1A1919` | outer section cards, sheets, list rows on sub-pages | panels, section cards |
+| `nav` | `#242323` | round header buttons | round icon buttons, control bar |
+| `row` | `#242323` | tiles and rows inside a section | channel/user rows, tiles |
+| `pill` | `#2B2A2A` | period selector pill | dropdown pills, status pill |
+| `raised` | `#302F2F` | row inside a bottom sheet, secondary button | secondary buttons, inputs |
+| `control` | `#3F3E3E` | "+" buttons, inactive chart bars, progress tracks | small controls, tracks |
+| `line` | `#363535` | chart grid lines | separators (use sparingly) |
 
 ### Accent
 | Token | Hex | Use |
 |---|---|---|
-| `accent` | `#9AA2FA` | primary button, hero card, toggle on, active chart bar, selection |
-| `on_accent` | `#0B0B0C` | text and icons on `accent` |
-| `accent_text` | `#CFD7FF` | active tab label |
-| `accent_deep` | `#6471E8` | secondary indigo (avatars, small bars) |
-| `accent_tint` | `#272834` | highlighted card (selected channel) |
-| `accent_circle` | `#2D2F46` | indigo icon circle |
+| `accent` | `#FF6A00` | selected tab, toggle on, joined channel, focus ring |
+| `on_accent` | `#0E0E0E` | text and icons on `accent` |
+| `accent_text` | `#FFFFFF` | label on a tinted fill |
+| `accent_deep` | `#C74600` | darker orange fills |
+| `accent_tint` | `#45200A` | highlighted card (selected channel) |
+| `accent_circle` | `#4A2204` | orange icon circle |
 
 ### Semantic colours (glyph / circle / card)
-| Meaning | Glyph | Icon circle | Card / chip | Team Say use |
+| Meaning | Glyph | Icon circle | Card / chip | TeamSay use |
 |---|---|---|---|---|
-| green | `#12C76F` | `#1D3E2E` | card `#142D21`, chip border `#143F2A` | speaking, good connection |
-| blue | `#4DA3FF` | `#1E2D3D` | card `#1C2835`, track `#27333F` | info, voice/codec, progress |
-| orange | `#F5A30A` | `#46381C` (`#3D2E12`) | — | admin/moderator, warnings |
-| red | `#FF6259` (bars `#FC6158`) | `#3E2220` | — | mute, deafen, errors, ban |
-| grey | `#8E8E93` | `#2E2E30` | — | offline, neutral |
+| green | `#10B866` | `#153A28` | card `#14291F`, chip border `#17402B` | speaking, good connection |
+| blue | `#3186FF` | `#0C2458` | card `#101D3D`, track `#1B2C55` | info, voice/codec, progress |
+| orange | `#F8BD14` | `#453813` | — | admin/moderator, warnings |
+| red | `#FF5A59` | `#471D1E` | — | mute, deafen, errors, ban |
+| grey | `#99A0AD` | `#302F2F` | — | offline, neutral |
 
 ### Text
 | Token | Hex |
 |---|---|
-| `text` | `#F2F2F2` (titles may use `#FFFFFF`) |
-| `text_secondary` | `#8E8E8E` |
-| `text_section` | `#929298` (section labels like "Просрочено") |
+| `text` | `#FFFFFF` (titles may use `#FFFFFF`) |
+| `text_secondary` | `#B5B5B5` |
+| `text_section` | `#99A0AD` (section labels like "Overdue") |
 
 ### Toggles
 On: track `accent`, knob `#FFFFFF`. Off: track `#343436`, knob `#8A8A8A`.
 
 ## Typography
-novo-auto uses SF Pro, which may only be used on Apple platforms. Team Say ships
+novo-auto uses SF Pro, which may only be used on Apple platforms. TeamSay ships
 **Inter** (SIL OFL 1.1, Cyrillic included): Regular, SemiBold, Bold.
 
 | Role | Size | Weight | Example |
 |---|---|---|---|
 | Large title | 28 | Bold | server name ("BMW 3 Series") |
 | Hero number | 44 | Bold, decimals 18 | channel population, ping |
-| Section title | 17 | SemiBold | "Каналы", "Соединение" |
+| Section title | 17 | SemiBold | "Channels", "Connection" |
 | Row title | 15 | SemiBold | channel or user name |
 | Body | 14 | Regular | settings text |
-| Secondary | 13 | Regular, `text_secondary` | "4 участника", "24 мс" |
+| Secondary | 13 | Regular, `text_secondary` | "4 people", "24 ms" |
 | Tab / small label | 12 | SemiBold | control bar labels |
 
 ## Shape and spacing
@@ -92,23 +91,23 @@ novo-auto uses SF Pro, which may only be used on Apple platforms. Team Say ships
 - **Tinted cards**: green/blue card fills with matching icon circle, title, big value,
   chip with coloured border, thin progress bar.
 - **List row**: icon in tinted circle (left), title + secondary line, value right-aligned.
-- **Primary button**: `accent` fill, `on_accent` SemiBold text, fully rounded, full width
+- **Primary button**: white fill, `on_accent` SemiBold text, fully rounded, full width
   where it ends a flow. **Secondary button**: `raised` fill, `text`.
 - **Round icon button**: `nav` fill, white glyph.
 - **Pill selector**: `pill` fill, secondary glyph + text + chevron.
 - **Control bar**: floating rounded bar (`nav`), active item highlighted with a lighter
   pill and `accent_text` label; a separate round button on the right (novo-auto's mic
-  button) — in Team Say it is push-to-talk.
+  button) — in TeamSay it is push-to-talk.
 
-## Team Say mapping (PRD §6), TeamSpeak-like layout
-- **Menu bar**: Подключения, Закладки, Я (mute/deafen), Настройки, Справка.
+## TeamSay mapping (PRD §6), TeamSpeak-like layout
+- **Menu bar**: Connections, Bookmarks, Me (mute/deafen), Settings, Help.
 - **Toolbar**: round buttons — connect/disconnect, microphone, headphones (red circle
-  when off), bookmark, settings; status pill on the right (`● Сервер · 24 мс`).
+  when off), bookmark, settings; status pill on the right (`● Server · 24 ms`).
 - **Centre**: section card with the tree: server → channels → users. Rows highlight on
   hover (`raised`), selection uses `accent_tint`; the joined channel's glyph is `accent`.
   Users: green dot while speaking, red microphone/speaker glyphs when muted/deafened.
 - **Right**: info card for the selection (server, channel or user) with key–value rows;
-  primary lavender button "Перейти в канал".
+  primary white button "Join channel".
 - **Bottom**: chat card with pill tabs (server / current channel), log and input;
   status bar (`nav`) with ping, loss, users and the push-to-talk state.
 
