@@ -106,11 +106,13 @@ pub enum AuditAction {
     /// `detail` is the reason, `minutes` the duration.
     Banned,
     Unbanned,
+    /// Its icon, limit, AFK mode or place in the list.
+    ChannelEdited,
 }
 
 impl AuditAction {
     /// In declaration order: the position is the code on the wire.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::ChannelCreated,
         Self::ChannelRenamed,
         Self::ChannelDeleted,
@@ -121,6 +123,7 @@ impl AuditAction {
         Self::Kicked,
         Self::Banned,
         Self::Unbanned,
+        Self::ChannelEdited,
     ];
 
     /// Stable name, used in the database.
@@ -136,6 +139,7 @@ impl AuditAction {
             Self::Kicked => "user.kick",
             Self::Banned => "user.ban",
             Self::Unbanned => "user.unban",
+            Self::ChannelEdited => "channel.edit",
         }
     }
 

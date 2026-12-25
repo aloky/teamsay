@@ -964,6 +964,38 @@ pub fn field(ui: &mut Ui, label: &str, value: &mut String, hint: &str) {
     ui.add_space(4.0);
 }
 
+/// Pictures to choose one from. Returns the number of the clicked one.
+pub fn glyphs(ui: &mut Ui, all: &[&str], chosen: usize) -> Option<usize> {
+    const COLUMNS: usize = 8;
+    const GAP: f32 = 6.0;
+    let width = (ui.available_width() - GAP * (COLUMNS - 1) as f32) / COLUMNS as f32;
+    let mut clicked = None;
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing = Vec2::splat(GAP);
+        for (line, row) in all.chunks(COLUMNS).enumerate() {
+            ui.horizontal(|ui| {
+                for (i, glyph) in row.iter().enumerate() {
+                    let i = line * COLUMNS + i;
+                    let (_, resp) = ui.allocate_exact_size(vec2(width, 36.0), Sense::click());
+                    let paint = if i == chosen { ORANGE } else { DARK };
+                    let face = raised(ui, &resp, 11.0, 3.0, paint, false);
+                    ui.painter().text(
+                        face.center(),
+                        Align2::CENTER_CENTER,
+                        glyph,
+                        icon(glyph, 17.0),
+                        paint.text,
+                    );
+                    if clickable(resp).clicked() {
+                        clicked = Some(i);
+                    }
+                }
+            });
+        }
+    });
+    clicked
+}
+
 /// A list to choose from, looking like the other fields.
 pub fn choice(ui: &mut Ui, shown: &str, add: impl FnOnce(&mut Ui)) {
     let size = vec2(ui.available_width(), size::BUTTON_HEIGHT);

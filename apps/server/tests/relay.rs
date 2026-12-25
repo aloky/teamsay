@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
+use teamsay_protocol::channel::{ChannelSettings, Password};
 use teamsay_protocol::control::{
     ChatTarget, ClientMsg, ErrorCode, LeaveCause, OwnerToken, RefuseReason, Request, ServerMsg,
     StateEvent,
@@ -189,7 +190,12 @@ async fn welcome_lists_channels_and_users_and_others_hear_of_the_join() {
     let s = start(config());
     let mut a = join(&s, "Алихан").await;
     assert_eq!(a.welcome.server_name, "Тест");
-    let names: Vec<_> = a.welcome.channels.iter().map(|c| c.name.as_str()).collect();
+    let names: Vec<_> = a
+        .welcome
+        .channels
+        .iter()
+        .map(|c| c.settings.name.as_str())
+        .collect();
     assert_eq!(names, ["Лобби", "Рейд"]);
     assert_eq!(a.welcome.users.len(), 1);
     assert_eq!(a.welcome.users[0].id, a.id());
@@ -608,13 +614,21 @@ async fn only_roles_that_allow_it_manage_channels() {
     let s = start_with(config(), store);
     let mut a = join(&s, "a").await;
     let mut b = join(&s, "b").await;
-    let create = |name: &str| Request::CreateChannel { name: name.into() };
+    let create = |name: &str| Request::CreateChannel {
+        settings: ChannelSettings::named(name),
+        password: Password::default(),
+    };
 
     for r in [
         create("x"),
-        Request::RenameChannel {
+        Request::EditChannel {
             channel: RAID,
-            name: "x".into(),
+            settings: ChannelSettings::named("x"),
+            password: None,
+        },
+        Request::MoveChannel {
+            channel: RAID,
+            to: 0,
         },
         Request::DeleteChannel { channel: RAID },
     ] {
@@ -638,7 +652,7 @@ async fn only_roles_that_allow_it_manage_channels() {
     let Some(StateEvent::ChannelCreated(new)) = b.state().await else {
         panic!("expected ChannelCreated");
     };
-    assert_eq!(new.name, "Новый");
+    assert_eq!(new.settings.name, "Новый");
     let taken = a.ask(6, create("новый")).await.1;
     assert_eq!(taken, Err(ErrorCode::NameTaken));
 
@@ -691,8 +705,11 @@ async fn channels_and_roles_survive_a_restart() {
             .unwrap();
         let mut a = join_as(&s, "a", &key).await;
         assert_eq!(a.ask(1, claim(&token)).await.1, Ok(()));
-        let (channel, name) = (RAID, "Босс".to_owned());
-        let rename = Request::RenameChannel { channel, name };
+        let rename = Request::EditChannel {
+            channel: RAID,
+            settings: ChannelSettings::named("Босс"),
+            password: None,
+        };
         assert_eq!(a.ask(2, rename).await.1, Ok(()));
         let delete = Request::DeleteChannel { channel: LOBBY };
         assert_eq!(a.ask(3, delete).await.1, Ok(()));
@@ -700,12 +717,103 @@ async fn channels_and_roles_survive_a_restart() {
     // The configured channels do not come back.
     let s = start_with(config(), Store::open(&path).unwrap());
     let a = join_as(&s, "a", &key).await;
-    let names: Vec<_> = a.welcome.channels.iter().map(|c| c.name.as_str()).collect();
+    let names: Vec<_> = a
+        .welcome
+        .channels
+        .iter()
+        .map(|c| c.settings.name.as_str())
+        .collect();
     assert_eq!(names, ["Босс"]);
     assert_eq!(
         (a.welcome.users[0].role, a.welcome.users[0].channel),
         (Role::Owner, RAID)
     );
+}
+
+#[tokio::test]
+async fn an_afk_channel_is_silent_and_a_full_one_closed() {
+    let (s, mut a) = owned().await;
+    let mut b = join(&s, "b").await;
+    let mut c = join(&s, "c").await;
+    let raid = |limit, afk| Request::EditChannel {
+        channel: RAID,
+        settings: ChannelSettings {
+            limit,
+            afk,
+            ..ChannelSettings::named("Рейд")
+        },
+        password: None,
+    };
+    let enter = Request::Join { channel: RAID };
+    assert_eq!(a.ask(1, raid(1, true)).await.1, Ok(()));
+    assert_eq!(b.ask(2, enter.clone()).await.1, Ok(()));
+    let full = c.ask(3, enter.clone()).await.1;
+    assert_eq!(full, Err(ErrorCode::ChannelFull));
+    // The owner makes the rules.
+    assert_eq!(a.ask(4, enter).await.1, Ok(()));
+
+    a.conn.send_datagram(voice(1)).unwrap();
+    assert_eq!(recv(&b.conn).await, None);
+    assert_eq!(a.ask(5, raid(1, false)).await.1, Ok(()));
+    a.conn.send_datagram(voice(2)).unwrap();
+    assert!(recv(&b.conn).await.is_some());
+
+    let first = Request::MoveChannel {
+        channel: RAID,
+        to: 0,
+    };
+    assert_eq!(a.ask(6, first).await.1, Ok(()));
+    // The first channel is full: the next one takes the newcomer.
+    let d = join(&s, "d").await;
+    let order: Vec<_> = d.welcome.channels.iter().map(|c| c.id).collect();
+    assert_eq!(order, [RAID, LOBBY]);
+    let me = d.welcome.users.iter().find(|u| u.id == d.id()).unwrap();
+    assert_eq!(me.channel, LOBBY);
+}
+
+#[tokio::test]
+async fn a_channel_password_is_asked_once_until_it_changes() {
+    let (s, mut a) = owned().await;
+    let mut b = join(&s, "b").await;
+    let lock = |password: &str| Request::EditChannel {
+        channel: RAID,
+        settings: ChannelSettings::named("Рейд"),
+        password: Some(Password(password.into())),
+    };
+    let go = |channel| Request::Join { channel };
+    let enter = |password: &str| Request::Enter {
+        channel: RAID,
+        password: Password(password.into()),
+    };
+    let wrong = Err(ErrorCode::WrongPassword);
+    assert_eq!(a.ask(1, lock("one")).await.1, Ok(()));
+    let Some(StateEvent::ChannelChanged(c)) = b.state().await else {
+        panic!("expected ChannelChanged");
+    };
+    assert!(c.locked);
+
+    assert_eq!(b.ask(1, go(RAID)).await.1, wrong);
+    assert_eq!(b.ask(2, enter("two")).await.1, wrong);
+    // Guessing is slow.
+    let again = b.ask(3, enter("one")).await.1;
+    assert_eq!(again, Err(ErrorCode::RateLimited));
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    assert_eq!(b.ask(4, enter("one")).await.1, Ok(()));
+    assert_eq!(b.ask(5, go(LOBBY)).await.1, Ok(()));
+    assert_eq!(b.ask(6, go(RAID)).await.1, Ok(()));
+
+    // Who is inside when it changes stays admitted, others are not.
+    assert_eq!(a.ask(2, lock("two")).await.1, Ok(()));
+    assert_eq!(b.ask(7, go(LOBBY)).await.1, Ok(()));
+    assert_eq!(b.ask(8, go(RAID)).await.1, Ok(()));
+    assert_eq!(b.ask(9, go(LOBBY)).await.1, Ok(()));
+    assert_eq!(a.ask(3, lock("three")).await.1, Ok(()));
+    assert_eq!(b.ask(10, go(RAID)).await.1, wrong);
+
+    // The owner needs none; nobody does once it is gone.
+    assert_eq!(a.ask(4, go(RAID)).await.1, Ok(()));
+    assert_eq!(a.ask(5, lock("")).await.1, Ok(()));
+    assert_eq!(b.ask(11, go(RAID)).await.1, Ok(()));
 }
 
 /// A server with an owner who has just connected.

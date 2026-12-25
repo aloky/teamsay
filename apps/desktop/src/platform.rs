@@ -18,6 +18,44 @@ pub fn release_memory() {
 #[cfg(not(windows))]
 pub fn release_memory() {}
 
+/// Time since the keyboard or the mouse was last used, in any program. Not which key.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub fn input_idle() -> Option<std::time::Duration> {
+    use windows_sys::Win32::System::SystemInformation::GetTickCount;
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+    let mut last = LASTINPUTINFO {
+        cbSize: size_of::<LASTINPUTINFO>() as u32,
+        dwTime: 0,
+    };
+    // SAFETY: writes to the structure it is given, whose size is set.
+    let known = unsafe { GetLastInputInfo(&raw mut last) } != 0;
+    // SAFETY: takes nothing and cannot fail.
+    let now = unsafe { GetTickCount() };
+    // Both count milliseconds and wrap around together.
+    known.then(|| std::time::Duration::from_millis(now.wrapping_sub(last.dwTime).into()))
+}
+
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+pub fn input_idle() -> Option<std::time::Duration> {
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGEventSourceSecondsSinceLastEventType(state: i32, event: u32) -> f64;
+    }
+    const COMBINED_SESSION_STATE: i32 = 0;
+    const ANY_INPUT_EVENT: u32 = u32::MAX;
+    // SAFETY: takes plain numbers and needs no permission, as it does not say which key.
+    let s =
+        unsafe { CGEventSourceSecondsSinceLastEventType(COMBINED_SESSION_STATE, ANY_INPUT_EVENT) };
+    std::time::Duration::try_from_secs_f64(s).ok()
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+pub fn input_idle() -> Option<std::time::Duration> {
+    None
+}
+
 /// Hours and minutes on this computer's clock.
 #[cfg(windows)]
 #[allow(unsafe_code)]

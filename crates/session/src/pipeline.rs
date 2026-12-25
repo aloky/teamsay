@@ -28,7 +28,13 @@ pub struct Stats {
     /// f32 bits of the last frame's peak level in dBFS.
     pub mic_peak_db: AtomicU32,
     pub transmitting: AtomicBool,
+    /// Something was said since this was last cleared: the push-to-talk key held, or an
+    /// open microphone louder than a quiet room.
+    pub spoke: AtomicBool,
 }
+
+/// An open microphone hears a person from here on, dBFS.
+const SPEECH_DB: f32 = -40.0;
 
 impl Stats {
     pub fn mic_peak_db(&self) -> f32 {
@@ -224,9 +230,8 @@ pub fn spawn_encoder(
                 if resampler.process(&mut frame).is_err() {
                     continue;
                 }
-                stats
-                    .mic_peak_db
-                    .store(level::peak_dbfs(&frame).to_bits(), Ordering::Relaxed);
+                let peak = level::peak_dbfs(&frame);
+                stats.mic_peak_db.store(peak.to_bits(), Ordering::Relaxed);
                 timestamp = timestamp.wrapping_add(FRAME as u32);
                 if let Some(tap) = tap.as_mut() {
                     tap(&frame, position);
@@ -242,6 +247,9 @@ pub fn spawn_encoder(
                 was_on = on;
                 if !on {
                     continue;
+                }
+                if peak > SPEECH_DB || gate.ptt.load(Ordering::Relaxed) {
+                    stats.spoke.store(true, Ordering::Relaxed);
                 }
                 let Ok(packet) = encoder.encode(&frame) else {
                     continue;

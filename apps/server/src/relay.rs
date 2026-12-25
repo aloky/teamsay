@@ -19,18 +19,24 @@
 //!
 //! Channels, roles and bans live in the database; users whose role allows it change
 //! them with requests (ADR-0013, ADR-0014). Not yet: server password (PRD §10).
+//!
+//! In an AFK channel no voice is relayed. Who has not been active for as long as it says
+//! is moved to it. Whoever gave a channel's password once is let in again until it changes
+//! (ADR-0017).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
+use teamsay_protocol::channel::Password;
 use teamsay_protocol::control::{
     CONTROL_VERSION, Channel, ChatTarget, ClientMsg, ErrorCode, LeaveCause, PublicKey,
     RefuseReason, Request, ServerMsg, Snapshot, StateEvent, User, hello_version, validate_chat,
     validate_nickname,
 };
+use teamsay_protocol::moderation::Permission;
 use teamsay_protocol::voice::ClientVoice;
 use teamsay_transport::auth;
 use teamsay_transport::control::{read_frame, write_frames};
@@ -46,6 +52,10 @@ const CONTROL_QUEUE: usize = 256;
 /// Pings answered per user per second, apart from the request limit so that a burst
 /// of requests cannot make the server look dead. The rest are ignored.
 const MAX_PINGS_PER_SEC: u32 = 5;
+/// Passwords tried per user per second: checking one is slow on purpose.
+const MAX_PASSWORDS_PER_SEC: u32 = 1;
+/// How often to look for people who are away.
+const IDLE_CHECK: Duration = Duration::from_secs(15);
 
 #[derive(Debug, Clone)]
 pub struct RelayConfig {
@@ -79,6 +89,8 @@ struct Member {
     /// Tells this session apart from a later one of the same user.
     session: u64,
     conn: Connection,
+    /// When the user last asked for something or was reported active by the client.
+    active: Instant,
     /// Encoded control frames for this user's writer task.
     tx: tokio::sync::mpsc::Sender<Bytes>,
 }
@@ -99,6 +111,8 @@ struct Members {
     /// In display order, never empty.
     channels: Vec<Channel>,
     by_id: HashMap<u32, Member>,
+    /// Channel and user: who has given its password, or was in it when it was set.
+    admitted: HashSet<(u32, u32)>,
     /// Revision of the last state event.
     revision: u64,
 }
@@ -130,14 +144,21 @@ impl Members {
     fn change(&mut self, event: StateEvent) {
         match &event {
             StateEvent::ChannelCreated(c) => self.channels.push(c.clone()),
-            StateEvent::ChannelRenamed { channel, name } => {
-                if let Some(c) = self.channels.iter_mut().find(|c| c.id == *channel) {
-                    c.name.clone_from(name);
+            StateEvent::ChannelChanged(new) => {
+                if let Some(c) = self.channels.iter_mut().find(|c| c.id == new.id) {
+                    c.clone_from(new);
+                }
+            }
+            StateEvent::ChannelMoved { channel, to } => {
+                if let Some(from) = self.channels.iter().position(|c| c.id == *channel) {
+                    let c = self.channels.remove(from);
+                    self.channels.insert(usize::from(*to), c);
                 }
             }
             StateEvent::ChannelDeleted { channel } => {
+                self.admitted.retain(|(c, _)| c != channel);
                 self.channels.retain(|c| c.id != *channel);
-                let refuge = self.channels[0].id;
+                let refuge = self.entrance();
                 let mut moved = Vec::new();
                 for (&user, m) in &mut self.by_id {
                     if m.user.channel == *channel {
@@ -167,6 +188,60 @@ impl Members {
             | StateEvent::UserState { .. } => unreachable!("not administrative"),
         }
         self.announce(event);
+    }
+
+    fn channel(&self, id: u32) -> Option<&Channel> {
+        self.channels.iter().find(|c| c.id == id)
+    }
+
+    fn is_full(&self, c: &Channel) -> bool {
+        let people = self.by_id.values().filter(|m| m.user.channel == c.id);
+        c.settings.is_full(people.count())
+    }
+
+    /// The password of `channel` is new: only who is inside stays admitted.
+    fn admit_only_those_inside(&mut self, channel: u32) {
+        self.admitted.retain(|(c, _)| *c != channel);
+        let inside = self.by_id.values().filter(|m| m.user.channel == channel);
+        self.admitted.extend(inside.map(|m| (channel, m.user.id)));
+    }
+
+    /// Where people without a channel go: the first with room that is not for being away,
+    /// or else at least one without a password; there always is one.
+    fn entrance(&self) -> u32 {
+        let open = || self.channels.iter().filter(|c| !c.locked);
+        let usual = || open().filter(|c| !c.settings.afk);
+        usual()
+            .find(|c| !self.is_full(c))
+            .or_else(|| usual().next())
+            .or_else(|| open().next())
+            .unwrap_or(&self.channels[0])
+            .id
+    }
+
+    /// Moves everyone who is away at `now` to the first AFK channel that wants them.
+    fn move_away(&mut self, now: Instant) {
+        let Some((afk, after)) = self.channels.iter().find_map(|c| {
+            let minutes = u64::from(c.settings.idle_minutes);
+            (c.settings.afk && minutes != 0).then(|| (c.id, Duration::from_secs(minutes * 60)))
+        }) else {
+            return;
+        };
+        let mut away: Vec<u32> = self
+            .by_id
+            .iter()
+            .filter(|(_, m)| now.saturating_duration_since(m.active) >= after)
+            .filter(|(_, m)| self.channel(m.user.channel).is_none_or(|c| !c.settings.afk))
+            .map(|(&id, _)| id)
+            .collect();
+        away.sort_unstable();
+        for user in away {
+            if let Some(m) = self.by_id.get_mut(&user) {
+                m.user.channel = afk;
+                tracing::info!(user, "away, moved to the AFK channel");
+                self.announce(StateEvent::UserMoved { user, channel: afk });
+            }
+        }
     }
 
     fn is_current(&self, id: u32, session: u64) -> bool {
@@ -230,12 +305,29 @@ impl Relay {
 
     pub fn channel_names(&self) -> Vec<String> {
         let members = self.members.read().expect("members lock");
-        members.channels.iter().map(|c| c.name.clone()).collect()
+        members
+            .channels
+            .iter()
+            .map(|c| c.settings.name.clone())
+            .collect()
     }
 
     /// Accepts connections until the endpoint is closed.
     pub async fn serve(self: Arc<Self>, endpoint: Endpoint) {
-        while let Some(incoming) = endpoint.accept().await {
+        let mut idle_check = tokio::time::interval(IDLE_CHECK);
+        idle_check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            let incoming = tokio::select! {
+                i = endpoint.accept() => i,
+                _ = idle_check.tick() => {
+                    let mut members = self.members.write().expect("members lock");
+                    members.move_away(Instant::now());
+                    continue;
+                }
+            };
+            let Some(incoming) = incoming else {
+                return;
+            };
             if self.active.fetch_add(1, Ordering::AcqRel) >= self.cfg.max_peers {
                 self.active.fetch_sub(1, Ordering::AcqRel);
                 tracing::warn!(remote = %incoming.remote_address(), "server full, refusing");
@@ -429,7 +521,7 @@ impl Relay {
         let user = User {
             id,
             nickname: nickname.to_owned(),
-            channel: members.channels[0].id,
+            channel: members.entrance(),
             muted: false,
             deafened: false,
             server_muted,
@@ -444,6 +536,7 @@ impl Relay {
                 user,
                 session,
                 conn: conn.clone(),
+                active: Instant::now(),
                 tx: tx.clone(),
             },
         );
@@ -476,6 +569,7 @@ impl Relay {
     ) -> String {
         let mut limiter = RateLimiter::new(self.cfg.max_control_per_sec);
         let mut pings = RateLimiter::new(MAX_PINGS_PER_SEC);
+        let mut passwords = RateLimiter::new(MAX_PASSWORDS_PER_SEC);
         let mut body = Vec::new();
         loop {
             match read_frame(recv, &mut body).await {
@@ -492,6 +586,12 @@ impl Relay {
                         self.send_to(id, session, &ServerMsg::Pong { token });
                     }
                 }
+                Ok(ClientMsg::Active) => {
+                    let mut members = self.members.write().expect("members lock");
+                    if let Some(m) = members.by_id.get_mut(&id).filter(|m| m.session == session) {
+                        m.active = Instant::now();
+                    }
+                }
                 Ok(ClientMsg::Request {
                     id: request_id,
                     request,
@@ -506,6 +606,12 @@ impl Relay {
                         tokio::spawn(async move { relay.administer(id, session, request).await })
                             .await
                             .unwrap_or(Err(ErrorCode::ServerError))
+                    } else if let Request::Enter { channel, password } = request {
+                        if passwords.allow(Instant::now()) {
+                            self.enter(id, session, channel, password).await
+                        } else {
+                            Err(ErrorCode::RateLimited)
+                        }
                     } else {
                         self.apply(id, session, request)
                     };
@@ -531,18 +637,33 @@ impl Relay {
     /// Carries out a request. One that changes nothing is a success without an event.
     fn apply(&self, id: u32, session: u64, request: Request) -> Result<(), ErrorCode> {
         let mut members = self.members.write().expect("members lock");
-        let known = matches!(&request, Request::Join { channel }
-            if members.channels.iter().any(|c| c.id == *channel));
+        let target = match &request {
+            Request::Join { channel } => members.channel(*channel).map(|c| {
+                let shut = c.locked && !members.admitted.contains(&(c.id, id));
+                (shut, members.is_full(c))
+            }),
+            _ => None,
+        };
         let Some(me) = members.by_id.get_mut(&id).filter(|m| m.session == session) else {
             // Replaced by a newer session: this one is closed, nobody reads the reply.
             return Ok(());
         };
+        if !matches!(request, Request::Snapshot) {
+            me.active = Instant::now();
+        }
         match request {
             Request::Join { channel } => {
-                if !known {
-                    return Err(ErrorCode::UnknownChannel);
-                }
+                let (shut, full) = target.ok_or(ErrorCode::UnknownChannel)?;
                 if channel != me.user.channel {
+                    // Who makes the rules is above them.
+                    if !me.user.role.can(Permission::ChannelEdit) {
+                        if shut {
+                            return Err(ErrorCode::WrongPassword);
+                        }
+                        if full {
+                            return Err(ErrorCode::ChannelFull);
+                        }
+                    }
                     me.user.channel = channel;
                     members.announce(StateEvent::UserMoved { user: id, channel });
                 }
@@ -579,8 +700,10 @@ impl Relay {
                     m.send(&f);
                 }
             }
+            Request::Enter { .. } => unreachable!("see enter"),
             Request::CreateChannel { .. }
-            | Request::RenameChannel { .. }
+            | Request::EditChannel { .. }
+            | Request::MoveChannel { .. }
             | Request::DeleteChannel { .. }
             | Request::ClaimOwner { .. }
             | Request::SetRole { .. }
@@ -592,6 +715,50 @@ impl Relay {
             | Request::ListAudit { .. } => unreachable!("see administer"),
         }
         Ok(())
+    }
+
+    /// Checks the password of a channel and joins it. One password at a time on the whole
+    /// server, so that nobody can keep every core and much memory busy with it.
+    async fn enter(
+        &self,
+        id: u32,
+        session: u64,
+        channel: u32,
+        password: Password,
+    ) -> Result<(), ErrorCode> {
+        let one_at_a_time = self.admin.lock().await;
+        let store = Arc::clone(&self.store);
+        let right = tokio::task::spawn_blocking(move || {
+            let stored = store
+                .lock()
+                .expect("store lock")
+                .channel_password(channel)?;
+            Ok::<_, StoreError>(stored.is_none_or(|s| crate::password::verify(&password.0, &s)))
+        })
+        .await;
+        match right {
+            Ok(Ok(true)) => {}
+            Ok(Ok(false)) => {
+                tracing::info!(user = id, channel, "wrong channel password");
+                return Err(ErrorCode::WrongPassword);
+            }
+            Ok(Err(e)) => {
+                tracing::error!(user = id, error = %e, "channel password not read");
+                return Err(ErrorCode::ServerError);
+            }
+            Err(e) => {
+                tracing::error!(user = id, error = %e, "password task failed");
+                return Err(ErrorCode::ServerError);
+            }
+        }
+        {
+            let mut members = self.members.write().expect("members lock");
+            if members.channel(channel).is_some_and(|c| c.locked) {
+                members.admitted.insert((channel, id));
+            }
+        }
+        drop(one_at_a_time);
+        self.apply(id, session, Request::Join { channel })
     }
 
     /// Carries out a request that needs a role: database first, then the state everyone
@@ -607,6 +774,14 @@ impl Relay {
                 return Err(ErrorCode::UnknownUser);
             }
         }
+        let new_password = match &request {
+            Request::EditChannel {
+                channel,
+                password: Some(_),
+                ..
+            } => Some(*channel),
+            _ => None,
+        };
         let store = Arc::clone(&self.store);
         let done = tokio::task::spawn_blocking(move || {
             change(&mut store.lock().expect("store lock"), id, request)
@@ -629,6 +804,9 @@ impl Relay {
         };
 
         let mut members = self.members.write().expect("members lock");
+        if let Some(channel) = new_password {
+            members.admit_only_those_inside(channel);
+        }
         match done {
             Done::Changed(events) => {
                 for event in events {
@@ -697,6 +875,9 @@ impl Relay {
             return;
         }
         let channel = sender.user.channel;
+        if members.channel(channel).is_none_or(|c| c.settings.afk) {
+            return;
+        }
         for (&id, m) in members.by_id.iter() {
             if id == from || m.user.channel != channel || m.user.deafened {
                 continue;
@@ -713,15 +894,23 @@ impl Relay {
 /// Checks and stores an administrative request of the user `id`.
 fn change(store: &mut Store, id: u32, request: Request) -> Result<Done, StoreError> {
     Ok(match request {
-        Request::CreateChannel { name } => Done::Changed(vec![StateEvent::ChannelCreated(
-            store.create_channel(id, &name)?,
-        )]),
-        Request::RenameChannel { channel, name } => {
-            let c = store.rename_channel(id, channel, &name)?;
-            Done::Changed(vec![StateEvent::ChannelRenamed {
-                channel: c.id,
-                name: c.name,
-            }])
+        Request::CreateChannel { settings, password } => {
+            let c = store.create_channel(id, &settings, &password)?;
+            Done::Changed(vec![StateEvent::ChannelCreated(c)])
+        }
+        Request::EditChannel {
+            channel,
+            settings,
+            password,
+        } => {
+            let changed = store.edit_channel(id, channel, &settings, password.as_ref())?;
+            let event = changed.map(StateEvent::ChannelChanged);
+            Done::Changed(event.into_iter().collect())
+        }
+        Request::MoveChannel { channel, to } => {
+            let place = store.move_channel(id, channel, to)?;
+            let event = place.map(|to| StateEvent::ChannelMoved { channel, to });
+            Done::Changed(event.into_iter().collect())
         }
         Request::DeleteChannel { channel } => {
             store.delete_channel(id, channel)?;
@@ -761,6 +950,7 @@ fn change(store: &mut Store, id: u32, request: Request) -> Result<Done, StoreErr
             entries: store.audit_for(id, before)?,
         }),
         Request::Join { .. }
+        | Request::Enter { .. }
         | Request::SetState { .. }
         | Request::Chat { .. }
         | Request::Snapshot => unreachable!("not administrative"),
@@ -770,7 +960,8 @@ fn change(store: &mut Store, id: u32, request: Request) -> Result<Done, StoreErr
 fn is_administrative(r: &Request) -> bool {
     match r {
         Request::CreateChannel { .. }
-        | Request::RenameChannel { .. }
+        | Request::EditChannel { .. }
+        | Request::MoveChannel { .. }
         | Request::DeleteChannel { .. }
         | Request::ClaimOwner { .. }
         | Request::SetRole { .. }
@@ -781,6 +972,7 @@ fn is_administrative(r: &Request) -> bool {
         | Request::ListBans { .. }
         | Request::ListAudit { .. } => true,
         Request::Join { .. }
+        | Request::Enter { .. }
         | Request::SetState { .. }
         | Request::Chat { .. }
         | Request::Snapshot => false,
@@ -858,6 +1050,60 @@ mod tests {
         assert!(!rl.allow(t0 + Duration::from_millis(999)));
         assert!(rl.allow(t0 + Duration::from_secs(1)));
         assert!(rl.allow(t0 + Duration::from_millis(1100)));
+    }
+
+    /// Two people in the lobby of a server with a raid channel for one and an AFK
+    /// channel, which takes people after half an hour.
+    #[tokio::test]
+    async fn who_is_away_is_moved_and_a_full_channel_is_passed_over() {
+        use teamsay_protocol::channel::ChannelSettings;
+        use teamsay_transport::auth::ClientKey;
+        use teamsay_transport::control::hello;
+
+        let relay = Relay::new(RelayConfig::default(), Store::open_in_memory().unwrap()).unwrap();
+        let id = teamsay_transport::ServerIdentity::generate(vec!["localhost".into()]).unwrap();
+        let local = "127.0.0.1:0".parse().unwrap();
+        let ep = teamsay_transport::server_endpoint(local, &id).unwrap();
+        let addr = ep.local_addr().unwrap();
+        tokio::spawn(Arc::clone(&relay).serve(ep));
+        let client = teamsay_transport::client_endpoint(local).unwrap();
+        let mut sessions = Vec::new();
+        for name in ["a", "b"] {
+            let conn = teamsay_transport::connect(&client, addr, "localhost", id.fingerprint())
+                .await
+                .unwrap();
+            let key = ClientKey::ephemeral().unwrap();
+            sessions.push((hello(&conn, name, &key).await.unwrap(), conn));
+        }
+        let (a, b) = (sessions[0].0.2.user_id, sessions[1].0.2.user_id);
+
+        let mut members = relay.members.write().unwrap();
+        let channel = |id, afk, limit| Channel {
+            id,
+            settings: ChannelSettings {
+                afk,
+                limit,
+                idle_minutes: if afk { 30 } else { 0 },
+                ..ChannelSettings::named(format!("c{id}"))
+            },
+            locked: false,
+        };
+        members.channels = vec![channel(9, true, 0), channel(1, false, 0)];
+        let places = |m: &Members| (m.by_id[&a].user.channel, m.by_id[&b].user.channel);
+        let minutes = |n: u64| Duration::from_secs(n * 60);
+        let start = Instant::now();
+        members.move_away(start + minutes(29));
+        assert_eq!(places(&members), (1, 1));
+        members.by_id.get_mut(&b).unwrap().active = start + minutes(10);
+        members.move_away(start + minutes(31));
+        assert_eq!(places(&members), (9, 1));
+
+        // Newcomers never start in the AFK channel, nor in a full one if they can help it.
+        assert_eq!(members.entrance(), 1);
+        members.channels[1].settings.limit = 1;
+        assert_eq!(members.entrance(), 1);
+        members.channels.push(channel(2, false, 5));
+        assert_eq!(members.entrance(), 2);
     }
 
     /// Otherwise a login that has just read "not banned" could enter after the ban.

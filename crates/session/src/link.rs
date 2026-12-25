@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use teamsay_protocol::control::{
-    ChatTarget, ErrorCode, RefuseReason, Request, ServerMsg, Snapshot, StateEvent,
+    ChatTarget, ClientMsg, ErrorCode, RefuseReason, Request, ServerMsg, Snapshot, StateEvent,
 };
 use teamsay_protocol::moderation::{AuditEntry, Ban, MAX_REASON_CHARS};
 use teamsay_protocol::voice::{ClientVoice, SERVER_HEADER_LEN, ServerVoice};
@@ -34,6 +34,8 @@ const BACKOFF_FIRST: Duration = Duration::from_millis(500);
 const BACKOFF_MAX: Duration = Duration::from_secs(4);
 /// A session shorter than this does not reset the backoff.
 const STABLE_AFTER: Duration = Duration::from_secs(10);
+/// The server hears at most this often that the user is not away. It counts in minutes.
+const ACTIVE_INTERVAL: Duration = Duration::from_secs(30);
 
 /// From the network task to the UI.
 #[derive(Debug)]
@@ -106,6 +108,10 @@ impl std::error::Error for Removed {}
 
 /// Called after each event is queued, e.g. to repaint the window.
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
+
+/// Time since the keyboard or the mouse was last used, `None` if the system does not
+/// tell. Decides, together with speech, whether the user is away (ADR-0017).
+pub type InputIdle = fn() -> Option<Duration>;
 
 /// A welcomed session, kept alive across lost connections.
 pub struct Link {
@@ -181,6 +187,7 @@ impl Link {
         nickname: &str,
         key: Arc<ClientKey>,
         stats: Arc<Stats>,
+        input_idle: InputIdle,
         wake: Wake,
     ) -> anyhow::Result<Self> {
         let mut target = Target {
@@ -208,6 +215,8 @@ impl Link {
             incoming: in_tx,
             events: ev_tx,
             stats,
+            input_idle,
+            active_sent: None,
             wake,
             me: welcome.user_id,
             channel: None,
@@ -298,6 +307,8 @@ struct Driver {
     incoming: std::sync::mpsc::SyncSender<Incoming>,
     events: std::sync::mpsc::Sender<Event>,
     stats: Arc<Stats>,
+    input_idle: InputIdle,
+    active_sent: Option<Instant>,
     wake: Wake,
     me: u32,
     /// The user's channel, to return to after a reconnect.
@@ -486,7 +497,12 @@ impl Driver {
                     control.request(c).encode_frame(&mut frame);
                 }
                 _ = ticker.tick() => match control.tick(Instant::now()) {
-                    Ok(due) => due.iter().for_each(|m| m.encode_frame(&mut frame)),
+                    Ok(due) => {
+                        due.iter().for_each(|m| m.encode_frame(&mut frame));
+                        if self.active_due() {
+                            ClientMsg::Active.encode_frame(&mut frame);
+                        }
+                    }
                     Err(e) => break End::Lost(e),
                 },
             }
@@ -507,6 +523,23 @@ impl Driver {
             }
         }
         ended.map_or(end, End::Final)
+    }
+
+    /// Whether to tell the server now that the user is not away.
+    fn active_due(&mut self) -> bool {
+        if self
+            .active_sent
+            .is_some_and(|t| t.elapsed() < ACTIVE_INTERVAL)
+        {
+            return false;
+        }
+        // Asked once per `PING_INTERVAL`; what happened since is recent enough.
+        let here = self.stats.spoke.swap(false, Ordering::Relaxed)
+            || (self.input_idle)().is_some_and(|idle| idle <= ACTIVE_INTERVAL);
+        if here {
+            self.active_sent = Some(Instant::now());
+        }
+        here
     }
 
     fn note_channel(&mut self, e: &Event) {

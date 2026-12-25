@@ -25,6 +25,8 @@
 //!   than the previous. `Welcome` and `Snapshot` give the full state at a revision; a
 //!   client that sees a gap asks for a snapshot. Chat is not state and has no revision.
 //! - `Ping { token }` is answered by `Pong` with the same token.
+//! - `Active` has no answer. A client sends it now and then while its user speaks or uses
+//!   the computer; who does not is moved to the AFK channel, if there is one (ADR-0017).
 //!
 //! Frame: `len: u32 BE` (body length, at most [`MAX_CONTROL_FRAME_SIZE`]), then the
 //! body: `tag: u8` and the fields in order. Integers are big-endian, `bool` is one
@@ -32,12 +34,14 @@
 //! Trailing bytes in a body are an error.
 
 use crate::MAX_CONTROL_FRAME_SIZE;
+use crate::channel::{ChannelIcon, ChannelSettings, Password};
 use crate::moderation::{AuditAction, AuditEntry, Ban, Role};
 
 /// Control protocol version, sent in `Hello` and `Welcome`. 2: authentication.
 /// 3: request ids and replies, event revisions, snapshots, ping. 4: administrators,
-/// channel management. 5: roles, kick, ban, server mute, audit log.
-pub const CONTROL_VERSION: u16 = 5;
+/// channel management. 5: roles, kick, ban, server mute, audit log. 6: channel icons,
+/// limits, passwords and order, AFK channels.
+pub const CONTROL_VERSION: u16 = 6;
 /// Length prefix of a control frame.
 pub const FRAME_HEADER_LEN: usize = 4;
 
@@ -90,7 +94,9 @@ pub fn hello_version(body: &[u8]) -> Option<u16> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Channel {
     pub id: u32,
-    pub name: String,
+    pub settings: ChannelSettings,
+    /// Has a password.
+    pub locked: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -164,13 +170,23 @@ pub enum ClientMsg {
     Ping {
         token: u32,
     },
+    /// The user is not away.
+    Active,
 }
 
 /// What a client can ask for after `Welcome`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request {
+    /// Into a channel with a password: only for who may edit channels, or who gave the
+    /// password before. Others need `Enter`.
     Join {
         channel: u32,
+    },
+    /// `Join` with the password. The server remembers that it was right until the password
+    /// changes or the server restarts.
+    Enter {
+        channel: u32,
+        password: Password,
     },
     SetState {
         muted: bool,
@@ -185,13 +201,23 @@ pub enum Request {
     /// Needs a role that allows it, like every request below but `ClaimOwner`
     /// (see [`crate::moderation`]).
     CreateChannel {
-        name: String,
+        settings: ChannelSettings,
+        /// Empty: none.
+        password: Password,
     },
-    RenameChannel {
+    EditChannel {
         channel: u32,
-        name: String,
+        settings: ChannelSettings,
+        /// `None`: as it is; empty: none from now on.
+        password: Option<Password>,
     },
-    /// Its users are moved to the first remaining channel.
+    /// Puts a channel at the place `to` of the list, counted from 0.
+    MoveChannel {
+        channel: u32,
+        to: u16,
+    },
+    /// Its users are moved to where new ones enter: the first channel with room that is
+    /// not for being away.
     DeleteChannel {
         channel: u32,
     },
@@ -261,6 +287,12 @@ pub enum ErrorCode {
     ServerError,
     /// No such user, or not online where that is needed.
     UnknownUser,
+    /// As many people in the channel as it allows.
+    ChannelFull,
+    /// The channel's password is missing or wrong.
+    WrongPassword,
+    /// A server keeps at least one channel without a password, for newcomers.
+    LastOpenChannel,
 }
 
 /// Why a user is no longer online.
@@ -286,9 +318,12 @@ pub struct Snapshot {
 pub enum StateEvent {
     /// Goes to the end of the list.
     ChannelCreated(Channel),
-    ChannelRenamed {
+    /// New settings, the same place in the list.
+    ChannelChanged(Channel),
+    /// Now at the place `to` of the list, counted from 0.
+    ChannelMoved {
         channel: u32,
-        name: String,
+        to: u16,
     },
     /// Its users have been moved before.
     ChannelDeleted {
@@ -385,7 +420,7 @@ mod tag {
     pub const GET_SNAPSHOT: u8 = 0x06;
     pub const PING: u8 = 0x07;
     pub const CREATE_CHANNEL: u8 = 0x08;
-    pub const RENAME_CHANNEL: u8 = 0x09;
+    pub const EDIT_CHANNEL: u8 = 0x09;
     pub const DELETE_CHANNEL: u8 = 0x0A;
     pub const CLAIM_OWNER: u8 = 0x0B;
     pub const SET_ROLE: u8 = 0x0C;
@@ -395,6 +430,9 @@ mod tag {
     pub const UNBAN: u8 = 0x10;
     pub const LIST_BANS: u8 = 0x11;
     pub const LIST_AUDIT: u8 = 0x12;
+    pub const MOVE_CHANNEL: u8 = 0x13;
+    pub const ACTIVE: u8 = 0x14;
+    pub const ENTER: u8 = 0x15;
 
     pub const WELCOME: u8 = 0x81;
     pub const REFUSED: u8 = 0x82;
@@ -408,12 +446,13 @@ mod tag {
     pub const REPLY: u8 = 0x8A;
     pub const SNAPSHOT: u8 = 0x8B;
     pub const CHANNEL_CREATED: u8 = 0x8C;
-    pub const CHANNEL_RENAMED: u8 = 0x8D;
+    pub const CHANNEL_CHANGED: u8 = 0x8D;
     pub const CHANNEL_DELETED: u8 = 0x8E;
     pub const USER_ROLE: u8 = 0x8F;
     pub const USER_SERVER_MUTED: u8 = 0x90;
     pub const BANS: u8 = 0x91;
     pub const AUDIT: u8 = 0x92;
+    pub const CHANNEL_MOVED: u8 = 0x93;
 }
 
 impl ClientMsg {
@@ -456,16 +495,37 @@ impl ClientMsg {
                     w.u8(tag::GET_SNAPSHOT);
                     w.u32(*id);
                 }
-                Request::CreateChannel { name } => {
-                    w.u8(tag::CREATE_CHANNEL);
-                    w.u32(*id);
-                    w.str(name);
-                }
-                Request::RenameChannel { channel, name } => {
-                    w.u8(tag::RENAME_CHANNEL);
+                Request::Enter { channel, password } => {
+                    w.u8(tag::ENTER);
                     w.u32(*id);
                     w.u32(*channel);
-                    w.str(name);
+                    w.str(&password.0);
+                }
+                Request::CreateChannel { settings, password } => {
+                    w.u8(tag::CREATE_CHANNEL);
+                    w.u32(*id);
+                    w.settings(settings);
+                    w.str(&password.0);
+                }
+                Request::EditChannel {
+                    channel,
+                    settings,
+                    password,
+                } => {
+                    w.u8(tag::EDIT_CHANNEL);
+                    w.u32(*id);
+                    w.u32(*channel);
+                    w.settings(settings);
+                    w.bool(password.is_some());
+                    if let Some(p) = password {
+                        w.str(&p.0);
+                    }
+                }
+                Request::MoveChannel { channel, to } => {
+                    w.u8(tag::MOVE_CHANNEL);
+                    w.u32(*id);
+                    w.u32(*channel);
+                    w.u16(*to);
                 }
                 Request::DeleteChannel { channel } => {
                     w.u8(tag::DELETE_CHANNEL);
@@ -526,6 +586,7 @@ impl ClientMsg {
                 w.u8(tag::PING);
                 w.u32(*token);
             }
+            Self::Active => w.u8(tag::ACTIVE),
         });
     }
 
@@ -565,13 +626,34 @@ impl ClientMsg {
             },
             tag::CREATE_CHANNEL => Self::Request {
                 id: r.u32()?,
-                request: Request::CreateChannel { name: r.str()? },
+                request: Request::CreateChannel {
+                    settings: r.settings()?,
+                    password: Password(r.str()?),
+                },
             },
-            tag::RENAME_CHANNEL => Self::Request {
+            tag::ENTER => Self::Request {
                 id: r.u32()?,
-                request: Request::RenameChannel {
+                request: Request::Enter {
                     channel: r.u32()?,
-                    name: r.str()?,
+                    password: Password(r.str()?),
+                },
+            },
+            tag::EDIT_CHANNEL => Self::Request {
+                id: r.u32()?,
+                request: Request::EditChannel {
+                    channel: r.u32()?,
+                    settings: r.settings()?,
+                    password: match r.bool()? {
+                        true => Some(Password(r.str()?)),
+                        false => None,
+                    },
+                },
+            },
+            tag::MOVE_CHANNEL => Self::Request {
+                id: r.u32()?,
+                request: Request::MoveChannel {
+                    channel: r.u32()?,
+                    to: r.u16()?,
                 },
             },
             tag::DELETE_CHANNEL => Self::Request {
@@ -626,6 +708,7 @@ impl ClientMsg {
                 request: Request::ListAudit { before: r.u32()? },
             },
             tag::PING => Self::Ping { token: r.u32()? },
+            tag::ACTIVE => Self::Active,
             t => return Err(ControlError::UnknownTag(t)),
         };
         r.finish()?;
@@ -674,14 +757,18 @@ impl ServerMsg {
                 StateEvent::ChannelCreated(c) => {
                     w.u8(tag::CHANNEL_CREATED);
                     w.u64(*revision);
-                    w.u32(c.id);
-                    w.str(&c.name);
+                    w.channel(c);
                 }
-                StateEvent::ChannelRenamed { channel, name } => {
-                    w.u8(tag::CHANNEL_RENAMED);
+                StateEvent::ChannelChanged(c) => {
+                    w.u8(tag::CHANNEL_CHANGED);
+                    w.u64(*revision);
+                    w.channel(c);
+                }
+                StateEvent::ChannelMoved { channel, to } => {
+                    w.u8(tag::CHANNEL_MOVED);
                     w.u64(*revision);
                     w.u32(*channel);
-                    w.str(name);
+                    w.u16(*to);
                 }
                 StateEvent::ChannelDeleted { channel } => {
                     w.u8(tag::CHANNEL_DELETED);
@@ -755,6 +842,9 @@ impl ServerMsg {
                     Err(ErrorCode::InvalidToken) => 9,
                     Err(ErrorCode::ServerError) => 10,
                     Err(ErrorCode::UnknownUser) => 11,
+                    Err(ErrorCode::ChannelFull) => 12,
+                    Err(ErrorCode::WrongPassword) => 13,
+                    Err(ErrorCode::LastOpenChannel) => 14,
                 });
             }
             Self::Snapshot(s) => {
@@ -824,16 +914,17 @@ impl ServerMsg {
             tag::CHALLENGE => Self::Challenge { nonce: r.array()? },
             tag::CHANNEL_CREATED => Self::Event {
                 revision: r.u64()?,
-                event: StateEvent::ChannelCreated(Channel {
-                    id: r.u32()?,
-                    name: r.str()?,
-                }),
+                event: StateEvent::ChannelCreated(r.channel()?),
             },
-            tag::CHANNEL_RENAMED => Self::Event {
+            tag::CHANNEL_CHANGED => Self::Event {
                 revision: r.u64()?,
-                event: StateEvent::ChannelRenamed {
+                event: StateEvent::ChannelChanged(r.channel()?),
+            },
+            tag::CHANNEL_MOVED => Self::Event {
+                revision: r.u64()?,
+                event: StateEvent::ChannelMoved {
                     channel: r.u32()?,
-                    name: r.str()?,
+                    to: r.u16()?,
                 },
             },
             tag::CHANNEL_DELETED => Self::Event {
@@ -905,6 +996,9 @@ impl ServerMsg {
                     9 => Err(ErrorCode::InvalidToken),
                     10 => Err(ErrorCode::ServerError),
                     11 => Err(ErrorCode::UnknownUser),
+                    12 => Err(ErrorCode::ChannelFull),
+                    13 => Err(ErrorCode::WrongPassword),
+                    14 => Err(ErrorCode::LastOpenChannel),
                     _ => return Err(ControlError::InvalidValue),
                 },
             },
@@ -1036,12 +1130,23 @@ impl Writer<'_> {
         self.bool(u.server_muted);
         self.u8(u.role as u8);
     }
+    fn settings(&mut self, s: &ChannelSettings) {
+        self.str(&s.name);
+        self.u8(s.icon as u8);
+        self.u8(s.limit);
+        self.bool(s.afk);
+        self.u16(s.idle_minutes);
+    }
+    fn channel(&mut self, c: &Channel) {
+        self.u32(c.id);
+        self.settings(&c.settings);
+        self.bool(c.locked);
+    }
     fn snapshot(&mut self, s: &Snapshot) {
         self.u64(s.revision);
         self.u16(len_u16(s.channels.len()));
         for c in &s.channels {
-            self.u32(c.id);
-            self.str(&c.name);
+            self.channel(c);
         }
         self.u16(len_u16(s.users.len()));
         for u in &s.users {
@@ -1116,6 +1221,24 @@ impl Reader<'_> {
             .copied()
             .ok_or(ControlError::InvalidValue)
     }
+    fn settings(&mut self) -> Result<ChannelSettings, ControlError> {
+        Ok(ChannelSettings {
+            name: self.str()?,
+            icon: *ChannelIcon::ALL
+                .get(usize::from(self.u8()?))
+                .ok_or(ControlError::InvalidValue)?,
+            limit: self.u8()?,
+            afk: self.bool()?,
+            idle_minutes: self.u16()?,
+        })
+    }
+    fn channel(&mut self) -> Result<Channel, ControlError> {
+        Ok(Channel {
+            id: self.u32()?,
+            settings: self.settings()?,
+            locked: self.bool()?,
+        })
+    }
     /// `count: u16`, then the items. The count is not trusted for the allocation.
     fn list<T>(
         &mut self,
@@ -1131,12 +1254,7 @@ impl Reader<'_> {
     fn snapshot(&mut self) -> Result<Snapshot, ControlError> {
         Ok(Snapshot {
             revision: self.u64()?,
-            channels: self.list(|r| {
-                Ok(Channel {
-                    id: r.u32()?,
-                    name: r.str()?,
-                })
-            })?,
+            channels: self.list(Self::channel)?,
             users: self.list(Self::user)?,
         })
     }
@@ -1169,6 +1287,20 @@ mod tests {
             deafened: false,
             server_muted: id == 4,
             role: if id == 3 { Role::Admin } else { Role::Member },
+        }
+    }
+
+    fn channel(id: u32, name: &str) -> Channel {
+        Channel {
+            id,
+            settings: ChannelSettings {
+                name: name.into(),
+                icon: ChannelIcon::Moon,
+                limit: 5,
+                afk: id == 2,
+                idle_minutes: 300,
+            },
+            locked: id == 5,
         }
     }
 
@@ -1231,15 +1363,36 @@ mod tests {
             ClientMsg::Request {
                 id: 5,
                 request: Request::CreateChannel {
-                    name: "Рейд".into(),
+                    settings: channel(0, "Рейд").settings,
+                    password: Password("пароль".into()),
+                },
+            },
+            ClientMsg::Request {
+                id: 5,
+                request: Request::Enter {
+                    channel: 7,
+                    password: Password("пароль".into()),
                 },
             },
             ClientMsg::Request {
                 id: 6,
-                request: Request::RenameChannel {
+                request: Request::EditChannel {
                     channel: 2,
-                    name: "AFK".into(),
+                    settings: channel(2, "AFK").settings,
+                    password: Some(Password::default()),
                 },
+            },
+            ClientMsg::Request {
+                id: 6,
+                request: Request::EditChannel {
+                    channel: 2,
+                    settings: channel(2, "AFK").settings,
+                    password: None,
+                },
+            },
+            ClientMsg::Request {
+                id: 6,
+                request: Request::MoveChannel { channel: 2, to: 1 },
             },
             ClientMsg::Request {
                 id: 7,
@@ -1293,6 +1446,7 @@ mod tests {
                 request: Request::ListAudit { before: 77 },
             },
             ClientMsg::Ping { token: 5 },
+            ClientMsg::Active,
         ] {
             let mut out = Vec::new();
             msg.encode_frame(&mut out);
@@ -1308,16 +1462,7 @@ mod tests {
         };
         let snapshot = Snapshot {
             revision: 1 << 40,
-            channels: vec![
-                Channel {
-                    id: 1,
-                    name: "Лобби".into(),
-                },
-                Channel {
-                    id: 2,
-                    name: "Рейд".into(),
-                },
-            ],
+            channels: vec![channel(1, "Лобби"), channel(2, "Рейд")],
             users: vec![user(3, "Вы"), user(4, "Ерлан")],
         };
         for msg in [
@@ -1363,14 +1508,9 @@ mod tests {
                 before: 9,
                 entries: AuditAction::ALL.map(audit_entry).to_vec(),
             },
-            event(StateEvent::ChannelCreated(Channel {
-                id: 5,
-                name: "Новый".into(),
-            })),
-            event(StateEvent::ChannelRenamed {
-                channel: 5,
-                name: "Другой".into(),
-            }),
+            event(StateEvent::ChannelCreated(channel(5, "Новый"))),
+            event(StateEvent::ChannelChanged(channel(5, "Другой"))),
+            event(StateEvent::ChannelMoved { channel: 5, to: 0 }),
             event(StateEvent::ChannelDeleted { channel: 5 }),
             event(StateEvent::UserRole {
                 user: 9,
@@ -1428,6 +1568,9 @@ mod tests {
             ErrorCode::InvalidToken,
             ErrorCode::ServerError,
             ErrorCode::UnknownUser,
+            ErrorCode::ChannelFull,
+            ErrorCode::WrongPassword,
+            ErrorCode::LastOpenChannel,
         ] {
             let msg = ServerMsg::Reply {
                 id: 1,
@@ -1441,10 +1584,7 @@ mod tests {
 
     #[test]
     fn the_largest_messages_fit_a_frame() {
-        let channel = |id| Channel {
-            id,
-            name: "😀".repeat(MAX_CHANNEL_NAME_CHARS),
-        };
+        let channel = |id| channel(id, &"😀".repeat(MAX_CHANNEL_NAME_CHARS));
         let msg = ServerMsg::Welcome {
             version: CONTROL_VERSION,
             user_id: 1,

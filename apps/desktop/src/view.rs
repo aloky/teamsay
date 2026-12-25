@@ -233,17 +233,29 @@ impl App {
             }
             let faces: Vec<_> = users.iter().map(|u| (u.id, self.mood(o, u))).collect();
             let r = widgets::door(ui, &faces, |ui| {
-                widgets::tile(ui, icon::SPEAKER_HIGH, 32.0, false);
+                widgets::tile(ui, channel_icon(ch.settings.icon), 32.0, false);
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 1.0;
                     ui.add_space(11.0);
-                    ui.add(egui::Label::new(title(&ch.name)).truncate());
-                    let who = if users.is_empty() {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 5.0;
+                        ui.spacing_mut().interact_size.y = 0.0;
+                        if ch.locked {
+                            ui.label(widgets::glyph(icon::LOCK_SIMPLE, 12.0, c::TEXT_SECONDARY));
+                        }
+                        ui.add(egui::Label::new(title(&ch.settings.name)).truncate());
+                    });
+                    let mut who = if users.is_empty() && ch.settings.afk {
+                        no_voice().to_owned()
+                    } else if users.is_empty() {
                         tr("Nobody here", "Никого нет").to_owned()
                     } else {
                         let names: Vec<&str> = users.iter().map(|u| u.nickname.as_str()).collect();
                         names.join(", ")
                     };
+                    if ch.settings.limit != 0 {
+                        who = format!("{} · {who}", head_count(ch, users.len()));
+                    }
                     ui.add(egui::Label::new(secondary(&who)).truncate());
                 });
             })
@@ -261,14 +273,17 @@ impl App {
 
     fn room(&self, ui: &mut Ui, o: &Online, ch: &Channel, users: &[&User], act: &mut Vec<Action>) {
         let r = row(ui, size::ROW_HEIGHT, |ui| {
-            widgets::tile(ui, icon::SPEAKER_HIGH, 28.0, true);
+            widgets::tile(ui, channel_icon(ch.settings.icon), 28.0, true);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if round_button(ui, icon::DOTS_THREE, 28.0, Tone::Bare).clicked() {
                     act.push(Action::Open(Sheet::Channel(ch.id)));
                 }
-                ui.label(secondary(&users.len().to_string()));
+                ui.label(secondary(&head_count(ch, users.len())));
+                if ch.locked {
+                    ui.label(widgets::glyph(icon::LOCK_SIMPLE, 13.0, c::TEXT_SECONDARY));
+                }
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                    let name = RichText::new(&ch.name).font(semibold(16.0));
+                    let name = RichText::new(&ch.settings.name).font(semibold(16.0));
                     ui.add(egui::Label::new(name).truncate());
                 });
             });
@@ -343,6 +358,8 @@ impl App {
                 c::ORANGE,
                 tr("Audio is not running", "Звук не запущен").to_owned(),
             )
+        } else if o.afk() {
+            (grey, no_voice().to_owned())
         } else if o.server_muted() {
             (
                 c::RED,
@@ -819,8 +836,10 @@ impl App {
                 )
                 .clicked()
             {
-                act.push(Action::OpenAdmin(AdminDialog::Create {
-                    name: String::new(),
+                act.push(Action::OpenAdmin(AdminDialog::Channel {
+                    id: None,
+                    settings: ChannelSettings::default(),
+                    lock: Lock::default(),
                 }));
             }
             if o.can(Permission::UserBan)
@@ -891,12 +910,16 @@ impl App {
             return;
         };
         let (heading, button) = match &*d {
-            AdminDialog::Create { .. } => {
+            AdminDialog::Channel { id: None, .. } => {
                 (tr("New channel", "Новый канал"), tr("Create", "Создать"))
             }
-            AdminDialog::Rename { .. } => (
-                tr("Rename channel", "Переименовать канал"),
+            AdminDialog::Channel { .. } => (
+                tr("Channel settings", "Настройки канала"),
                 tr("Save", "Сохранить"),
+            ),
+            AdminDialog::Enter { .. } => (
+                tr("Password of the channel", "Пароль канала"),
+                tr("Join", "Войти"),
             ),
             AdminDialog::Delete { .. } => (
                 tr("Delete channel", "Удалить канал"),
@@ -923,13 +946,14 @@ impl App {
             AdminDialog::Delete { .. } | AdminDialog::Kick { .. } | AdminDialog::Ban { .. }
         );
         let ((), mut chosen) = question(ui, "admin", heading, (button, danger), |ui| match d {
-            AdminDialog::Create { name } | AdminDialog::Rename { name, .. } => {
-                field(
-                    ui,
-                    tr("Name", "Название"),
-                    name,
-                    tr("up to 40 characters", "до 40 символов"),
-                );
+            AdminDialog::Channel { settings, lock, .. } => channel_form(ui, settings, lock),
+            AdminDialog::Enter { name, password, .. } => {
+                ui.label(secondary(name));
+                let edit = TextEdit::singleline(password).password(true);
+                let r = widgets::input(ui, edit, f32::INFINITY, true);
+                if ui.memory(|m| m.focused().is_none()) {
+                    r.request_focus();
+                }
             }
             AdminDialog::Delete { name, .. } => {
                 ui.label(tf!(
@@ -1004,10 +1028,26 @@ impl App {
             None => return,
         }
         let request = match d.clone() {
-            AdminDialog::Create { name } => validate_name(&name, MAX_CHANNEL_NAME_CHARS)
-                .map(|name| Request::CreateChannel { name }),
-            AdminDialog::Rename { channel, name } => validate_name(&name, MAX_CHANNEL_NAME_CHARS)
-                .map(|name| Request::RenameChannel { channel, name }),
+            AdminDialog::Channel { id, settings, lock } => {
+                match (id, settings.validated(), lock.change()) {
+                    (None, Some(settings), Ok(password)) => Some(Request::CreateChannel {
+                        settings,
+                        password: password.unwrap_or_default(),
+                    }),
+                    (Some(channel), Some(settings), Ok(password)) => Some(Request::EditChannel {
+                        channel,
+                        settings,
+                        password,
+                    }),
+                    _ => None,
+                }
+            }
+            AdminDialog::Enter {
+                channel, password, ..
+            } => (!password.is_empty()).then_some(Request::Enter {
+                channel,
+                password: Password(password),
+            }),
             AdminDialog::Delete { channel, .. } => Some(Request::DeleteChannel { channel }),
             AdminDialog::Claim { token } => {
                 let token = token.trim().to_owned();
@@ -1306,7 +1346,10 @@ fn nickname_rule() -> &'static str {
 
 fn channel_menu(ui: &mut Ui, o: &Online, channel: u32, act: &mut Vec<Action>) {
     ui.spacing_mut().item_spacing.y = 0.0;
-    let name = o.channel_name(channel).to_owned();
+    let Some(at) = o.channels.iter().position(|c| c.id == channel) else {
+        return;
+    };
+    let settings = &o.channels[at].settings;
     if o.my_channel() == channel {
         ui.label(secondary(tr("You are in this channel", "Вы в этом канале")));
     } else if menu_row(
@@ -1323,23 +1366,169 @@ fn channel_menu(ui: &mut Ui, o: &Online, channel: u32, act: &mut Vec<Action>) {
         && menu_row(
             ui,
             icon::PENCIL_SIMPLE,
-            tr("Rename…", "Переименовать…"),
+            tr("Channel settings…", "Настройки канала…"),
             false,
         )
         .clicked()
     {
-        act.push(Action::OpenAdmin(AdminDialog::Rename {
-            channel,
-            name: name.clone(),
+        act.push(Action::OpenAdmin(AdminDialog::Channel {
+            id: Some(channel),
+            settings: settings.clone(),
+            lock: Lock::new(o.channels[at].locked),
         }));
+    }
+    if o.can(Permission::ChannelEdit) {
+        let up = (icon::ARROW_UP, tr("Move up", "Поднять выше"));
+        let down = (icon::ARROW_DOWN, tr("Move down", "Опустить ниже"));
+        let last = o.channels.len() - 1;
+        let places = [(up, at.checked_sub(1)), (down, Some(at + 1))];
+        for ((glyph, text), to) in places {
+            let Some(to) = to.filter(|&to| to <= last) else {
+                continue;
+            };
+            if menu_row(ui, glyph, text, false).clicked() {
+                let to = u16::try_from(to).unwrap_or(u16::MAX);
+                act.push(Action::Ask(Request::MoveChannel { channel, to }));
+                // Still open: it may have further to go.
+                act.push(Action::Open(Sheet::Channel(channel)));
+            }
+        }
     }
     // The last channel stays.
     if o.can(Permission::ChannelDelete)
         && o.channels.len() > 1
         && menu_row(ui, icon::TRASH, tr("Delete…", "Удалить…"), true).clicked()
     {
-        act.push(Action::OpenAdmin(AdminDialog::Delete { channel, name }));
+        act.push(Action::OpenAdmin(AdminDialog::Delete {
+            channel,
+            name: settings.name.clone(),
+        }));
     }
+}
+
+/// Shown where nobody is heard.
+fn no_voice() -> &'static str {
+    tr("AFK, no voice here", "AFK, здесь без голоса")
+}
+
+/// How many are in the channel, and of how many if it has a limit.
+fn head_count(ch: &Channel, people: usize) -> String {
+    match ch.settings.limit {
+        0 => people.to_string(),
+        limit => format!("{people}/{limit}"),
+    }
+}
+
+fn channel_icon(i: ChannelIcon) -> &'static str {
+    match i {
+        ChannelIcon::Speaker => icon::SPEAKER_HIGH,
+        ChannelIcon::People => icon::USERS_THREE,
+        ChannelIcon::Home => icon::HOUSE,
+        ChannelIcon::Globe => icon::GLOBE_HEMISPHERE_WEST,
+        ChannelIcon::Game => icon::GAME_CONTROLLER,
+        ChannelIcon::Sword => icon::SWORD,
+        ChannelIcon::Target => icon::CROSSHAIR,
+        ChannelIcon::Skull => icon::SKULL,
+        ChannelIcon::Trophy => icon::TROPHY,
+        ChannelIcon::Dice => icon::DICE_FIVE,
+        ChannelIcon::Puzzle => icon::PUZZLE_PIECE,
+        ChannelIcon::Rocket => icon::ROCKET,
+        ChannelIcon::Fire => icon::FIRE,
+        ChannelIcon::Lightning => icon::LIGHTNING,
+        ChannelIcon::Star => icon::STAR,
+        ChannelIcon::Heart => icon::HEART,
+        ChannelIcon::Music => icon::MUSIC_NOTES,
+        ChannelIcon::Headphones => icon::HEADPHONES,
+        ChannelIcon::Film => icon::FILM_SLATE,
+        ChannelIcon::Book => icon::BOOK_OPEN,
+        ChannelIcon::Briefcase => icon::BRIEFCASE,
+        ChannelIcon::Wrench => icon::WRENCH,
+        ChannelIcon::Coffee => icon::COFFEE,
+        ChannelIcon::Moon => icon::MOON,
+    }
+}
+
+/// Everything about a channel that can be chosen.
+fn channel_form(ui: &mut Ui, s: &mut ChannelSettings, lock: &mut Lock) {
+    const LIMITS: [u8; 11] = [0, 2, 3, 4, 5, 6, 8, 10, 15, 20, 50];
+    const IDLE: [u16; 5] = [0, 5, 15, 30, 60];
+    field(
+        ui,
+        tr("Name", "Название"),
+        &mut s.name,
+        tr("up to 40 characters", "до 40 символов"),
+    );
+    ui.label(secondary(tr("Icon", "Значок")));
+    let glyphs = ChannelIcon::ALL.map(channel_icon);
+    if let Some(i) = widgets::glyphs(ui, &glyphs, s.icon as usize) {
+        s.icon = ChannelIcon::ALL[i];
+    }
+    ui.add_space(6.0);
+    let was = s.afk;
+    widgets::switch(
+        ui,
+        &mut s.afk,
+        tr("AFK channel, no voice", "AFK-канал, без голоса"),
+    );
+    ui.add_space(4.0);
+    if !s.afk {
+        widgets::switch(ui, &mut lock.on, tr("Password to join", "Вход по паролю"));
+        ui.add_space(4.0);
+        if lock.on {
+            let hint = if lock.was {
+                tr("unchanged, type a new one", "прежний, можно ввести новый")
+            } else {
+                tr("password for everyone", "один пароль для всех")
+            };
+            let edit = TextEdit::singleline(&mut lock.password).hint_text(hint);
+            widgets::input(ui, edit, f32::INFINITY, true);
+            ui.add_space(4.0);
+        }
+        ui.label(secondary(tr("Most people at a time", "Лимит участников")));
+        let people = |n: u8| match n {
+            0 => tr("No limit", "Без лимита").to_owned(),
+            n => n.to_string(),
+        };
+        widgets::choice(ui, &people(s.limit), |ui| {
+            for n in LIMITS {
+                if widgets::option(ui, &people(n), n == s.limit).clicked() {
+                    s.limit = n;
+                }
+            }
+        });
+        return;
+    }
+    if !was {
+        s.idle_minutes = 30;
+        s.limit = 0;
+        lock.on = false;
+        if s.icon == ChannelIcon::default() {
+            s.icon = ChannelIcon::Moon;
+        }
+        if s.name.is_empty() {
+            s.name = "AFK".into();
+        }
+    }
+    ui.label(secondary(tr(
+        "Move here people who are away",
+        "Переносить сюда отошедших",
+    )));
+    let after = |n: u16| match n {
+        0 => tr("never", "никогда").to_owned(),
+        n => tf!("after {n} min", "через {n} мин"; n),
+    };
+    widgets::choice(ui, &after(s.idle_minutes), |ui| {
+        for n in IDLE {
+            if widgets::option(ui, &after(n), n == s.idle_minutes).clicked() {
+                s.idle_minutes = n;
+            }
+        }
+    });
+    ui.add_space(4.0);
+    ui.label(secondary(tr(
+        "Away: silent and not using the keyboard or the mouse.",
+        "Отошёл — значит молчит и не трогает клавиатуру и мышь.",
+    )));
 }
 
 /// What one's role allows to do to `u`; nothing for most people.
@@ -1519,6 +1708,9 @@ fn audit_text(e: &AuditEntry) -> String {
             "переименование канала «{target}» в «{detail}»"; target, detail),
         AuditAction::ChannelDeleted => {
             tf!("deleted channel “{target}”", "удаление канала «{target}»"; target)
+        }
+        AuditAction::ChannelEdited => {
+            tf!("changed channel “{target}”", "изменение канала «{target}»"; target)
         }
         AuditAction::RoleChanged => {
             let role = Role::from_name(detail).map_or(detail.as_str(), |r| role_name(r));

@@ -1,8 +1,8 @@
 //! Server database (PRD §12): SQLite file in the data directory.
 //!
 //! Migrations run in one transaction each and are numbered by `PRAGMA user_version`;
-//! foreign keys are on. Users (ADR-0009), channels and settings (ADR-0013), roles, bans
-//! and the audit log (ADR-0014).
+//! foreign keys are on. Users (ADR-0009), channels and settings (ADR-0013, ADR-0017),
+//! roles, bans and the audit log (ADR-0014).
 //!
 //! Every administrative change checks the actor's role and writes its audit entry in the
 //! same transaction. The database decides, not the running server: a role taken away on
@@ -13,9 +13,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rusqlite::types::Type;
 use rusqlite::{Connection, OptionalExtension, params};
-use teamsay_protocol::control::{
-    Channel, ErrorCode, MAX_CHANNEL_NAME_CHARS, MAX_CHANNELS, PublicKey, StateEvent, validate_name,
-};
+use teamsay_protocol::channel::{ChannelIcon, ChannelSettings, Password};
+use teamsay_protocol::control::{Channel, ErrorCode, MAX_CHANNELS, PublicKey, StateEvent};
 use teamsay_protocol::moderation::{
     AuditAction, AuditEntry, Ban, PAGE_SIZE, Permission, Role, validate_reason,
 };
@@ -79,6 +78,14 @@ const MIGRATIONS: &[&str] = &[
         minutes       INTEGER NOT NULL,
         created_at    INTEGER NOT NULL
     ) STRICT;",
+    // 4: what administrators choose for a channel besides its name.
+    "ALTER TABLE channels ADD COLUMN icon TEXT NOT NULL DEFAULT 'speaker';
+    ALTER TABLE channels ADD COLUMN people_limit INTEGER NOT NULL DEFAULT 0
+        CHECK (people_limit BETWEEN 0 AND 255);
+    ALTER TABLE channels ADD COLUMN afk INTEGER NOT NULL DEFAULT 0 CHECK (afk IN (0, 1));
+    ALTER TABLE channels ADD COLUMN idle_minutes INTEGER NOT NULL DEFAULT 0
+        CHECK (idle_minutes BETWEEN 0 AND 65535);
+    ALTER TABLE channels ADD COLUMN password BLOB CHECK (length(password) = 48);",
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -185,7 +192,12 @@ impl Store {
         let mut channels = channels(&tx)?;
         if channels.is_empty() {
             for name in initial {
-                channels.push(insert_channel(&tx, &channels, name)?);
+                channels.push(insert_channel(
+                    &tx,
+                    &channels,
+                    &ChannelSettings::named(name),
+                    None,
+                )?);
             }
         }
         tx.commit()?;
@@ -212,41 +224,135 @@ impl Store {
     }
 
     /// Creates a channel at the end of the list for the user `actor`.
-    pub fn create_channel(&mut self, actor: u32, name: &str) -> Result<Channel, StoreError> {
+    pub fn create_channel(
+        &mut self,
+        actor: u32,
+        settings: &ChannelSettings,
+        password: &Password,
+    ) -> Result<Channel, StoreError> {
         let tx = self.db.transaction()?;
         require(&tx, actor, Permission::ChannelCreate)?;
-        let channel = insert_channel(&tx, &channels(&tx)?, name)?;
-        Record::new(AuditAction::ChannelCreated, channel.id, &channel.name).write(&tx, actor)?;
+        let hash = password_hash(password)?;
+        let channel = insert_channel(&tx, &channels(&tx)?, settings, hash)?;
+        Record::new(
+            AuditAction::ChannelCreated,
+            channel.id,
+            &channel.settings.name,
+        )
+        .write(&tx, actor)?;
         tx.commit()?;
         Ok(channel)
     }
 
-    /// Returns the channel with its new name.
-    pub fn rename_channel(
+    /// `password` as in `Request::EditChannel`. Returns the channel as stored, or `None`
+    /// if nothing changed.
+    pub fn edit_channel(
         &mut self,
         actor: u32,
         id: u32,
-        name: &str,
-    ) -> Result<Channel, StoreError> {
+        settings: &ChannelSettings,
+        password: Option<&Password>,
+    ) -> Result<Option<Channel>, StoreError> {
         let tx = self.db.transaction()?;
         require(&tx, actor, Permission::ChannelEdit)?;
         let mut others = channels(&tx)?;
         let Some(at) = others.iter().position(|c| c.id == id) else {
             return Err(StoreError::Refused(ErrorCode::UnknownChannel));
         };
-        let old = others.remove(at).name;
-        let name = free_name(&others, name)?;
-        tx.execute(
-            "UPDATE channels SET name = ?2 WHERE id = ?1",
-            params![id, name],
-        )?;
-        Record {
-            detail: &name,
-            ..Record::new(AuditAction::ChannelRenamed, id, &old)
+        let old = others.remove(at);
+        let settings = checked_settings(&others, settings)?;
+        // Only a password that is given can differ; the old one is not known.
+        let password = password.filter(|p| old.locked || !p.0.is_empty());
+        if settings == old.settings && password.is_none() {
+            return Ok(None);
         }
-        .write(&tx, actor)?;
+        let mut locked = old.locked;
+        if let Some(p) = password {
+            let hash = password_hash(p)?;
+            locked = hash.is_some();
+            if locked && others.iter().all(|c| c.locked) {
+                return Err(StoreError::Refused(ErrorCode::LastOpenChannel));
+            }
+            tx.execute(
+                "UPDATE channels SET password = ?2 WHERE id = ?1",
+                params![id, hash],
+            )?;
+        }
+        let old = old.settings;
+        tx.execute(
+            "UPDATE channels SET name = ?2, icon = ?3, people_limit = ?4, afk = ?5,
+                                 idle_minutes = ?6 WHERE id = ?1",
+            params![
+                id,
+                settings.name,
+                settings.icon.name(),
+                settings.limit,
+                settings.afk,
+                settings.idle_minutes
+            ],
+        )?;
+        if settings.name != old.name {
+            Record {
+                detail: &settings.name,
+                ..Record::new(AuditAction::ChannelRenamed, id, &old.name)
+            }
+            .write(&tx, actor)?;
+        }
+        let renamed = ChannelSettings {
+            name: settings.name.clone(),
+            ..old
+        };
+        if settings != renamed || password.is_some() {
+            Record::new(AuditAction::ChannelEdited, id, &settings.name).write(&tx, actor)?;
+        }
         tx.commit()?;
-        Ok(Channel { id, name })
+        Ok(Some(Channel {
+            id,
+            settings,
+            locked,
+        }))
+    }
+
+    /// See [`crate::password`]. `None` if the channel has no password.
+    pub fn channel_password(&self, id: u32) -> Result<Option<Vec<u8>>, StoreError> {
+        let stored = self
+            .db
+            .query_row("SELECT password FROM channels WHERE id = ?1", [id], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        Ok(stored.flatten())
+    }
+
+    /// Puts a channel at the place `to` of the list, or at its end if there are fewer.
+    /// Returns the place, or `None` if it was there already.
+    pub fn move_channel(
+        &mut self,
+        actor: u32,
+        id: u32,
+        to: u16,
+    ) -> Result<Option<u16>, StoreError> {
+        let tx = self.db.transaction()?;
+        require(&tx, actor, Permission::ChannelEdit)?;
+        let mut all = channels(&tx)?;
+        let Some(from) = all.iter().position(|c| c.id == id) else {
+            return Err(StoreError::Refused(ErrorCode::UnknownChannel));
+        };
+        let to = usize::from(to).min(all.len() - 1);
+        if to == from {
+            return Ok(None);
+        }
+        let channel = all.remove(from);
+        Record::new(AuditAction::ChannelEdited, id, &channel.settings.name).write(&tx, actor)?;
+        all.insert(to, channel);
+        for (position, c) in (1u32..).zip(&all) {
+            tx.execute(
+                "UPDATE channels SET position = ?2 WHERE id = ?1",
+                params![c.id, position],
+            )?;
+        }
+        tx.commit()?;
+        Ok(Some(u16::try_from(to).expect("at most MAX_CHANNELS")))
     }
 
     pub fn delete_channel(&mut self, actor: u32, id: u32) -> Result<(), StoreError> {
@@ -259,8 +365,11 @@ impl Store {
         if all.len() == 1 {
             return Err(StoreError::Refused(ErrorCode::LastChannel));
         }
+        if all.iter().all(|c| c.locked || c.id == id) {
+            return Err(StoreError::Refused(ErrorCode::LastOpenChannel));
+        }
         tx.execute("DELETE FROM channels WHERE id = ?1", [id])?;
-        Record::new(AuditAction::ChannelDeleted, id, &channel.name).write(&tx, actor)?;
+        Record::new(AuditAction::ChannelDeleted, id, &channel.settings.name).write(&tx, actor)?;
         tx.commit()?;
         Ok(())
     }
@@ -532,44 +641,89 @@ impl Store {
 }
 
 fn channels(db: &Connection) -> Result<Vec<Channel>, StoreError> {
-    let mut q = db.prepare("SELECT id, name FROM channels ORDER BY position, id")?;
+    let mut q = db.prepare(
+        "SELECT id, name, icon, people_limit, afk, idle_minutes, password IS NOT NULL
+         FROM channels
+         ORDER BY position, id",
+    )?;
     let rows = q.query_map([], |r| {
         Ok(Channel {
             id: r.get(0)?,
-            name: r.get(1)?,
+            settings: ChannelSettings {
+                name: r.get(1)?,
+                icon: parsed(2, &r.get::<_, String>(2)?, ChannelIcon::from_name)?,
+                limit: r.get(3)?,
+                afk: r.get(4)?,
+                idle_minutes: r.get(5)?,
+            },
+            locked: r.get(6)?,
         })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
-/// The name trimmed, if valid and not used by `others`. SQLite compares only ASCII
-/// ignoring case, hence here.
-fn free_name(others: &[Channel], name: &str) -> Result<String, StoreError> {
-    let name = validate_name(name, MAX_CHANNEL_NAME_CHARS)
+/// What to store for a password, `None` for an empty one.
+fn password_hash(p: &Password) -> Result<Option<Vec<u8>>, StoreError> {
+    if p.0.is_empty() {
+        return Ok(None);
+    }
+    if !p.is_valid() {
+        return Err(StoreError::Refused(ErrorCode::InvalidText));
+    }
+    let hash = crate::password::hash(&p.0).ok_or(StoreError::NoRandomness)?;
+    Ok(Some(hash))
+}
+
+/// The settings within their limits, if the name is valid and not used by `others`.
+/// SQLite compares only ASCII ignoring case, hence here.
+fn checked_settings(
+    others: &[Channel],
+    settings: &ChannelSettings,
+) -> Result<ChannelSettings, StoreError> {
+    let settings = settings
+        .validated()
         .ok_or(StoreError::Refused(ErrorCode::InvalidName))?;
-    let lower = name.to_lowercase();
-    if others.iter().any(|c| c.name.to_lowercase() == lower) {
+    let lower = settings.name.to_lowercase();
+    if others
+        .iter()
+        .any(|c| c.settings.name.to_lowercase() == lower)
+    {
         return Err(StoreError::Refused(ErrorCode::NameTaken));
     }
-    Ok(name)
+    Ok(settings)
 }
 
 fn insert_channel(
     db: &Connection,
     existing: &[Channel],
-    name: &str,
+    settings: &ChannelSettings,
+    password: Option<Vec<u8>>,
 ) -> Result<Channel, StoreError> {
     if existing.len() >= MAX_CHANNELS {
         return Err(StoreError::Refused(ErrorCode::TooManyChannels));
     }
-    let name = free_name(existing, name)?;
+    let settings = checked_settings(existing, settings)?;
     let id = db.query_row(
-        "INSERT INTO channels (name, position, created_at)
-         VALUES (?1, (SELECT coalesce(max(position), 0) + 1 FROM channels), ?2) RETURNING id",
-        params![name, unix_now()],
+        "INSERT INTO channels (name, icon, people_limit, afk, idle_minutes, created_at, password,
+                               position)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7,
+                 (SELECT coalesce(max(position), 0) + 1 FROM channels)) RETURNING id",
+        params![
+            settings.name,
+            settings.icon.name(),
+            settings.limit,
+            settings.afk,
+            settings.idle_minutes,
+            unix_now(),
+            password
+        ],
         |r| r.get(0),
     )?;
-    Ok(Channel { id, name })
+    Ok(Channel {
+        id,
+        settings,
+        locked: password.is_some(),
+    })
 }
 
 /// Actor of changes made on the command line; user ids start at 1.
@@ -767,6 +921,18 @@ mod tests {
     }
 
     /// A store with users 1 owner, 2 and 3 admins, 4 moderator, 5 and 6 members.
+    fn named(name: &str) -> ChannelSettings {
+        ChannelSettings::named(name)
+    }
+
+    fn channel(id: u32, name: &str) -> Channel {
+        Channel {
+            id,
+            settings: named(name),
+            locked: false,
+        }
+    }
+
     fn staffed() -> Store {
         let mut s = Store::open_in_memory().unwrap();
         for i in 1..=6 {
@@ -967,8 +1133,10 @@ mod tests {
     #[test]
     fn the_audit_log_is_paged_and_keeps_old_names() {
         let mut s = staffed();
-        let c = s.create_channel(2, "Рейд").unwrap();
-        s.rename_channel(2, c.id, "Босс").unwrap();
+        let c = s
+            .create_channel(2, &named("Рейд"), &Password::default())
+            .unwrap();
+        s.edit_channel(2, c.id, &named("Босс"), None).unwrap();
         s.login(&[2; 32], "новый ник").unwrap();
         let e = s.audit_for(2, 0).unwrap().swap_remove(0);
         assert_eq!(e.action, AuditAction::ChannelRenamed);
@@ -995,24 +1163,36 @@ mod tests {
         let (lobby, raid) = (first[0].id, first[1].id);
 
         let a = s.login(&[1; 32], "a").unwrap().id;
-        assert_eq!(refused(s.create_channel(a, "x")), ErrorCode::Forbidden);
         assert_eq!(
-            refused(s.rename_channel(a, raid, "x")),
+            refused(s.create_channel(a, &named("x"), &Password::default())),
+            ErrorCode::Forbidden
+        );
+        assert_eq!(
+            refused(s.edit_channel(a, raid, &named("x"), None)),
             ErrorCode::Forbidden
         );
         assert_eq!(refused(s.delete_channel(a, raid)), ErrorCode::Forbidden);
         let token = s.new_owner_token(Duration::from_secs(60)).unwrap();
         s.claim_owner(a, &token).unwrap();
 
-        assert_eq!(refused(s.create_channel(a, " рЕЙД ")), ErrorCode::NameTaken);
-        assert_eq!(refused(s.create_channel(a, "  ")), ErrorCode::InvalidName);
         assert_eq!(
-            refused(s.rename_channel(a, raid, "лобби")),
+            refused(s.create_channel(a, &named(" рЕЙД "), &Password::default())),
             ErrorCode::NameTaken
         );
-        assert_eq!(s.rename_channel(a, raid, " РЕЙД ").unwrap().name, "РЕЙД");
         assert_eq!(
-            refused(s.rename_channel(a, 99, "x")),
+            refused(s.create_channel(a, &named("  "), &Password::default())),
+            ErrorCode::InvalidName
+        );
+        assert_eq!(
+            refused(s.edit_channel(a, raid, &named("лобби"), None)),
+            ErrorCode::NameTaken
+        );
+        let edited = s.edit_channel(a, raid, &named(" РЕЙД "), None).unwrap();
+        assert_eq!(edited, Some(channel(raid, "РЕЙД")));
+        let again = s.edit_channel(a, raid, &named("РЕЙД"), None).unwrap();
+        assert_eq!(again, None);
+        assert_eq!(
+            refused(s.edit_channel(a, 99, &named("x"), None)),
             ErrorCode::UnknownChannel
         );
         s.delete_channel(a, raid).unwrap();
@@ -1021,16 +1201,113 @@ mod tests {
             ErrorCode::UnknownChannel
         );
         assert_eq!(refused(s.delete_channel(a, lobby)), ErrorCode::LastChannel);
-        let new = s.create_channel(a, "AFK").unwrap();
+        let new = s
+            .create_channel(a, &named("AFK"), &Password::default())
+            .unwrap();
         assert!(new.id > raid, "ids are not reused");
 
         for i in 2..MAX_CHANNELS {
-            s.create_channel(a, &format!("c{i}")).unwrap();
+            s.create_channel(a, &named(&format!("c{i}")), &Password::default())
+                .unwrap();
         }
         assert_eq!(
-            refused(s.create_channel(a, "ещё")),
+            refused(s.create_channel(a, &named("ещё"), &Password::default())),
             ErrorCode::TooManyChannels
         );
+    }
+
+    #[test]
+    fn channels_keep_their_settings_and_order() {
+        let mut s = staffed();
+        let ids: Vec<u32> = s
+            .channels_or_init(&["a".into(), "b".into(), "c".into()])
+            .unwrap()
+            .iter()
+            .map(|c| c.id)
+            .collect();
+        let afk = Channel {
+            id: ids[2],
+            settings: ChannelSettings {
+                name: "AFK".into(),
+                icon: ChannelIcon::Moon,
+                limit: 7,
+                afk: true,
+                idle_minutes: 15,
+            },
+            locked: false,
+        };
+        assert_eq!(
+            s.edit_channel(2, ids[2], &afk.settings, None)
+                .unwrap()
+                .as_ref(),
+            Some(&afk)
+        );
+        // The name and the rest are separate entries.
+        assert!(actions(&s).ends_with(&[AuditAction::ChannelRenamed, AuditAction::ChannelEdited]));
+
+        assert_eq!(s.move_channel(2, ids[2], 0).unwrap(), Some(0));
+        assert_eq!(s.move_channel(2, ids[2], 0).unwrap(), None);
+        assert_eq!(s.move_channel(2, ids[0], 99).unwrap(), Some(2));
+        assert_eq!(refused(s.move_channel(2, 99, 0)), ErrorCode::UnknownChannel);
+        assert_eq!(refused(s.move_channel(4, ids[0], 0)), ErrorCode::Forbidden);
+        let stored = s.channels_or_init(&[]).unwrap();
+        assert_eq!(stored[0], afk);
+        let order: Vec<u32> = stored.iter().map(|c| c.id).collect();
+        assert_eq!(order, [ids[2], ids[1], ids[0]]);
+    }
+
+    #[test]
+    fn one_channel_stays_without_a_password() {
+        let mut s = staffed();
+        let ids: Vec<u32> = s
+            .channels_or_init(&["a".into(), "b".into()])
+            .unwrap()
+            .iter()
+            .map(|c| c.id)
+            .collect();
+        let secret = Password("пароль".into());
+        let none = Password::default();
+        let set = |s: &mut Store, id, name, p| s.edit_channel(2, id, &named(name), p);
+        assert_eq!(set(&mut s, ids[1], "b", Some(&none)).unwrap(), None);
+        let locked = set(&mut s, ids[1], "b", Some(&secret)).unwrap().unwrap();
+        assert!(locked.locked);
+        assert_eq!(actions(&s).last(), Some(&AuditAction::ChannelEdited));
+        let stored = s.channel_password(ids[1]).unwrap().unwrap();
+        assert!(crate::password::verify("пароль", &stored));
+
+        // Other settings change without touching it.
+        let c = set(&mut s, ids[1], "c", None).unwrap().unwrap();
+        assert!(c.locked && s.channels_or_init(&[]).unwrap()[1].locked);
+        assert_eq!(s.channel_password(ids[1]).unwrap(), Some(stored));
+
+        let last = ErrorCode::LastOpenChannel;
+        assert_eq!(refused(set(&mut s, ids[0], "a", Some(&secret))), last);
+        assert_eq!(refused(s.delete_channel(2, ids[0])), last);
+        let long = Password("x".repeat(65));
+        assert_eq!(
+            refused(set(&mut s, ids[1], "c", Some(&long))),
+            ErrorCode::InvalidText
+        );
+
+        let open = set(&mut s, ids[1], "c", Some(&none)).unwrap().unwrap();
+        assert!(!open.locked);
+        assert_eq!(s.channel_password(ids[1]).unwrap(), None);
+        let d = s.create_channel(2, &named("d"), &secret).unwrap();
+        assert!(d.locked);
+    }
+
+    #[test]
+    fn channels_of_a_version_3_database_stay() {
+        let mut db = Connection::open_in_memory().unwrap();
+        for m in &MIGRATIONS[..3] {
+            db.execute_batch(m).unwrap();
+        }
+        db.pragma_update(None, "user_version", 3).unwrap();
+        db.execute("INSERT INTO channels VALUES (4, 'Рейд', 1, 0)", [])
+            .unwrap();
+        migrate(&mut db).unwrap();
+        let stored = Store { db }.channels_or_init(&["x".into()]).unwrap();
+        assert_eq!(stored, [channel(4, "Рейд")]);
     }
 
     #[test]

@@ -46,3 +46,10 @@ rustls = { opt-level = "s" }
 rustls-webpki = { opt-level = "s" }
 rcgen = { opt-level = "s" }
 x509-parser = { opt-level = "s" }
+
+# Slow on purpose, and far too slow without optimisation: tests check passwords.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3

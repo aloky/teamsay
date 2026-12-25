@@ -51,6 +51,7 @@ impl Server {
             nickname,
             Arc::clone(key),
             Arc::new(Stats::default()),
+            || None,
             Arc::new(|| {}),
         ))
     }
@@ -359,12 +360,77 @@ fn channels_are_managed_from_the_window() {
     s.click("Raid");
     s.wait("You joined “Raid”");
     s.press("Raid", PointerButton::Secondary);
-    s.click("Rename…");
+    s.click("Channel settings…");
     s.click("Raid");
     s.key(Key::End);
     s.frame(vec![Input::Text("2".into())]);
     s.click("Save");
     s.wait("Channel “Raid” is now “Raid2”");
+
+    // With a password, which a member has to type.
+    let guest = Screen::online(&server, "Guest");
+    let mut guest = guest;
+    s.press("Raid2", PointerButton::Secondary);
+    s.click("Channel settings…");
+    s.click("Password to join");
+    s.click("password for everyone");
+    s.frame(vec![Input::Text("pass".into())]);
+    s.click("Save");
+    guest.wait(icon::LOCK_SIMPLE);
+    guest.click("Raid2");
+    guest.wait("Password of the channel");
+    guest.settle();
+    guest.frame(vec![Input::Text("pass".into())]);
+    guest.click("Join");
+    guest.wait("You joined “Raid2”");
+    drop(guest);
+    s.settle();
+    s.press("Raid2", PointerButton::Secondary);
+    s.click("Channel settings…");
+    s.click("Password to join");
+    s.click("Save");
+    let start = Instant::now();
+    while s.shows(icon::LOCK_SIMPLE) {
+        assert!(start.elapsed() < Duration::from_secs(3));
+        s.frame(vec![]);
+    }
+    s.settle();
+
+    // Room for five, then a place to be away: silent, for any number.
+    s.press("Raid2", PointerButton::Secondary);
+    s.click("Channel settings…");
+    s.click(icon::TROPHY);
+    s.click("No limit");
+    s.click("5");
+    s.click("Save");
+    s.wait("1/5");
+    assert!(s.shows(icon::TROPHY));
+    assert!(!s.app.shared.gate.muted.load(Ordering::Relaxed));
+    s.settle();
+    s.press("Raid2", PointerButton::Secondary);
+    s.click("Channel settings…");
+    s.click("AFK channel, no voice");
+    s.click("after 30 min");
+    s.click("after 15 min");
+    s.click("Save");
+    let start = Instant::now();
+    while !s.app.online().unwrap().afk() {
+        assert!(start.elapsed() < Duration::from_secs(3));
+        s.frame(vec![]);
+    }
+    assert!(s.app.shared.gate.muted.load(Ordering::Relaxed));
+    let settings = &s.app.online().unwrap().channels[1].settings;
+    assert_eq!((settings.limit, settings.idle_minutes), (0, 15));
+    s.settle();
+    s.press("Raid2", PointerButton::Secondary);
+    s.click("Move up");
+    let start = Instant::now();
+    while s.app.online().unwrap().channels[0].settings.name != "Raid2" {
+        assert!(start.elapsed() < Duration::from_secs(3));
+        s.frame(vec![]);
+    }
+    s.key(Key::Escape);
+    s.settle();
 
     s.press("Raid2", PointerButton::Secondary);
     s.click("Delete…");

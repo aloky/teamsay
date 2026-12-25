@@ -263,7 +263,7 @@ async fn run(
             let channel = welcome
                 .channels
                 .first()
-                .map_or("?", |c| c.name.as_str())
+                .map_or("?", |c| c.settings.name.as_str())
                 .to_owned();
             println!(
                 "connected to {} ({addr}) as {nick}, channel {channel}",

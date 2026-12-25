@@ -43,6 +43,7 @@ async fn connect_as(
         nickname,
         Arc::clone(key),
         Arc::new(Stats::default()),
+        || None,
         Arc::new(|| {}),
     )
     .await

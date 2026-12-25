@@ -41,13 +41,14 @@ winresource = "0.1"
 teamsay-server = { path = "../server" }
 
 [target.'cfg(windows)'.dependencies]
-# EmptyWorkingSet after closing the window, the local time; already in the tree through
-# arboard.
+# EmptyWorkingSet after closing the window, the local time, whether the user is away;
+# already in the tree through arboard.
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_System_ProcessStatus",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",
+    "Win32_UI_Input_KeyboardAndMouse",
 ] }
 
 [target.'cfg(unix)'.dependencies]

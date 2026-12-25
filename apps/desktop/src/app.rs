@@ -6,9 +6,10 @@ use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
+use teamsay_protocol::channel::{ChannelIcon, ChannelSettings, Password};
 use teamsay_protocol::control::{
-    Channel, ChatTarget, ErrorCode, LeaveCause, MAX_CHANNEL_NAME_CHARS, OwnerToken, Request,
-    StateEvent, User, validate_chat, validate_name, validate_nickname,
+    Channel, ChatTarget, ErrorCode, LeaveCause, OwnerToken, Request, StateEvent, User,
+    validate_chat, validate_nickname,
 };
 use teamsay_protocol::moderation::{
     AuditAction, AuditEntry, Ban, PAGE_SIZE, Permission, Role, validate_reason,
@@ -111,11 +112,17 @@ impl Online {
         self.users.get(&self.me).map_or(0, |u| u.channel)
     }
 
+    /// The user is in a channel without voice.
+    fn afk(&self) -> bool {
+        let mine = self.my_channel();
+        self.channels.iter().any(|c| c.id == mine && c.settings.afk)
+    }
+
     fn channel_name(&self, id: u32) -> &str {
         self.channels
             .iter()
             .find(|c| c.id == id)
-            .map_or("?", |c| c.name.as_str())
+            .map_or("?", |c| c.settings.name.as_str())
     }
 
     fn nick(&self, id: u32) -> String {
@@ -178,15 +185,50 @@ struct SettingsForm {
     outputs: Vec<String>,
 }
 
+/// The password of a channel being edited. What it is now is not known here.
+#[derive(Clone, Default)]
+struct Lock {
+    was: bool,
+    on: bool,
+    password: String,
+}
+
+impl Lock {
+    fn new(was: bool) -> Self {
+        Self {
+            was,
+            on: was,
+            password: String::new(),
+        }
+    }
+
+    /// As in `Request::EditChannel`; `Err` if a password is still to be typed.
+    fn change(&self) -> Result<Option<Password>, ()> {
+        let password = Password(self.password.clone());
+        match (self.was, self.on) {
+            (true, false) => Ok(Some(Password::default())),
+            (false, false) => Ok(None),
+            (true, true) if password.0.is_empty() => Ok(None),
+            (_, true) if password.0.is_empty() || !password.is_valid() => Err(()),
+            (_, true) => Ok(Some(password)),
+        }
+    }
+}
+
 /// A window about one administrative action.
 #[derive(Clone)]
 enum AdminDialog {
-    Create {
-        name: String,
+    /// A new channel, or the settings of the one with this id.
+    Channel {
+        id: Option<u32>,
+        settings: ChannelSettings,
+        lock: Lock,
     },
-    Rename {
+    /// The password of a channel, to enter it.
+    Enter {
         channel: u32,
         name: String,
+        password: String,
     },
     Delete {
         channel: u32,
@@ -535,10 +577,11 @@ impl App {
         let wake = Arc::clone(&self.wake);
         let done = Arc::clone(&self.wake);
         let stats = Arc::clone(&self.shared.stats);
+        let input_idle = crate::platform::input_idle;
         let address = b.address.trim().to_owned();
         let addr = address.clone();
         self.rt.spawn(async move {
-            let r = Link::connect(&addr, trust, &nickname, key, stats, wake).await;
+            let r = Link::connect(&addr, trust, &nickname, key, stats, input_idle, wake).await;
             let _ = tx.send(r);
             done();
         });
@@ -659,10 +702,11 @@ impl App {
         }
     }
 
-    /// Opens or closes the microphone: the user's own choice or a moderator's. The
-    /// server drops the voice of a muted user anyway.
+    /// Opens or closes the microphone: the user's own choice, a moderator's or an AFK
+    /// channel. The server drops such voice anyway.
     fn sync_gate(&self) {
-        let muted = self.cfg.muted || self.online().is_some_and(Online::server_muted);
+        let silent = |o: &Online| o.server_muted() || o.afk();
+        let muted = self.cfg.muted || self.online().is_some_and(silent);
         self.shared.gate.muted.store(muted, Ordering::Relaxed);
     }
 
@@ -759,6 +803,20 @@ impl App {
                     }
                 }
                 Event::RequestFailed { request, error } => {
+                    let shut = error == RequestError::Refused(ErrorCode::WrongPassword);
+                    if let (true, Request::Join { channel } | Request::Enter { channel, .. }) =
+                        (shut, &request)
+                        && let Some(o) = self.online()
+                    {
+                        self.admin_dialog = Some(AdminDialog::Enter {
+                            channel: *channel,
+                            name: o.channel_name(*channel).to_owned(),
+                            password: String::new(),
+                        });
+                        if matches!(request, Request::Join { .. }) {
+                            continue;
+                        }
+                    }
                     if matches!(
                         request,
                         Request::ListBans { before: 0 } | Request::ListAudit { before: 0 }
@@ -840,19 +898,34 @@ impl App {
         };
         let text = match e {
             StateEvent::ChannelCreated(c) => {
-                let t = tf!("Channel “{}” created", "Создан канал «{}»", c.name);
+                let t = tf!("Channel “{}” created", "Создан канал «{}»", c.settings.name);
                 o.channels.push(c);
                 t
             }
-            StateEvent::ChannelRenamed { channel, name } => {
-                let t = tf!(
-                    "Channel “{}” is now “{name}”",
-                    "Канал «{}» теперь «{name}»",
-                    o.channel_name(channel); name);
-                if let Some(c) = o.channels.iter_mut().find(|c| c.id == channel) {
-                    c.name = name;
+            StateEvent::ChannelChanged(new) => {
+                let (old, name) = (o.channel_name(new.id), &new.settings.name);
+                let t = if old == name {
+                    tf!(
+                        "Settings of channel “{name}” changed",
+                        "Изменены настройки канала «{name}»"; name)
+                } else {
+                    tf!(
+                        "Channel “{}” is now “{name}”",
+                        "Канал «{}» теперь «{name}»",
+                        old; name)
+                };
+                if let Some(c) = o.channels.iter_mut().find(|c| c.id == new.id) {
+                    *c = new;
                 }
                 t
+            }
+            StateEvent::ChannelMoved { channel, to } => {
+                if let Some(from) = o.channels.iter().position(|c| c.id == channel) {
+                    let c = o.channels.remove(from);
+                    let to = usize::from(to).min(o.channels.len());
+                    o.channels.insert(to, c);
+                }
+                return;
             }
             StateEvent::ChannelDeleted { channel } => {
                 let t = tf!(
@@ -1158,7 +1231,9 @@ fn chat_tab(target: ChatTarget) -> Tab {
 
 fn request_error(request: &Request, error: RequestError) -> String {
     let what = match request {
-        Request::Join { .. } => tr("Could not join the channel", "Не удалось перейти в канал"),
+        Request::Join { .. } | Request::Enter { .. } => {
+            tr("Could not join the channel", "Не удалось перейти в канал")
+        }
         Request::SetState { .. } => tr(
             "The server did not accept the microphone and sound state",
             "Сервер не принял состояние микрофона и звука",
@@ -1169,7 +1244,9 @@ fn request_error(request: &Request, error: RequestError) -> String {
             "Не удалось обновить список пользователей",
         ),
         Request::CreateChannel { .. } => tr("Channel not created", "Канал не создан"),
-        Request::RenameChannel { .. } => tr("Channel not renamed", "Канал не переименован"),
+        Request::EditChannel { .. } | Request::MoveChannel { .. } => {
+            tr("Channel not changed", "Канал не изменён")
+        }
         Request::DeleteChannel { .. } => tr("Channel not deleted", "Канал не удалён"),
         Request::ClaimOwner { .. } => tr(
             "You did not become the owner",
@@ -1216,6 +1293,12 @@ fn request_error(request: &Request, error: RequestError) -> String {
             "токен неверный, уже использован или истёк",
         ),
         ErrorCode::ServerError => tr("internal server error", "внутренняя ошибка сервера"),
+        ErrorCode::ChannelFull => tr("the channel is full", "в канале нет мест"),
+        ErrorCode::WrongPassword => tr("wrong password", "неверный пароль"),
+        ErrorCode::LastOpenChannel => tr(
+            "one channel has to stay without a password",
+            "хотя бы один канал должен остаться без пароля",
+        ),
         ErrorCode::UnknownUser => tr("this user is not online", "такого участника нет в сети"),
     };
     format!("{what}: {why}")

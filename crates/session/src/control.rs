@@ -72,11 +72,11 @@ impl ControlState {
         ClientMsg::Request { id, request }
     }
 
-    /// Whether a `Join` is waiting for its reply.
+    /// Whether a `Join` or `Enter` is waiting for its reply.
     pub fn joining(&self) -> bool {
         self.pending
             .values()
-            .any(|r| matches!(r, Request::Join { .. }))
+            .any(|r| matches!(r, Request::Join { .. } | Request::Enter { .. }))
     }
 
     /// Requests left without a reply when the connection ended, oldest first.

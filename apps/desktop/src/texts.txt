@@ -483,16 +483,6 @@ uk Канал не створено
 kk Арна құрылмады
 ky Канал түзүлгөн жок
 
-= Channel not renamed
-de Kanal nicht umbenannt
-es Canal no renombrado
-fr Salon non renommé
-pt Canal não renomeado
-tr Kanalın adı değiştirilemedi
-uk Канал не перейменовано
-kk Арнаның атауы өзгертілмеді
-ky Каналдын аты өзгөргөн жок
-
 = Channel not deleted
 de Kanal nicht gelöscht
 es Canal no eliminado
@@ -1443,16 +1433,6 @@ uk Створити
 kk Құру
 ky Түзүү
 
-= Rename channel
-de Kanal umbenennen
-es Renombrar canal
-fr Renommer le salon
-pt Renomear canal
-tr Kanalı yeniden adlandır
-uk Перейменувати канал
-kk Арна атауын өзгерту
-ky Каналдын атын өзгөртүү
-
 = Save
 de Speichern
 es Guardar
@@ -1923,16 +1903,6 @@ uk Перейти в канал
 kk Арнаға кіру
 ky Каналга кирүү
 
-= Rename…
-de Umbenennen…
-es Renombrar…
-fr Renommer…
-pt Renomear…
-tr Yeniden adlandır…
-uk Перейменувати…
-kk Атауын өзгерту…
-ky Атын өзгөртүү…
-
 = Delete…
 de Löschen…
 es Eliminar…
@@ -2302,3 +2272,243 @@ tr Varsayılan
 uk За замовчуванням
 kk Әдепкі
 ky Демейки
+
+= Channel settings
+de Kanaleinstellungen
+es Ajustes del canal
+fr Paramètres du salon
+pt Configurações do canal
+tr Kanal ayarları
+uk Налаштування каналу
+kk Арна баптаулары
+ky Канал жөндөөлөрү
+
+= Channel settings…
+de Kanaleinstellungen…
+es Ajustes del canal…
+fr Paramètres du salon…
+pt Configurações do canal…
+tr Kanal ayarları…
+uk Налаштування каналу…
+kk Арна баптаулары…
+ky Канал жөндөөлөрү…
+
+= Icon
+de Symbol
+es Icono
+fr Icône
+pt Ícone
+tr Simge
+uk Значок
+kk Белгіше
+ky Белги
+
+= Most people at a time
+de Höchstzahl an Personen
+es Máximo de personas
+fr Nombre maximal de personnes
+pt Máximo de pessoas
+tr En fazla kişi
+uk Ліміт учасників
+kk Қатысушылар шегі
+ky Катышуучулардын чеги
+
+= No limit
+de Ohne Limit
+es Sin límite
+fr Sans limite
+pt Sem limite
+tr Sınırsız
+uk Без ліміту
+kk Шексіз
+ky Чексиз
+
+= AFK channel, no voice
+de AFK-Kanal, ohne Sprache
+es Canal AFK, sin voz
+fr Salon AFK, sans voix
+pt Canal AFK, sem voz
+tr AFK kanalı, ses yok
+uk AFK-канал, без голосу
+kk AFK арнасы, дауыссыз
+ky AFK каналы, үнсүз
+
+= AFK, no voice here
+de AFK, hier ohne Sprache
+es AFK, aquí no hay voz
+fr AFK, pas de voix ici
+pt AFK, sem voz aqui
+tr AFK, burada ses yok
+uk AFK, тут без голосу
+kk AFK, мұнда дауыс жоқ
+ky AFK, бул жерде үн жок
+
+= Move here people who are away
+de Abwesende hierher verschieben
+es Mover aquí a los ausentes
+fr Déplacer ici les absents
+pt Mover para cá quem está ausente
+tr Uzakta olanları buraya taşı
+uk Переносити сюди відсутніх
+kk Кеткендерді осында ауыстыру
+ky Кеткендерди бул жерге которуу
+
+= Away: silent and not using the keyboard or the mouse.
+de Abwesend: spricht nicht und benutzt weder Tastatur noch Maus.
+es Ausente: no habla ni usa el teclado o el ratón.
+fr Absent : ne parle pas et n’utilise ni le clavier ni la souris.
+pt Ausente: não fala nem usa o teclado ou o mouse.
+tr Uzakta: konuşmuyor, klavye ve fare kullanmıyor.
+uk Відсутній: мовчить і не торкається клавіатури та миші.
+kk Кеткен: сөйлемейді, пернетақта мен тінтуірді қолданбайды.
+ky Кеткен: сүйлөбөйт, клавиатура менен чычканды колдонбойт.
+
+= never
+de nie
+es nunca
+fr jamais
+pt nunca
+tr asla
+uk ніколи
+kk ешқашан
+ky эч качан
+
+= after {n} min
+de nach {n} Min.
+es tras {n} min
+fr après {n} min
+pt após {n} min
+tr {n} dk sonra
+uk через {n} хв
+kk {n} мин кейін
+ky {n} мүн кийин
+
+= Move up
+de Nach oben
+es Subir
+fr Monter
+pt Mover para cima
+tr Yukarı taşı
+uk Підняти вище
+kk Жоғары жылжыту
+ky Жогору жылдыруу
+
+= Move down
+de Nach unten
+es Bajar
+fr Descendre
+pt Mover para baixo
+tr Aşağı taşı
+uk Опустити нижче
+kk Төмен жылжыту
+ky Төмөн жылдыруу
+
+= Settings of channel “{name}” changed
+de Einstellungen des Kanals „{name}“ geändert
+es Ajustes del canal «{name}» cambiados
+fr Paramètres du salon « {name} » modifiés
+pt Configurações do canal “{name}” alteradas
+tr “{name}” kanalının ayarları değişti
+uk Змінено налаштування каналу «{name}»
+kk «{name}» арнасының баптаулары өзгерді
+ky «{name}» каналынын жөндөөлөрү өзгөрдү
+
+= Channel not changed
+de Kanal nicht geändert
+es Canal no modificado
+fr Salon non modifié
+pt Canal não alterado
+tr Kanal değiştirilmedi
+uk Канал не змінено
+kk Арна өзгертілмеді
+ky Канал өзгөртүлгөн жок
+
+= the channel is full
+de der Kanal ist voll
+es el canal está lleno
+fr le salon est plein
+pt o canal está cheio
+tr kanal dolu
+uk у каналі немає місць
+kk арнада орын жоқ
+ky каналда орун жок
+
+= changed channel “{target}”
+de hat Kanal „{target}“ geändert
+es cambió el canal «{target}»
+fr a modifié le salon « {target} »
+pt alterou o canal “{target}”
+tr “{target}” kanalını değiştirdi
+uk зміна каналу «{target}»
+kk «{target}» арнасын өзгерту
+ky «{target}» каналын өзгөртүү
+
+= Join
+de Beitreten
+es Entrar
+fr Entrer
+pt Entrar
+tr Katıl
+uk Увійти
+kk Кіру
+ky Кирүү
+
+= Password of the channel
+de Passwort des Kanals
+es Contraseña del canal
+fr Mot de passe du salon
+pt Senha do canal
+tr Kanalın parolası
+uk Пароль каналу
+kk Арна құпиясөзі
+ky Каналдын сырсөзү
+
+= Password to join
+de Beitritt mit Passwort
+es Entrar con contraseña
+fr Entrée avec mot de passe
+pt Entrar com senha
+tr Parolayla giriş
+uk Вхід за паролем
+kk Құпиясөзбен кіру
+ky Сырсөз менен кирүү
+
+= unchanged, type a new one
+de unverändert, neues eingeben
+es sin cambios, escribe una nueva
+fr inchangé, saisissez-en un autre
+pt sem alteração, digite uma nova
+tr değişmedi, yenisini yaz
+uk без змін, можна ввести новий
+kk өзгерген жоқ, жаңасын енгізуге болады
+ky өзгөргөн жок, жаңысын жазса болот
+
+= password for everyone
+de ein Passwort für alle
+es una contraseña para todos
+fr un mot de passe pour tous
+pt uma senha para todos
+tr herkes için tek parola
+uk один пароль для всіх
+kk бәріне бір құпиясөз
+ky баарына бир сырсөз
+
+= wrong password
+de falsches Passwort
+es contraseña incorrecta
+fr mot de passe incorrect
+pt senha incorreta
+tr yanlış parola
+uk неправильний пароль
+kk құпиясөз қате
+ky сырсөз туура эмес
+
+= one channel has to stay without a password
+de ein Kanal muss ohne Passwort bleiben
+es un canal debe quedar sin contraseña
+fr un salon doit rester sans mot de passe
+pt um canal precisa ficar sem senha
+tr bir kanal parolasız kalmalı
+uk один канал має лишитися без пароля
+kk бір арна құпиясөзсіз қалуы керек
+ky бир канал сырсөзсүз калышы керек

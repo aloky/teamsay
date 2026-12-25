@@ -4,6 +4,7 @@
 //! - [`control`]: authentication, nickname, channels, users and chat on the reliable
 //!   stream (ADR-0005, ADR-0009).
 
+pub mod channel;
 pub mod control;
 pub mod moderation;
 pub mod seq;

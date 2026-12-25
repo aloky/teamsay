@@ -20,6 +20,8 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 rusqlite = { version = "0.40.2", features = ["bundled"] }
 thiserror = "2"
+# Channel passwords (ADR-0017).
+argon2 = { version = "0.6", default-features = false, features = ["alloc"] }
 
 [lints]
 workspace = true
