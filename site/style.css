@@ -146,3 +146,4 @@ footer a{color:var(--dim);text-decoration:none}
 .hero .copy{top:50%;right:12px;transform:translateY(-50%);width:42px;height:38px;padding:9px;border-radius:12px}
 .copy svg{display:block;width:100%;height:100%;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 @media (max-width:560px){.hero pre{font-size:13px;padding-left:16px;white-space:pre-wrap}}
+.os{width:1.1em;height:1.1em;margin-right:.55em;vertical-align:-.16em;fill:currentColor}
