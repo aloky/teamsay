@@ -504,10 +504,13 @@ fn the_title_bar_controls_the_window() {
         [WindowRequest::Move]
     );
     let corner = Pos2::new(358.0, 638.0);
-    assert_eq!(
-        press(&mut s, corner, Pos2::new(300.0, 600.0)),
-        [WindowRequest::Resize { x: 1, y: 1 }]
-    );
+    let asked = press(&mut s, corner, Pos2::new(300.0, 600.0));
+    // On macOS the system itself resizes the window at its edges.
+    if cfg!(target_os = "macos") {
+        assert_eq!(asked, []);
+    } else {
+        assert_eq!(asked, [WindowRequest::Resize { x: 1, y: 1 }]);
+    }
 }
 
 #[test]

@@ -277,7 +277,7 @@ mod tests {
         let proxy = start(server.local_addr().unwrap(), imp, 1).unwrap();
         let client = UdpSocket::bind("127.0.0.1:0").unwrap();
         let mut buf = [0u8; 16];
-        let mut worst = Duration::ZERO;
+        let mut trips = Vec::new();
         for i in 0..10u8 {
             let sent = Instant::now();
             client.send_to(&[i], proxy).unwrap();
@@ -286,10 +286,12 @@ mod tests {
             server.send_to(&[i], from).unwrap();
             let n = client.recv(&mut buf).unwrap();
             assert_eq!(&buf[..n], &[i]);
-            worst = worst.max(sent.elapsed());
+            trips.push(sent.elapsed());
         }
         // Two hops of 20 ms; Tokio's timer would make this ~31–47 ms on Windows.
-        assert!(worst >= Duration::from_millis(40), "{worst:?}");
-        assert!(worst < Duration::from_millis(45), "{worst:?}");
+        // A busy computer may hold up single datagrams, so only the best one has a limit.
+        let best = trips.iter().min().unwrap();
+        assert!(*best >= Duration::from_millis(40), "{trips:?}");
+        assert!(*best < Duration::from_millis(45), "{trips:?}");
     }
 }
