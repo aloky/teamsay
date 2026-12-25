@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>TeamSay: voice chat on your own server</title>
-<meta name="description" content="Voice chat for your team, written in Rust. Run the server yourself, connect from Windows or macOS. Free and open source.">
+<meta name="description" content="Voice chat for your team, built in Rust. Run the server yourself, connect from Windows or macOS. Free and open source.">
 <link rel="canonical" href="https://teamsay.novo.kg/">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://teamsay.novo.kg/">
@@ -24,7 +24,6 @@
     <nav aria-label="Sections">
       <a href="#features">Features</a>
       <a href="#memory">Memory</a>
-      <a href="#rust">Rust</a>
       <a href="#client">Client</a>
       <a href="#server">Your server</a>
       <a href="#questions">FAQ</a>
@@ -40,7 +39,7 @@
   <section class="hero wrap">
     <svg class="doodle cord" viewBox="0 0 260 200" aria-hidden="true"><path d="M-10 30C60 22 112 60 100 108 90 148 26 146 26 106 26 62 108 50 142 92 176 134 150 178 122 164 92 148 128 92 214 104"/><path d="M214 92l22 3q9 2 8 10t-10 8l-22-3zM243 101l14 2M243 108l13 2"/></svg>
     <svg class="doodle waves" viewBox="0 0 200 200" aria-hidden="true"><path d="M52 118q14-20 0-42M80 138q28-42 0-84M108 158q44-64 0-126"/><path d="M168 18q3 22 22 25-20 3-23 25-3-22-22-25 20-3 23-25z"/></svg>
-    <p class="made"><a href="#rust"><img src="assets/rust.svg" alt="" width="22" height="22">Written in Rust, open source</a></p>
+    <p class="made"><img src="assets/rust.svg" alt="" width="20" height="20">Built in Rust</p>
     <h1>Voice chat that runs on your server</h1>
     <p class="lead">Set up the server on your own machine, share the address with friends and talk. No accounts, no ads, nobody else's servers in between.</p>
     <div class="buttons">
@@ -61,11 +60,11 @@
         <img src="assets/person.png" width="720" height="1280" alt="What the owner can do with a person: role, mute, kick, ban">
       </div>
     </div>
-    <ul class="numbers">
-      <li class="n1"><strong>$0</strong>and open source</li>
-      <li class="n2"><strong>3–6 MB</strong>of memory on Windows, 1.5 MB in the tray</li>
-      <li class="n3"><strong>1 port</strong>is all the server needs</li>
-      <li class="n4"><strong>TLS 1.3</strong>to the server and back</li>
+    <ul class="perks">
+      <li><svg class="doodle" viewBox="0 0 64 64" aria-hidden="true"><path d="M32 52Q10 38 10 23 11 12 21 12q8 0 11 9 4-9 12-9 10 1 10 12 0 14-22 28z"/></svg><strong>Free</strong><span>No subscription and no ads. The code is open to everyone.</span></li>
+      <li><svg class="doodle" viewBox="0 0 64 64" aria-hidden="true"><path d="M12 53Q22 38 40 24M17 46Q12 26 28 15 40 8 52 11q2 14-6 25-9 12-27 10M27 35l1-10M35 28l12 1"/></svg><strong>Light</strong><span>Uses about 4 MB of memory. The rest is for your game.</span></li>
+      <li><svg class="doodle" viewBox="0 0 64 64" aria-hidden="true"><path d="M11 14q21-3 42 0 2 11 0 22-21 3-42 0-2-11 0-22zM19 22l6 4-6 5M30 32l11-1M32 38v10M20 50q12-3 24 0"/></svg><strong>Easy to set up</strong><span>One command starts your own server. The app is a single file.</span></li>
+      <li><svg class="doodle" viewBox="0 0 64 64" aria-hidden="true"><path d="M15 29q17-3 34 0 2 12 0 24-17 3-34 0-2-12 0-24zM21 28Q19 10 32 10t11 18M32 38v7"/></svg><strong>Private</strong><span>No accounts. Voice and chat are encrypted on the way to your server.</span></li>
     </ul>
   </div>
 
@@ -136,22 +135,6 @@
       </table>
       <p><strong>These numbers are preliminary.</strong> A few short measurements on one computer, not yet during a conversation. Discord also does much more than voice.</p>
       <p>Check it yourself: <a href="https://github.com/aloky/teamsay/blob/main/docs/BENCHMARK.md#check-it-yourself">a small script</a> measures the programs running on your computer in a minute. The <a href="https://github.com/aloky/teamsay/blob/main/docs/BENCHMARK.md">method and all the numbers</a> are on GitHub.</p>
-    </div>
-  </section>
-
-  <section class="wrap" id="rust" aria-labelledby="rust-h">
-    <div class="rust">
-      <div class="rust-top">
-        <img src="assets/rust.svg" alt="" width="120" height="120">
-        <div><h2 id="rust-h">The app and the server, in Rust</h2>
-        <p>No Electron, no browser inside, no graphics driver: TeamSay draws its own window.</p></div>
-      </div>
-      <ul>
-        <li><strong>One small file</strong>The Windows app is 11 MB. Nothing to install next to it, no runtime to update.</li>
-        <li><strong>Memory safe</strong>Rust rules out whole classes of bugs. The server has no unsafe code of its own, the app keeps it in one file, for talking to the system.</li>
-        <li><strong>Built for voice</strong>QUIC with TLS 1.3 carries it, Opus encodes it. A lost packet does not hold up the next one.</li>
-        <li><strong>Open source</strong>MIT or Apache 2.0. <a href="https://github.com/aloky/teamsay">Read the code</a>, build it yourself, send a fix.</li>
-      </ul>
     </div>
   </section>
 
