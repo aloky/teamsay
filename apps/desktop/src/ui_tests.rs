@@ -1226,7 +1226,12 @@ fn the_owner_updates_the_server_from_the_menu() {
     s.settle();
     s.menu();
     s.wait("Updating the server…");
-    assert!(upkeep.request.exists());
+    // The server writes it a moment after it was asked.
+    let start = Instant::now();
+    while !upkeep.request.exists() {
+        assert!(start.elapsed() < Duration::from_secs(3));
+        std::thread::sleep(Duration::from_millis(5));
+    }
     // What the service of the system does.
     std::fs::write(&upkeep.status, "failed\nno network\n").unwrap();
     std::fs::remove_file(&upkeep.request).unwrap();
@@ -1284,7 +1289,7 @@ impl Screen {
                     width: w,
                     height: h,
                 };
-                painter.paint(&mut target, SCALE, &shapes);
+                painter.paint(&mut target, SCALE, &shapes, crate::theme::c::BG, false);
             }
         }
         let folder = std::env::var("TEAMSAY_PICTURES").expect("TEAMSAY_PICTURES is a folder");
@@ -1408,4 +1413,56 @@ fn pictures_of_the_start() {
         });
     }
     s.picture("22-start");
+}
+
+/// Not a test: how long a frame of the start screen takes, in microseconds. Run it with
+/// `--release`.
+#[test]
+#[ignore = "measures"]
+fn speed_of_the_start() {
+    use crate::raster::{Painter, Target};
+    let mut s = Screen::offline();
+    s.app.cfg.nickname = "Tester".into();
+    s.app.cfg.bookmarks.push(Bookmark {
+        name: "Friends".into(),
+        address: "voice.test:1".into(),
+        fingerprint: String::new(),
+    });
+    for scale in [1.0f32, 2.0] {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        ctx.set_pixels_per_point(scale);
+        let (w, h) = ((360.0 * scale) as usize, (640.0 * scale) as usize);
+        let mut painter = Painter::default();
+        let mut pixels = vec![0; w * h];
+        let mut took = [Duration::ZERO; 3];
+        const FRAMES: u32 = 300;
+        for i in 0..FRAMES + 30 {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(360.0, 640.0))),
+                time: Some(f64::from(i) / 30.0),
+                ..RawInput::default()
+            };
+            let app = &mut s.app;
+            let start = Instant::now();
+            let out = ctx.run_ui(input, |ui| app.ui(ui));
+            let laid = Instant::now();
+            let shapes = ctx.tessellate(out.shapes, scale);
+            let cut = Instant::now();
+            painter.update(out.textures_delta);
+            let mut target = Target {
+                pixels: &mut pixels,
+                width: w,
+                height: h,
+            };
+            painter.paint(&mut target, scale, &shapes, crate::theme::c::BG, i > 0);
+            if i >= 30 {
+                took[0] += laid - start;
+                took[1] += cut - laid;
+                took[2] += cut.elapsed();
+            }
+        }
+        let took = took.map(|t| (t / FRAMES).as_micros());
+        println!("{w}x{h}: layout, triangles, pixels: {took:?} us");
+    }
 }

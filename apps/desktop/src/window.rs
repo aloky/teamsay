@@ -10,7 +10,7 @@ use winit::event::WindowEvent;
 use winit::event_loop::ActiveEventLoop;
 use winit::window::{Window, WindowAttributes};
 
-use crate::raster::{Painter, Target, pack};
+use crate::raster::{Painter, Target};
 use crate::{motion, platform, theme};
 
 /// Width of the glyph atlas. It grows downwards as needed, and TeamSay's few sizes and
@@ -76,13 +76,15 @@ impl Gui {
         };
         self.surface.resize(w, h).map_err(error("resize"))?;
         let mut pixels = self.surface.buffer_mut().map_err(error("draw"))?;
-        pixels.fill(pack(theme::c::BG));
+        // Not on macOS, where every frame has a buffer of its own.
+        let kept = pixels.age() == 1;
         let mut target = Target {
             pixels: &mut pixels,
             width: size.width as usize,
             height: size.height as usize,
         };
-        self.painter.paint(&mut target, scale, &shapes);
+        self.painter
+            .paint(&mut target, scale, &shapes, theme::c::BG, kept);
         self.window.pre_present_notify();
         pixels.present().map_err(error("show"))
     }

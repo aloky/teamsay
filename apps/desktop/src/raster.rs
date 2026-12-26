@@ -2,6 +2,7 @@
 //!
 //! The window is small and mostly still, so the processor needs a millisecond or two per
 //! frame, while loading a graphics driver would cost more memory than all of TeamSay.
+//! Where the picture is the same as in the frame before, nothing is drawn.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -13,9 +14,20 @@ use egui::{Color32, ColorImage, TextureId, TexturesDelta};
 /// share an edge never both cover a pixel on it.
 const SUB: i64 = 256;
 
+/// Triangles up to this width in pixels are searched pixel by pixel.
+const NARROW: i64 = 12;
+
+/// The picture is compared in squares of this many pixels.
+const TILE: usize = 32;
+
 #[derive(Default)]
 pub struct Painter {
     textures: HashMap<TextureId, Arc<ColorImage>>,
+    /// A texture is not what it was in the last frame.
+    repainted: bool,
+    /// What the last frame drew in each square, as one number, and how large it was.
+    tiles: Vec<u64>,
+    size: (usize, usize),
 }
 
 /// `0x00RRGGBB` pixels, as the window takes them.
@@ -25,7 +37,7 @@ pub struct Target<'a> {
     pub height: usize,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 struct Clip {
     x0: i64,
     y0: i64,
@@ -36,6 +48,7 @@ struct Clip {
 impl Painter {
     /// Applies new textures (the glyph atlas mostly); call before [`Self::paint`].
     pub fn update(&mut self, mut delta: TexturesDelta) {
+        self.repainted |= !delta.set.is_empty();
         for (id, images) in delta.set.drain() {
             for d in images {
                 let ImageData::Color(image) = d.image;
@@ -60,9 +73,44 @@ impl Painter {
         }
     }
 
+    /// Draws the frame on `background`. `kept`: `target` still holds the last one, so only
+    /// what is different is drawn.
     pub fn paint(
+        &mut self,
+        target: &mut Target<'_>,
+        pixels_per_point: f32,
+        primitives: &[ClippedPrimitive],
+        background: Color32,
+        kept: bool,
+    ) {
+        let size = (target.width, target.height);
+        let tiles = tiles(size, pixels_per_point, primitives);
+        let whole = !kept || self.repainted || self.size != size;
+        let parts = if whole {
+            vec![Clip {
+                x0: 0,
+                y0: 0,
+                x1: size.0 as i64,
+                y1: size.1 as i64,
+            }]
+        } else {
+            changed(&self.tiles, &tiles, size)
+        };
+        (self.tiles, self.size, self.repainted) = (tiles, size, false);
+        for part in parts {
+            for y in part.y0..part.y1 {
+                let row = y as usize * target.width;
+                target.pixels[row + part.x0 as usize..row + part.x1 as usize]
+                    .fill(pack(background));
+            }
+            self.paint_part(target, part, pixels_per_point, primitives);
+        }
+    }
+
+    fn paint_part(
         &self,
         target: &mut Target<'_>,
+        part: Clip,
         pixels_per_point: f32,
         primitives: &[ClippedPrimitive],
     ) {
@@ -73,18 +121,121 @@ impl Painter {
             let Some(texture) = self.textures.get(&mesh.texture_id) else {
                 continue;
             };
-            let r = p.clip_rect * pixels_per_point;
-            let clip = Clip {
-                x0: (r.min.x.round() as i64).max(0),
-                y0: (r.min.y.round() as i64).max(0),
-                x1: (r.max.x.round() as i64).min(target.width as i64),
-                y1: (r.max.y.round() as i64).min(target.height as i64),
-            };
-            if clip.x0 < clip.x1 && clip.y0 < clip.y1 {
+            if let Some(clip) = part.within(p.clip_rect * pixels_per_point) {
                 paint_mesh(target, clip, pixels_per_point, mesh, texture);
             }
         }
     }
+}
+
+impl Clip {
+    /// The part of it inside of `r`, if there is any.
+    fn within(self, r: egui::Rect) -> Option<Self> {
+        let clip = Self {
+            x0: (r.min.x.round() as i64).max(self.x0),
+            y0: (r.min.y.round() as i64).max(self.y0),
+            x1: (r.max.x.round() as i64).min(self.x1),
+            y1: (r.max.y.round() as i64).min(self.y1),
+        };
+        (clip.x0 < clip.x1 && clip.y0 < clip.y1).then_some(clip)
+    }
+}
+
+/// One number made of two; the order counts.
+fn stir(a: u64, b: u64) -> u64 {
+    (a.rotate_left(23) ^ b).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+}
+
+/// A number for every square that says what is drawn there: which triangles, in which order.
+fn tiles((width, height): (usize, usize), ppp: f32, primitives: &[ClippedPrimitive]) -> Vec<u64> {
+    let across = width.div_ceil(TILE);
+    let mut tiles = vec![ppp.to_bits().into(); across * height.div_ceil(TILE)];
+    let whole = Clip {
+        x0: 0,
+        y0: 0,
+        x1: width as i64,
+        y1: height as i64,
+    };
+    let mut vertices = Vec::new();
+    for p in primitives {
+        let Primitive::Mesh(mesh) = &p.primitive else {
+            continue;
+        };
+        let Some(clip) = whole.within(p.clip_rect * ppp) else {
+            continue;
+        };
+        let texture = match mesh.texture_id {
+            TextureId::Managed(id) => id,
+            TextureId::User(id) => !id,
+        };
+        let corners = [clip.x0, clip.y0, clip.x1, clip.y1];
+        let place = corners.iter().fold(texture, |h, &c| stir(h, c as u64));
+        vertices.clear();
+        vertices.extend(mesh.vertices.iter().map(|v| {
+            let pair = |a: f32, b: f32| u64::from(a.to_bits()) << 32 | u64::from(b.to_bits());
+            let color = u32::from_le_bytes(v.color.to_array());
+            stir(
+                stir(pair(v.pos.x, v.pos.y), pair(v.uv.x, v.uv.y)),
+                color.into(),
+            )
+        }));
+        for t in mesh.indices.as_chunks::<3>().0 {
+            let t = t.map(|i| i as usize);
+            let [Some(a), Some(b), Some(c)] = t.map(|i| mesh.vertices.get(i)) else {
+                continue;
+            };
+            if [a, b, c].iter().all(|v| v.color == Color32::TRANSPARENT) {
+                continue;
+            }
+            // Every pixel it may touch, and one more around them.
+            let span = |a: f32, b: f32, c: f32, from: i64, to: i64| {
+                let min = (a.min(b).min(c) * ppp).floor() as i64 - 1;
+                let max = (a.max(b).max(c) * ppp).ceil() as i64 + 1;
+                (min.max(from), max.min(to))
+            };
+            let (x0, x1) = span(a.pos.x, b.pos.x, c.pos.x, clip.x0, clip.x1);
+            let (y0, y1) = span(a.pos.y, b.pos.y, c.pos.y, clip.y0, clip.y1);
+            if x0 >= x1 || y0 >= y1 {
+                continue;
+            }
+            let what = t.iter().fold(place, |h, &i| stir(h, vertices[i]));
+            for y in y0 as usize / TILE..=(y1 - 1) as usize / TILE {
+                let row = y * across;
+                for tile in &mut tiles[row + x0 as usize / TILE..=row + (x1 - 1) as usize / TILE] {
+                    *tile = stir(*tile, what);
+                }
+            }
+        }
+    }
+    tiles
+}
+
+/// Where two frames differ: one part for all lines of squares that follow each other.
+fn changed(old: &[u64], new: &[u64], (width, height): (usize, usize)) -> Vec<Clip> {
+    let across = width.div_ceil(TILE).max(1);
+    let mut parts: Vec<Clip> = Vec::new();
+    for (row, (old, new)) in old.chunks(across).zip(new.chunks(across)).enumerate() {
+        let differs = |i: &usize| old[*i] != new[*i];
+        let Some(first) = (0..new.len()).find(differs) else {
+            continue;
+        };
+        let last = (0..new.len()).rfind(differs).unwrap_or(first);
+        let part = Clip {
+            x0: (first * TILE) as i64,
+            y0: (row * TILE) as i64,
+            x1: ((last + 1) * TILE).min(width) as i64,
+            y1: ((row + 1) * TILE).min(height) as i64,
+        };
+        match parts.last_mut() {
+            Some(above) if above.y1 == part.y0 => {
+                above.x0 = above.x0.min(part.x0);
+                above.x1 = above.x1.max(part.x1);
+                above.y1 = part.y1;
+            }
+            _ => parts.push(part),
+        }
+    }
+    parts
 }
 
 fn paint_mesh(target: &mut Target<'_>, clip: Clip, ppp: f32, mesh: &Mesh, texture: &ColorImage) {
@@ -152,12 +303,27 @@ fn triangle(
     let fill = Fill::new(v, texture);
     let area = area as f32;
     let slope = step.map(|s| s as f32 / area);
+    let centre = [x0 * SUB + SUB / 2, y0 * SUB + SUB / 2];
+    let mut next = ends.map(|(a, b)| edge(a, b, centre));
+    let down = ends.map(|(a, b)| (b[0] - a[0]) * SUB);
     for y in y0..y1 {
-        let centre = [x0 * SUB + SUB / 2, y * SUB + SUB / 2];
-        let at = ends.map(|(a, b)| edge(a, b, centre));
+        let at = next;
+        for i in 0..3 {
+            next[i] += down[i];
+        }
         // How far along the row all three edges stay on the inner side.
         let (mut from, mut to) = (0, x1 - x0);
-        for i in 0..3 {
+        if to <= NARROW {
+            // Most triangles are tiny: looking at each pixel takes less than dividing.
+            let inside = |x: i64| (0..3).all(|i| at[i] - bias[i] + step[i] * x >= 0);
+            while from < to && !inside(from) {
+                from += 1;
+            }
+            while from < to && !inside(to - 1) {
+                to -= 1;
+            }
+        }
+        for i in 0..if x1 - x0 <= NARROW { 0 } else { 3 } {
             let value = at[i] - bias[i];
             match step[i] {
                 0 if value < 0 => to = 0,
@@ -286,7 +452,7 @@ mod tests {
             clip_rect: clip,
             primitive: Primitive::Mesh(mesh),
         };
-        painter.paint(&mut target, 1.0, &[p]);
+        painter.paint(&mut target, 1.0, &[p], Color32::BLACK, false);
         pixels
     }
 
@@ -386,5 +552,75 @@ mod tests {
             assert!(row.is_sorted());
             assert!(row[0] & 0xff < 16 && row[W - 1] & 0xff > 239);
         }
+    }
+
+    /// A frame of the test: a still card, a disc that moves and one far below that changes
+    /// its colour now and then.
+    fn scene(ctx: &egui::Context, i: u32) -> (Vec<ClippedPrimitive>, TexturesDelta) {
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let p = ui.painter();
+            let card = Rect::from_min_size(pos2(10.0, 10.0), egui::vec2(180.0, 60.0));
+            p.rect_filled(card, 12.0, Color32::from_rgb(40, 50, 60));
+            let x = 30.0 + 7.3 * i as f32;
+            p.circle_filled(
+                pos2(x, 45.5),
+                12.0,
+                Color32::from_rgba_unmultiplied(255, 100, 0, 180),
+            );
+            let color = if (i / 3).is_multiple_of(2) {
+                Color32::RED
+            } else {
+                Color32::BLUE
+            };
+            p.circle_filled(pos2(150.0, 170.0), 9.0, color);
+        });
+        let delta = std::mem::take(&mut out.textures_delta);
+        (ctx.tessellate(out.shapes, 1.0), delta)
+    }
+
+    #[test]
+    fn drawing_only_what_has_changed_gives_the_same_picture() {
+        const SIDE: usize = 200;
+        let ctx = egui::Context::default();
+        let (mut quick, mut slow) = (Painter::default(), Painter::default());
+        let mut kept = vec![0u32; SIDE * SIDE];
+        for i in 0..20 {
+            let (shapes, delta) = scene(&ctx, i);
+            quick.update(delta.clone());
+            slow.update(delta);
+            let mut whole = vec![0u32; SIDE * SIDE];
+            for (painter, pixels, keep) in [
+                (&mut quick, &mut kept, i > 0),
+                (&mut slow, &mut whole, false),
+            ] {
+                let mut target = Target {
+                    pixels,
+                    width: SIDE,
+                    height: SIDE,
+                };
+                painter.paint(&mut target, 1.0, &shapes, Color32::BLACK, keep);
+            }
+            assert!(kept == whole, "frame {i}");
+        }
+    }
+
+    #[test]
+    fn a_still_picture_is_not_drawn_again() {
+        const SIZE: (usize, usize) = (200, 200);
+        let ctx = egui::Context::default();
+        let frames: Vec<_> = [1, 1, 2, 3]
+            .map(|i| {
+                let (shapes, mut delta) = scene(&ctx, i);
+                delta.clear();
+                tiles(SIZE, 1.0, &shapes)
+            })
+            .into();
+        assert_eq!(changed(&frames[0], &frames[1], SIZE), []);
+        // The disc has moved, the rest is as it was.
+        let parts = changed(&frames[1], &frames[2], SIZE);
+        assert_eq!(parts.len(), 1);
+        assert!(parts[0].y1 <= 64 && parts[0].x1 <= 96, "{parts:?}");
+        // The other one has changed as well.
+        assert_eq!(changed(&frames[2], &frames[3], SIZE).len(), 2);
     }
 }

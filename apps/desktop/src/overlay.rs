@@ -129,20 +129,21 @@ impl Artist {
             (size.x * scale).ceil() as usize,
             (size.y * scale).ceil() as usize,
         );
-        let on = |background: u32| {
-            let mut pixels = vec![background; width * height];
+        let mut on = |background: Color32| {
+            let mut pixels = vec![0; width * height];
             let mut target = Target {
                 pixels: &mut pixels,
                 width,
                 height,
             };
-            self.painter.paint(&mut target, scale, &shapes);
+            self.painter
+                .paint(&mut target, scale, &shapes, background, false);
             pixels
         };
         // The painter knows no transparency of the whole; it shows in how much of the
         // background is left. On black only the picture's own light remains.
-        let mut pixels = on(0);
-        for (p, white) in pixels.iter_mut().zip(on(0x00FF_FFFF)) {
+        let mut pixels = on(Color32::BLACK);
+        for (p, white) in pixels.iter_mut().zip(on(Color32::WHITE)) {
             *p = with_alpha(*p, white);
         }
         Picture {

@@ -287,18 +287,6 @@ fn remove_when_free(file: &std::path::Path) {
     }
 }
 
-/// Up to 0.7.1 the app had no Apple certificate and every version was another program to
-/// macOS: the old permission to see the push-to-talk key only stands in the way of a new one.
-/// From one signed version to the next the permission stays, so this goes away in 0.9.0.
-#[cfg(target_os = "macos")]
-pub fn forget_permission() {
-    let _ = Command::new("/usr/bin/tccutil")
-        .args(["reset", "Accessibility", "kg.novo.teamsay"])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-}
-
 /// Starts the program again; this process has to end.
 #[cfg(target_os = "macos")]
 pub fn restart(args: &[String]) -> std::io::Result<()> {

@@ -485,6 +485,7 @@ impl Driver {
                         epoch: v.stream_epoch,
                         sequence: v.sequence,
                         payload: d.slice(SERVER_HEADER_LEN..),
+                        came: Instant::now(),
                     };
                     // Playout behind or not running: drop, the jitter buffer conceals it.
                     if self.incoming.try_send(voice).is_err() {

@@ -9,7 +9,7 @@ use crate::theme::c;
 use crate::widgets::{Mood, Wave, face, face_of_shape, smooth};
 
 /// How often to draw; slow movements need no more.
-const FRAME: std::time::Duration = std::time::Duration::from_millis(33);
+const FRAME: std::time::Duration = std::time::Duration::from_millis(40);
 /// How long one of the characters talks, in seconds.
 const TURN: f32 = 2.6;
 /// How long the logo hops after a click, in seconds.

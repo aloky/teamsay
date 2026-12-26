@@ -522,9 +522,6 @@ fn main() -> anyhow::Result<()> {
                 let _ = proxy.send_event(UserEvent::Open(Some(link)));
             }
         });
-        if updated {
-            update::forget_permission();
-        }
     }
     update::clean_up();
     if updated {

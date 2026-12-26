@@ -80,7 +80,7 @@ except the logo on the start screen.
   places when somebody comes or goes. Somebody new grows out of nothing.
 - The channels, the chat and the start come from the side with a fade, sheets from below.
 - The logo on the start screen (`src/hero.rs`): its outline flows, it blinks and looks at the pointer,
-  and hops when clicked; the characters around it talk in turn. 30 frames a second, none while the
+  and hops when clicked; the characters around it talk in turn. 25 frames a second, none while the
   window is in the background.
 - The chosen tab changes its colour. Notices come from below, move up for the next one and sink.
 - Fast at first, slower at the end, over after about a third of a second (`src/motion.rs`).

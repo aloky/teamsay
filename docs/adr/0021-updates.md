@@ -16,9 +16,9 @@ The app is one file that people download by hand. Few would do that again for ev
   client with its certificates would add to the size of the app. Only HTTPS, by its full path.
 - **macOS** (since 0.4.0): the same with `TeamSay-macos.dmg`. The app is copied out of the image,
   its signature checked, and `TeamSay.app` replaced as a whole. What `curl` downloads is not marked as
-  coming from the internet, so macOS does not refuse the first start. The app has no Apple certificate,
-  so every version is another program for the permissions: the old one for Accessibility is removed with
-  `tccutil`, and the app asks again.
+  coming from the internet, so macOS does not refuse the first start. Up to 0.7.1 the app had
+  no Apple certificate and lost its permissions with every version; since 0.9.0 the one for Accessibility
+  is no longer reset with `tccutil`.
 
 ## Limits
 - **Signature** (since 0.8.0): the checksums come from the same place as the files, so the list is

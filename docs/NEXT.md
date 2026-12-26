@@ -26,6 +26,7 @@ Work status as of 2026-12-26. P0 is done (see ADR-0008 for measurements); the pl
 16. **The owner updates the server in the app** (ADR-0024).
 17. **Changing the nickname and choosing an avatar** while connected (ADR-0025, ADR-0026).
 18. **Echo cancellation and equal loudness** (ADR-0027).
+19. **Sound that comes back by itself** (ADR-0028), **a delay that follows the network** (ADR-0029).
 
 ## Next
 
@@ -38,6 +39,7 @@ Work status as of 2026-12-26. P0 is done (see ADR-0008 for measurements); the pl
 - The window by hand: moving, resizing at the edges, snapping, several monitors with different scales.
 - Kazakh, Kyrgyz and the other new translations: read by a native speaker.
 - Noise suppression with real microphones and voices: does it cut off quiet people?
+- The voice delay on real Wi-Fi and mobile networks.
 - Echo cancellation with real speakers, equal loudness with real people.
 - The ARM server on a real Raspberry Pi.
 - Server installation with the systemd unit on a clean Linux machine.

@@ -66,3 +66,61 @@ fn open<T>(mut attempt: impl FnMut() -> Result<T, AudioError>) -> Result<T, Audi
     }
     attempt()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::FRAME;
+
+    /// Not a test: what each step costs for one frame of 20 ms, in microseconds. Run it with
+    /// `--release`.
+    #[test]
+    #[ignore = "measures"]
+    fn speed_of_every_step() {
+        const FRAMES: u32 = 1000;
+        let mut x = 0x2545_f491u32;
+        let mut noise = || {
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            (x as f32 / u32::MAX as f32 - 0.5) * 0.2
+        };
+        let sound: Vec<[f32; FRAME]> = (0..FRAMES)
+            .map(|_| std::array::from_fn(|_| noise()))
+            .collect();
+        let time = |name: &str, step: &mut dyn FnMut(&mut [f32; FRAME])| {
+            let mut frames = sound.clone();
+            let start = std::time::Instant::now();
+            frames.iter_mut().for_each(step);
+            println!("{name}: {} us", (start.elapsed() / FRAMES).as_micros());
+        };
+        let mut echo = super::echo::EchoCanceller::default();
+        time("echo", &mut |f| {
+            echo.played(&f.clone());
+            echo.process(f);
+        });
+        let mut quiet = super::echo::EchoCanceller::default();
+        time("echo, nothing played", &mut |f| {
+            quiet.played(&[0.0; FRAME]);
+            quiet.process(f);
+        });
+        let mut denoiser = super::denoise::Denoiser::default();
+        time("noise", &mut |f| {
+            denoiser.process(f);
+        });
+        let mut encoder = super::codec::VoiceEncoder::new(super::codec::DEFAULT_BITRATE).unwrap();
+        let mut packets = Vec::new();
+        time("encode", &mut |f| {
+            packets.push(encoder.encode(f).unwrap().to_vec());
+        });
+        let mut decoder = super::codec::VoiceDecoder::new().unwrap();
+        let mut at = packets.iter();
+        time("decode", &mut |f| {
+            decoder.decode(at.next().unwrap(), f).unwrap();
+        });
+        let mut resampler = super::resample::FrameResampler::new(44_100).unwrap();
+        time("resample", &mut |f| {
+            resampler.input_buffer().fill(0.1);
+            resampler.process(f).unwrap();
+        });
+    }
+}

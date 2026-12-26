@@ -46,6 +46,7 @@ pub async fn run(
                     epoch: v.stream_epoch,
                     sequence: v.sequence,
                     payload: datagram.slice(SERVER_HEADER_LEN..),
+                    came: std::time::Instant::now(),
                 };
                 // Playout thread behind: drop, the jitter buffer conceals it.
                 if incoming.try_send(frame).is_err() {

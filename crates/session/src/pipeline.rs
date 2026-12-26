@@ -158,6 +158,8 @@ pub struct Incoming {
     pub epoch: u16,
     pub sequence: u32,
     pub payload: Bytes,
+    /// When it was received.
+    pub came: Instant,
 }
 
 pub enum Sink {
@@ -316,7 +318,7 @@ pub fn spawn_encoder(
                 let need = resampler.input_needed();
                 let available = capture.slots();
                 if available < need {
-                    std::thread::sleep(Duration::from_millis(2));
+                    std::thread::sleep(rest(need - available, cfg.device_rate));
                     continue;
                 }
                 // More than three frames behind: drop the oldest audio rather than
@@ -431,6 +433,7 @@ pub fn spawn_encoder(
                                 epoch,
                                 sequence,
                                 payload,
+                                came: Instant::now(),
                             }),
                             Err(TrySendError::Full(_))
                         ),
@@ -459,6 +462,42 @@ struct Speaker {
     decoder: VoiceDecoder,
     leveler: Leveler,
     last_heard: Instant,
+}
+
+/// Frames below this may be left out to shorten the delay, dBFS.
+const SILENT_DB: f32 = -50.0;
+
+impl Speaker {
+    /// Decodes the frame for this tick; `false` if there is nothing to play.
+    fn next(
+        &mut self,
+        packet: &mut Vec<u8>,
+        pcm: &mut [f32; FRAME],
+        now: Instant,
+        stats: &Stats,
+    ) -> bool {
+        match self.jitter.pop(packet, now) {
+            Pop::Idle => false,
+            Pop::Frame => self.decoder.decode(packet, pcm).is_ok(),
+            Pop::Fec => {
+                stats.fec.fetch_add(1, Ordering::Relaxed);
+                self.decoder.decode_fec(packet, pcm).is_ok()
+            }
+            Pop::Lost => {
+                stats.plc.fetch_add(1, Ordering::Relaxed);
+                self.decoder.conceal(pcm).is_ok()
+            }
+        }
+    }
+}
+
+/// How long to sleep while `samples` are still to be taken or given by a device. Devices do
+/// that every 10 ms or more often, at a moment not known here: so 10 ms less, and then a
+/// look every 2 ms.
+fn rest(samples: usize, rate: u32) -> Duration {
+    let all = Duration::from_secs_f64(samples as f64 / f64::from(rate.max(1)));
+    all.saturating_sub(Duration::from_millis(10))
+        .clamp(Duration::from_millis(2), Duration::from_millis(20))
 }
 
 /// Pulls received frames into per-sender jitter buffers and, paced by the output
@@ -502,14 +541,16 @@ pub fn spawn_playout(
                         continue;
                     };
                     s.last_heard = Instant::now();
-                    s.jitter.push(frame.epoch, frame.sequence, &frame.payload);
+                    s.jitter
+                        .push(frame.epoch, frame.sequence, &frame.payload, frame.came);
                 }
 
                 let queued = capacity - output.slots();
                 // A slow device, such as a headset at 16 kHz, may take more than 20 ms at once.
                 let at_once = device.callback_frames.load(Ordering::Relaxed) as usize;
-                if queued >= at_once.clamp(device_frame, capacity / 2) {
-                    std::thread::sleep(Duration::from_millis(2));
+                let enough = at_once.clamp(device_frame, capacity / 2);
+                if queued >= enough {
+                    std::thread::sleep(rest(queued - enough, device_rate));
                     continue;
                 }
 
@@ -521,19 +562,15 @@ pub fn spawn_playout(
                     volumes = Arc::clone(&v);
                 }
                 heard.clear();
+                let now = Instant::now();
                 for (&id, s) in speakers.iter_mut() {
-                    let ok = match s.jitter.pop(&mut packet) {
-                        Pop::Idle => continue,
-                        Pop::Frame => s.decoder.decode(&packet, &mut pcm).is_ok(),
-                        Pop::Fec => {
-                            stats.fec.fetch_add(1, Ordering::Relaxed);
-                            s.decoder.decode_fec(&packet, &mut pcm).is_ok()
-                        }
-                        Pop::Lost => {
-                            stats.plc.fetch_add(1, Ordering::Relaxed);
-                            s.decoder.conceal(&mut pcm).is_ok()
-                        }
-                    };
+                    let mut ok = s.next(&mut packet, &mut pcm, now, &stats);
+                    // Nobody hears that a silent one is missing. It has been decoded all the
+                    // same: the next one builds on it.
+                    if ok && s.jitter.can_skip() && level::peak_dbfs(&pcm) < SILENT_DB {
+                        s.jitter.skipped();
+                        ok = s.next(&mut packet, &mut pcm, now, &stats);
+                    }
                     if ok {
                         // As loud as they are, not as they are played.
                         heard.push((id, level::peak_dbfs(&pcm)));
@@ -773,6 +810,15 @@ mod tests {
     fn what_is_played_does_not_come_back_through_the_microphone() {
         let (with, without) = (echo_left(false), echo_left(true));
         assert!(with > -25.0 && without < with - 20.0, "{with} -> {without}");
+    }
+
+    #[test]
+    fn threads_sleep_only_as_long_as_no_device_may_need_them() {
+        let ms = |n| Duration::from_millis(n);
+        assert_eq!(rest(960, 48_000), ms(10));
+        assert_eq!(rest(480, 48_000), ms(2));
+        assert_eq!(rest(0, 48_000), ms(2));
+        assert_eq!(rest(100_000, 48_000), ms(20));
     }
 
     #[test]
