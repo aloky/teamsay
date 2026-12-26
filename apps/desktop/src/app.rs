@@ -1488,7 +1488,6 @@ impl App {
                 face: o.face(u.id),
                 name: u.nickname.clone(),
                 talking: self.speaking(o, u),
-                shouting: crate::widgets::shout(self.voice(o, u)) > 0.5,
                 muted: u.muted || u.server_muted || !o.roles.can(u.role, Permission::Speak),
             })
             .filter(|p| everyone || p.talking)
@@ -1566,7 +1565,7 @@ impl App {
         self.sync_gate();
     }
 
-    /// How loudly somebody talks: 0 is silence, 1 is shouting into the microphone.
+    /// How loudly somebody talks: 0 is silence, 1 is as loud as it gets.
     fn voice(&self, o: &Online, u: &User) -> f32 {
         if !self.speaking(o, u) {
             return 0.0;

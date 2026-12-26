@@ -235,7 +235,7 @@ pub fn link(ui: &mut Ui, text: &str) -> Response {
 /// How a person's character looks right now.
 #[derive(Clone, Copy, Default)]
 pub struct Mood {
-    /// How loudly they talk: 0 is silence, 1 is shouting.
+    /// How loudly they talk: 0 is silence, 1 is the loudest.
     pub voice: f32,
     /// The microphone is off: the eyes are closed.
     pub muted: bool,
@@ -285,9 +285,23 @@ fn hue(face: u32) -> f32 {
 
 /// Outline of a character within a circle of radius `r`. Made of discs and rounded polygons
 /// of one colour, so any of them may overlap.
-fn body(p: &egui::Painter, centre: egui::Pos2, r: f32, shape: u32, color: Color32) {
+fn body(p: &egui::Painter, centre: egui::Pos2, r: f32, shape: u32, color: Color32, wave: Wave) {
+    let fill = |points: Vec<Vec2>| {
+        let points = points.into_iter().map(|v| centre + wave.moved(v) * r);
+        let points = points.collect();
+        p.add(egui::Shape::convex_polygon(points, color, Stroke::NONE));
+    };
     let disc = |x: f32, y: f32, radius: f32| {
-        p.circle_filled(centre + vec2(x, y) * r, radius * r, color);
+        if wave.strength == 0.0 {
+            p.circle_filled(centre + vec2(x, y) * r, radius * r, color);
+            return;
+        }
+        let around = (0..32).map(|i| i as f32 / 32.0 * std::f32::consts::TAU);
+        fill(
+            around
+                .map(|a| vec2(x, y) + Vec2::angled(a) * radius)
+                .collect(),
+        );
     };
     let ring = |count: u32, distance: f32, radius: f32| {
         for i in 0..count {
@@ -307,10 +321,10 @@ fn body(p: &egui::Painter, centre: egui::Pos2, r: f32, shape: u32, color: Color3
             let turn = (out(at(i), at(i + 1)) - from).rem_euclid(std::f32::consts::TAU);
             for k in 0..=8 {
                 let a = from + turn * k as f32 / 8.0;
-                points.push(centre + (at(i) + Vec2::angled(a) * round) * r);
+                points.push(at(i) + Vec2::angled(a) * round);
             }
         }
-        p.add(egui::Shape::convex_polygon(points, color, Stroke::NONE));
+        fill(points);
     };
     match shape {
         // The logo itself.
@@ -319,10 +333,10 @@ fn body(p: &egui::Painter, centre: egui::Pos2, r: f32, shape: u32, color: Color3
                 .map(|i| {
                     let a = i as f32 / 48.0 * std::f32::consts::TAU;
                     let edge = 45.0 + 1.5 * (2.0 * a - 0.4).cos() + 2.2 * (3.0 * a - 1.2).cos();
-                    centre + Vec2::angled(a) * edge / 47.0 * r
+                    Vec2::angled(a) * edge / 47.0
                 })
                 .collect();
-            p.add(egui::Shape::convex_polygon(points, color, Stroke::NONE));
+            fill(points);
         }
         // Square.
         1 => polygon(
@@ -390,63 +404,46 @@ fn body(p: &egui::Painter, centre: egui::Pos2, r: f32, shape: u32, color: Color3
     }
 }
 
-/// How much of a shout is in this loudness.
-pub fn shout(voice: f32) -> f32 {
-    ((voice - 0.86) / 0.1).clamp(0.0, 1.0)
+/// How the outline of somebody who talks flows: never twice the same.
+#[derive(Clone, Copy, Default)]
+struct Wave {
+    time: f32,
+    /// 0: the outline stands still.
+    strength: f32,
 }
 
-/// Light that fades from the middle to nothing at `radius`.
-fn glow(p: &egui::Painter, centre: egui::Pos2, radius: f32, color: Color32, strength: f32) {
-    const AROUND: u32 = 32;
-    const RINGS: [f32; 4] = [0.45, 0.65, 0.85, 1.0];
-    let mut mesh = egui::Mesh::default();
-    mesh.colored_vertex(centre, color.gamma_multiply(strength));
-    for (ring, at) in RINGS.into_iter().enumerate() {
-        // Full up to where a character ends, then ever fainter.
-        let left = 1.0 - (at - RINGS[0]) / (1.0 - RINGS[0]);
-        let color = color.gamma_multiply(strength * left.powf(1.5));
-        let (inner, outer) = (
-            1 + (ring as u32).wrapping_sub(1).wrapping_mul(AROUND),
-            1 + ring as u32 * AROUND,
-        );
-        for i in 0..AROUND {
-            let a = i as f32 / AROUND as f32 * std::f32::consts::TAU;
-            mesh.colored_vertex(centre + Vec2::angled(a) * at * radius, color);
-            let next = (i + 1) % AROUND;
-            if ring == 0 {
-                mesh.add_triangle(0, outer + i, outer + next);
-            } else {
-                mesh.add_triangle(inner + i, outer + i, outer + next);
-                mesh.add_triangle(inner + i, outer + next, inner + next);
-            }
+impl Wave {
+    /// Where a point of the still outline is now; both are seen from the centre.
+    fn moved(self, at: Vec2) -> Vec2 {
+        if self.strength == 0.0 {
+            return at;
         }
+        let (a, t) = (at.angle(), self.time);
+        let edge = 0.050 * (2.0 * a + 2.3 * t).sin()
+            + 0.045 * (3.0 * a - 3.1 * t).sin()
+            + 0.012 * (5.0 * a + 4.3 * t).sin();
+        at * (1.0 + self.strength * edge)
     }
-    p.add(mesh);
 }
 
 /// A person as the logo's character: outline and colour are of their own.
 pub fn face(p: &egui::Painter, centre: egui::Pos2, d: f32, user: u32, mood: Mood) {
     let loud = mood.voice;
-    let light = c::ACCENT.lerp_to_gamma(c::SHOUT, shout(loud));
-    if loud > 0.0 {
-        glow(
-            p,
-            centre,
-            d * (0.56 + 0.4 * loud),
-            light,
-            0.55 + 0.45 * loud,
-        );
-    }
-    // It swells a little with the voice.
-    let d = d * (1.0 + 0.07 * loud);
-    let user = mood.face.unwrap_or(user);
-    let shape = shape_of(user);
-    body(p, centre, d * 0.5, shape, backdrop(user));
+    let own = mood.face.unwrap_or(user);
+    let shape = shape_of(own);
+    // The outline of somebody who talks is green, flows and grows with the voice.
+    let talks = (loud / 0.15).min(1.0);
+    let wave = Wave {
+        // Everybody's flows in its own way.
+        time: crate::motion::flow(p.ctx()) + (user % 97) as f32,
+        strength: talks * (0.6 + 0.4 * loud),
+    };
+    let color = backdrop(own).lerp_to_gamma(c::GREEN, talks);
+    body(p, centre, d * (0.5 + 0.17 * loud), shape, color, wave);
+    // The rest swells only a little.
+    let d = d * (1.0 + 0.05 * loud);
     let front = centre + vec2(-d * 0.01, d * 0.01);
-    body(p, front, d * 0.34, shape, c::BG);
-    if loud > 0.0 {
-        glow(p, front, d * (0.12 + 0.16 * loud), light, 0.3 + 0.6 * loud);
-    }
+    body(p, front, d * 0.34, shape, c::BG, Wave::default());
     for side in [-1.0, 1.0] {
         // Tilted by 6°, as in the logo.
         let eye = front + vec2(side * d * 0.09, side * d * 0.009);
@@ -465,22 +462,21 @@ pub fn face(p: &egui::Painter, centre: egui::Pos2, d: f32, user: u32, mood: Mood
 
 /// [`face`] as a part of a line. Another one of the same user takes its place smoothly.
 pub fn avatar(ui: &mut Ui, user: u32, d: f32, mood: Mood) {
-    // With room for the light around someone who talks.
+    // With room for the outline of someone who talks.
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(d + 12.0), Sense::hover());
     let id = Id::unique(("avatar", user, d as u32));
     let (now, size) = changing(ui.ctx(), id, mood.face.unwrap_or(user));
-    let (loud, shake) = voice(ui.ctx(), id.with("voice"), mood.voice);
+    let loud = voice(ui.ctx(), id.with("voice"), mood.voice);
     let mood = Mood {
         face: Some(now),
         voice: loud,
         ..mood
     };
-    let centre = rect.center() + shake * d;
-    face(ui.painter(), centre, d * size, user, mood);
+    face(ui.painter(), rect.center(), d * size, user, mood);
 }
 
 /// Height of a [`person`].
-const PERSON_HEIGHT: f32 = 74.0;
+const PERSON_HEIGHT: f32 = 80.0;
 
 /// A person in the room: the character, the name below and signs on the corners (below: the
 /// sound, above: the role).
@@ -501,7 +497,7 @@ pub fn person(
         let fill = if held { c::CONTROL } else { c::RAISED };
         ui.painter().rect_filled(rect, size::ROW_RADIUS, fill);
     }
-    let centre = egui::pos2(rect.center().x, rect.top() + 28.0);
+    let centre = egui::pos2(rect.center().x, rect.top() + 32.0);
     let p = ui.painter();
     if let Some(faces) = faces {
         faces.put(user, mood, centre, if held { D * 0.9 } else { D }, false);
@@ -520,7 +516,7 @@ pub fn person(
     let mut job = egui::text::LayoutJob::simple_singleline(name.to_owned(), font, color);
     job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width() - 4.0);
     let galley = p.layout_job(job);
-    let at = egui::pos2(rect.center().x - galley.size().x / 2.0, rect.top() + 54.0);
+    let at = egui::pos2(rect.center().x - galley.size().x / 2.0, rect.top() + 60.0);
     p.galley(at, galley, color);
     clickable(resp)
 }

@@ -57,8 +57,6 @@ pub mod c {
     pub const ORANGE: Color32 = hex(0xF8BD14);
     pub const ORANGE_CIRCLE: Color32 = hex(0x453813);
     pub const RED: Color32 = hex(0xFF5A59);
-    /// Around somebody who shouts.
-    pub const SHOUT: Color32 = hex(0xFF1F1F);
     pub const RED_TINT: Color32 = hex(0x331718);
     pub const RED_CIRCLE: Color32 = hex(0x471D1E);
     pub const GREY: Color32 = hex(0x99A0AD);
