@@ -132,10 +132,19 @@ details p{color:var(--dim);padding-bottom:12px;max-width:68ch}
 .final .button:hover{background:#363535;border-color:#363535}.final .button.ghost:hover{background:#fff3ea;border-color:#fff3ea}
 footer{display:flex;flex-wrap:wrap;justify-content:center;gap:10px 32px;padding:52px 0;color:var(--dim)}
 footer a{color:var(--dim);text-decoration:none}
+.legal{flex-basis:100%;margin:18px 0 0;text-align:center;font-size:.88rem;line-height:1.8}
+.legal a{text-decoration:underline}
+.github{display:inline-flex;align-items:center;gap:8px;white-space:nowrap}
+.github .os{margin:0}
+.stars{display:inline-flex;align-items:center;gap:5px;margin-left:4px;padding-left:12px;line-height:1.2;border-left:1px solid #55555b;font-variant-numeric:tabular-nums}
+.stars svg{width:15px;height:15px;fill:var(--accent2)}
+.heart{color:var(--accent)}
 
 @media (max-width:1240px){.hero .doodle{display:none}}
 @media (max-width:900px){nav{display:none}.three,.cards,.two{grid-template-columns:1fr}.three{gap:52px}.perks{grid-template-columns:1fr 1fr}.flip .mock{order:0;margin:28px 0 0}}
-@media (max-width:560px){.bar .ghost{display:none}.hero .button,.final .button{width:100%}.stage{border-radius:24px;padding-top:28px}.phones img{flex-basis:260px;margin-top:0!important}.phones img:not(:nth-child(2)){display:none}.perks li{font-size:1.05rem}.perks svg{width:60px;height:60px;padding:10px;margin-bottom:12px}.mock{height:290px}.win{left:4%;padding:16px 8px}.keys{transform:scale(.82)}.tabs{width:auto}.tabs button{flex:1;padding-inline:10px}}
+@media (max-width:560px){.github .name{display:none}.bar{gap:10px}.bar .button{padding-inline:15px}.hero .button,.final .button{width:100%}.stage{border-radius:24px;padding-top:28px}.phones img{flex-basis:260px;margin-top:0!important}.phones img:not(:nth-child(2)){display:none}.perks li{font-size:1.05rem}.perks svg{width:60px;height:60px;padding:10px;margin-bottom:12px}.mock{height:290px}.win{left:4%;padding:16px 8px}.keys{transform:scale(.82)}.tabs{width:auto}.tabs button{flex:1;padding-inline:10px}}
+@media (max-width:430px){.stars{display:none}}
+@media (max-width:350px){.bar .github{display:none}}
 @media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}.button{transition:none}}
 .final :focus-visible{outline-color:#0e0e0e}
 .or{margin:26px 0 12px;color:var(--dim)}
