@@ -18,8 +18,9 @@ use crate::motion::{Faces, entering};
 use crate::reel::Reel;
 use crate::theme::{c, regular, semibold, size};
 use crate::widgets::{
-    self, Answer, Mood, Tone, avatar, enter_pressed, field, menu_row, primary_button, question,
-    round_button, row, secondary, secondary_button, sheet, title,
+    self, Answer, Head, Mood, Tone, avatar, caption, enter_pressed, field, group, hint, inset,
+    menu_row, page_row, primary_button, question, round_button, row, secondary, secondary_button,
+    sheet, title, value_row,
 };
 
 const HEADER_BUTTON: f32 = 34.0;
@@ -873,67 +874,127 @@ impl App {
         let chosen = act.len();
         let dismissed = match (&s, online) {
             (Sheet::Main, Some(o)) => {
-                sheet(ui, "main", &o.server_name, |ui| {
-                    self.server_menu(ui, o, act)
-                })
-                .1
+                let head = Head::colored(icon::HARD_DRIVES, c::ACCENT, &o.server_name);
+                let head = head.note(&*o.address);
+                sheet(ui, "main", &head, |ui| self.server_menu(ui, o, act)).1
             }
             (Sheet::Manage, Some(o)) => {
                 let heading = tr("Manage the server", "Управление сервером");
-                sheet(ui, "manage", heading, |ui| Self::manage_menu(ui, o, act)).1
+                let head = Head::colored(icon::WRENCH, c::ACCENT, heading).note(&*o.server_name);
+                sheet(ui, "manage", &head, |ui| Self::manage_menu(ui, o, act)).1
             }
-            (Sheet::Own, _) => sheet(ui, "own", own_heading(), |ui| self.own_menu(ui, act)).1,
+            (Sheet::Own, _) => {
+                let head = match online.and_then(|o| Some((o, o.users.get(&o.me)?))) {
+                    Some((o, me)) => Head::person(me.id, self.mood(o, me), own_heading()),
+                    None => {
+                        let face = self.cfg.face;
+                        let mood = Mood {
+                            face,
+                            ..Mood::default()
+                        };
+                        Head::person(0, mood, own_heading())
+                    }
+                };
+                let head = head.note(&*self.cfg.nickname);
+                sheet(ui, "own", &head, |ui| self.own_menu(ui, act)).1
+            }
             (Sheet::Key, _) => {
-                let heading = tr("My key", "Мой ключ");
-                sheet(ui, "my-key", heading, |ui| Self::key_menu(ui, act)).1
+                let head = Head::new(icon::KEY, tr("My key", "Мой ключ"));
+                sheet(ui, "my-key", &head, |ui| Self::key_menu(ui, act)).1
             }
             (Sheet::Saved(address), _) => {
                 let b = self.cfg.bookmarks.iter().find(|b| b.address == *address);
-                sheet(ui, "saved", b.map_or("", |b| &b.name), |ui| {
-                    if let Some(b) = b
-                        && menu_row(ui, icon::SIGN_IN, tr("Connect", "Подключиться"), false)
-                            .clicked()
-                    {
-                        act.push(Action::Connect(b.clone()));
+                let name = b.map_or("", |b| &b.name);
+                let head = Head::colored(icon::HARD_DRIVES, c::ACCENT, name);
+                let head = head.note(if name == address { "" } else { address });
+                sheet(ui, "saved", &head, |ui| {
+                    if let Some(b) = b {
+                        let connect = tr("Connect", "Подключиться");
+                        if widgets::main_button(ui, icon::SIGN_IN, connect).clicked() {
+                            act.push(Action::Connect(b.clone()));
+                        }
+                        ui.add_space(10.0);
                     }
-                    if menu_row(ui, icon::TRASH, tr("Remove", "Удалить"), true).clicked() {
-                        act.push(Action::Forget(address.clone()));
-                    }
+                    group(ui, |ui| {
+                        if menu_row(ui, icon::TRASH, tr("Remove", "Удалить"), true).clicked()
+                        {
+                            act.push(Action::Forget(address.clone()));
+                        }
+                    });
                 })
                 .1
             }
             (Sheet::Channel(id), Some(o)) => {
-                sheet(ui, "channel", o.channel_name(*id), |ui| {
-                    channel_menu(ui, o, *id, act);
-                    // People in the other rooms are reached from here.
-                    for u in o.users.values().filter(|u| u.channel == *id) {
-                        let r = row(ui, size::ROW_HEIGHT, |ui| {
-                            avatar(ui, u.id, 26.0, self.mood(o, u));
-                            let name = RichText::new(&u.nickname).font(regular(15.0));
-                            ui.add(egui::Label::new(name).truncate());
-                        });
-                        if r.clicked() {
-                            act.push(Action::Open(Sheet::User(u.id)));
+                let glyph = o.channels.iter().find(|c| c.id == *id);
+                let glyph = glyph.map_or(icon::SPEAKER_HIGH, |c| channel_icon(c.settings.icon));
+                let mut head = Head::colored(glyph, c::ACCENT, o.channel_name(*id));
+                if o.my_channel() == *id {
+                    head = head.note(tr("You are in this channel", "Вы в этом канале"));
+                }
+                sheet(ui, "channel", &head, |ui| {
+                    if o.my_channel() != *id {
+                        let join = tr("Join channel", "Перейти в канал");
+                        if widgets::main_button(ui, icon::SIGN_IN, join).clicked() {
+                            act.push(Action::Join(*id));
                         }
+                        ui.add_space(10.0);
                     }
+                    // People in the other rooms are reached from here.
+                    group(ui, |ui| {
+                        for u in o.users.values().filter(|u| u.channel == *id) {
+                            widgets::divide(ui);
+                            let r = row(ui, 48.0, |ui| {
+                                avatar(ui, u.id, 28.0, self.mood(o, u));
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    ui.add_space(6.0);
+                                    if let Some((glyph, color)) = role_icon(&o.roles, u.role) {
+                                        ui.label(widgets::glyph(glyph, 16.0, color));
+                                    }
+                                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                                        let name = RichText::new(&u.nickname).font(regular(15.0));
+                                        ui.add(egui::Label::new(name).truncate());
+                                    });
+                                });
+                            });
+                            if r.clicked() {
+                                act.push(Action::Open(Sheet::User(u.id)));
+                            }
+                        }
+                    });
+                    channel_menu(ui, o, *id, act);
                 })
                 .1
             }
             (Sheet::GiveRole(id), Some(o)) => match o.users.get(id) {
-                Some(u) => sheet(ui, "give-role", &u.nickname, |ui| give_role(ui, o, u, act)).1,
+                Some(u) => {
+                    let head = Head::person(u.id, self.mood(o, u), &u.nickname);
+                    let head = head.note(role_name(&o.roles, u.role));
+                    sheet(ui, "give-role", &head, |ui| give_role(ui, o, u, act)).1
+                }
                 None => true,
             },
             (Sheet::Roles, Some(o)) => {
-                sheet(ui, "roles", tr("Roles", "Роли"), |ui| roles(ui, o, act)).1
+                let head = Head::new(icon::SHIELD_STAR, tr("Roles", "Роли"));
+                sheet(ui, "roles", &head, |ui| roles(ui, o, act)).1
             }
             (Sheet::Role(id), Some(o)) => {
-                sheet(ui, "role", role_name(&o.roles, *id), |ui| {
-                    role_menu(ui, o, *id, act);
-                })
-                .1
+                let (glyph, color) = role_sign(&o.roles, *id);
+                let mut head = Head::colored(glyph, color, role_name(&o.roles, *id));
+                if *id == o.roles.default {
+                    head = head.note(tr("Newcomers get this role.", "Эту роль получают новички."));
+                }
+                sheet(ui, "role", &head, |ui| role_menu(ui, o, *id, act)).1
             }
             (Sheet::User(id), Some(o)) => match o.users.get(id) {
-                Some(u) => sheet(ui, "user", &u.nickname, |ui| self.user_menu(ui, o, u, act)).1,
+                Some(u) => {
+                    let head = Head::person(u.id, self.mood(o, u), &u.nickname).middle();
+                    let head = if u.id == o.me {
+                        head.note(tr("This is you", "Это вы"))
+                    } else {
+                        head
+                    };
+                    sheet(ui, "user", &head, |ui| self.user_menu(ui, o, u, act)).1
+                }
                 None => true,
             },
             (_, None) => true,
@@ -946,125 +1007,172 @@ impl App {
     /// Everything about the server one is connected to.
     fn server_menu(&self, ui: &mut Ui, o: &Online, act: &mut Vec<Action>) {
         ui.spacing_mut().item_spacing.y = 0.0;
-        self.server_update_row(ui, act);
+        group(ui, |ui| self.server_update_row(ui, act));
         let s = o.link.conn().stats();
         let loss = if s.path.sent_packets > 0 {
             s.path.lost_packets as f64 * 100.0 / s.path.sent_packets as f64
         } else {
             0.0
         };
-        let loss = format!("{loss:.1}");
-        ui.label(secondary(&tf!(
-            "{} · loss {loss}%",
-            "{} · потери {loss} %",
-            o.address; loss)));
-        ui.add_space(6.0);
+        let ping = o.link.conn().rtt().as_millis();
+        let good = |good: bool, bad: bool| match (good, bad) {
+            (true, _) => c::GREEN,
+            (_, true) => c::RED,
+            _ => c::ORANGE,
+        };
+        widgets::numbers(
+            ui,
+            &[
+                (o.users.len().to_string(), tr("Online", "В сети"), c::TEXT),
+                (
+                    ping.to_string(),
+                    tr("Ping, ms", "Пинг, мс"),
+                    good(ping < 80, ping > 200),
+                ),
+                (
+                    format!("{loss:.1}"),
+                    tr("Loss, %", "Потери, %"),
+                    good(loss < 1.0, loss > 5.0),
+                ),
+            ],
+        );
         let invite = tr("Invite friends", "Пригласить друзей");
-        if menu_row(ui, icon::USER_PLUS, invite, false).clicked() {
+        if widgets::main_button(ui, icon::USER_PLUS, invite).clicked() {
             act.push(Action::CopyInvite);
         }
-        if manages(o) {
-            let manage = tr("Manage the server…", "Управление сервером…");
-            if menu_row(ui, icon::HARD_DRIVES, manage, false).clicked() {
-                act.push(Action::Open(Sheet::Manage));
+        ui.add_space(12.0);
+        group(ui, |ui| {
+            if manages(o) {
+                let manage = tr("Manage the server…", "Управление сервером…");
+                if menu_row(ui, icon::HARD_DRIVES, manage, false).clicked() {
+                    act.push(Action::Open(Sheet::Manage));
+                }
             }
-        }
-        if o.reconnecting.is_none()
-            && o.role() != RoleId::OWNER
-            && menu_row(
-                ui,
-                icon::CROWN_SIMPLE,
-                tr("Become owner…", "Стать владельцем…"),
-                false,
-            )
-            .clicked()
-        {
-            act.push(Action::OpenAdmin(AdminDialog::Claim {
-                token: String::new(),
-            }));
-        }
-        let leave = tr("Disconnect from the server", "Отключиться от сервера");
-        if menu_row(ui, icon::SIGN_OUT, leave, false).clicked() {
-            act.push(Action::Disconnect);
-        }
+            if o.reconnecting.is_none() && o.role() != RoleId::OWNER {
+                let owner = tr("Become owner…", "Стать владельцем…");
+                if menu_row(ui, icon::CROWN_SIMPLE, owner, false).clicked() {
+                    act.push(Action::OpenAdmin(AdminDialog::Claim {
+                        token: String::new(),
+                    }));
+                }
+            }
+        });
+        group(ui, |ui| {
+            let leave = tr("Disconnect from the server", "Отключиться от сервера");
+            if menu_row(ui, icon::SIGN_OUT, leave, false).clicked() {
+                act.push(Action::Disconnect);
+            }
+        });
     }
 
     /// For those who may: channels, roles, bans.
     fn manage_menu(ui: &mut Ui, o: &Online, act: &mut Vec<Action>) {
         ui.spacing_mut().item_spacing.y = 0.0;
-        if o.can(Permission::ChannelEdit)
-            && menu_row(
-                ui,
-                icon::PLUS,
-                tr("Create channel…", "Создать канал…"),
-                false,
-            )
-            .clicked()
-        {
-            act.push(Action::OpenAdmin(AdminDialog::Channel {
-                id: None,
-                settings: ChannelSettings::default(),
-                lock: Lock::default(),
-            }));
-        }
-        if o.can(Permission::ServerEdit)
-            && menu_row(
-                ui,
-                icon::LOCK_SIMPLE,
-                tr("Server password…", "Пароль сервера…"),
-                false,
-            )
-            .clicked()
-        {
-            act.push(Action::OpenAdmin(AdminDialog::ServerPassword(Lock::new(
-                o.locked,
-            ))));
-        }
-        if o.can(Permission::RoleAssign)
-            && menu_row(ui, icon::SHIELD_STAR, tr("Roles…", "Роли…"), false).clicked()
-        {
-            act.push(Action::Open(Sheet::Roles));
-        }
-        if o.can(Permission::UserBan)
-            && menu_row(ui, icon::PROHIBIT, tr("Bans…", "Баны…"), false).clicked()
-        {
-            act.push(Action::OpenBans);
-        }
-        if o.can(Permission::AuditRead)
-            && menu_row(ui, icon::CLIPBOARD_TEXT, tr("Audit log…", "Журнал…"), false).clicked()
-        {
-            act.push(Action::OpenAudit);
-        }
+        group(ui, |ui| {
+            if o.can(Permission::ChannelEdit)
+                && menu_row(
+                    ui,
+                    icon::PLUS,
+                    tr("Create channel…", "Создать канал…"),
+                    false,
+                )
+                .clicked()
+            {
+                act.push(Action::OpenAdmin(AdminDialog::Channel {
+                    id: None,
+                    settings: ChannelSettings::default(),
+                    lock: Lock::default(),
+                }));
+            }
+            if o.can(Permission::ServerEdit)
+                && menu_row(
+                    ui,
+                    icon::LOCK_SIMPLE,
+                    tr("Server password…", "Пароль сервера…"),
+                    false,
+                )
+                .clicked()
+            {
+                act.push(Action::OpenAdmin(AdminDialog::ServerPassword(Lock::new(
+                    o.locked,
+                ))));
+            }
+            if o.can(Permission::RoleAssign)
+                && value_row(
+                    ui,
+                    icon::SHIELD_STAR,
+                    tr("Roles…", "Роли…"),
+                    &o.roles.list.len().to_string(),
+                    false,
+                )
+                .clicked()
+            {
+                act.push(Action::Open(Sheet::Roles));
+            }
+        });
+        group(ui, |ui| {
+            if o.can(Permission::UserBan)
+                && menu_row(ui, icon::PROHIBIT, tr("Bans…", "Баны…"), false).clicked()
+            {
+                act.push(Action::OpenBans);
+            }
+            if o.can(Permission::AuditRead)
+                && menu_row(ui, icon::CLIPBOARD_TEXT, tr("Audit log…", "Журнал…"), false).clicked()
+            {
+                act.push(Action::OpenAudit);
+            }
+        });
     }
 
     /// Everything about the user and this app; the same on every server.
     fn own_menu(&self, ui: &mut Ui, act: &mut Vec<Action>) {
         ui.spacing_mut().item_spacing.y = 0.0;
-        self.update_row(ui, act);
+        group(ui, |ui| self.update_row(ui, act));
+        let microphone = match &*self.cfg.input {
+            "" => tr("Default", "По умолчанию"),
+            name => name,
+        };
         let pages = [
-            (icon::USER, profile_heading(), SettingsPage::Profile),
+            (
+                icon::USER,
+                profile_heading(),
+                &*self.cfg.nickname,
+                SettingsPage::Profile,
+            ),
             (
                 icon::MICROPHONE,
                 tr("Microphone and sound", "Микрофон и звук"),
+                microphone,
                 SettingsPage::Voice,
             ),
-            (icon::WRENCH, app_heading(), SettingsPage::App),
+            (
+                icon::WRENCH,
+                app_heading(),
+                self.cfg.language.name(),
+                SettingsPage::App,
+            ),
         ];
-        for (glyph, text, page) in pages {
-            if menu_row(ui, glyph, text, false).clicked() {
-                act.push(Action::OpenSettings(page));
+        group(ui, |ui| {
+            for (glyph, text, value, page) in pages {
+                if page_row(ui, glyph, text, value).clicked() {
+                    act.push(Action::OpenSettings(page));
+                }
             }
-        }
-        if menu_row(ui, icon::KEY, tr("My key…", "Мой ключ…"), false).clicked() {
-            act.push(Action::Open(Sheet::Key));
-        }
-        let quit = tr("Quit TeamSay", "Закрыть TeamSay");
-        if menu_row(ui, icon::POWER, quit, false).clicked() {
-            act.push(Action::Quit);
-        }
-        ui.add_space(6.0);
-        let version = env!("CARGO_PKG_VERSION");
-        ui.label(secondary(&format!("TeamSay {version} · © 2026 novo.kg")));
+            if menu_row(ui, icon::KEY, tr("My key…", "Мой ключ…"), false).clicked() {
+                act.push(Action::Open(Sheet::Key));
+            }
+        });
+        group(ui, |ui| {
+            let quit = tr("Quit TeamSay", "Закрыть TeamSay");
+            if menu_row(ui, icon::POWER, quit, false).clicked() {
+                act.push(Action::Quit);
+            }
+        });
+        ui.vertical_centered(|ui| {
+            let version = env!("CARGO_PKG_VERSION");
+            let text = format!("TeamSay {version} · © 2026 novo.kg");
+            ui.label(secondary(&text).font(regular(12.0)));
+        });
     }
 
     /// Asked once: closing the window and quitting are not the same.
@@ -1073,21 +1181,28 @@ impl App {
             return;
         }
         let heading = tr("Keep TeamSay running?", "Оставить TeamSay работать?");
-        let (chosen, gone) = sheet(ui, "closing", heading, |ui| {
-            ui.label(
+        let (chosen, gone) = sheet(
+            ui,
+            "closing",
+            &Head::colored(icon::POWER, c::ACCENT, heading).middle(),
+            |ui| {
+                words(ui, |ui| {
+                    ui.label(
                 RichText::new(tr(
                     "Its icon stays next to the clock. While you are connected, you hear the others and they hear you. This can be changed in the app settings.",
                     "Значок останется возле часов. Пока вы подключены, вы слышите других, и вас слышат. Это можно изменить в настройках приложения.",
                 ))
                 .font(regular(14.0))
-                .color(c::TEXT),
-            );
-            ui.add_space(12.0);
-            let stay = primary_button(ui, tr("Keep running", "Оставить")).clicked();
-            let quit = tr("Quit TeamSay", "Закрыть TeamSay");
-            let quit = secondary_button(ui, quit).clicked();
-            (stay || quit).then_some(stay)
-        });
+                .color(c::TEXT_SECONDARY),
+            )
+                });
+                ui.add_space(12.0);
+                let stay = primary_button(ui, tr("Keep running", "Оставить")).clicked();
+                let quit = tr("Quit TeamSay", "Закрыть TeamSay");
+                let quit = secondary_button(ui, quit).clicked();
+                (stay || quit).then_some(stay)
+            },
+        );
         if let Some(stay) = chosen {
             self.cfg.close_to_tray = stay;
             self.cfg.close_asked = true;
@@ -1100,40 +1215,38 @@ impl App {
     }
 
     fn user_menu(&self, ui: &mut Ui, o: &Online, u: &User, act: &mut Vec<Action>) {
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            avatar(ui, u.id, 44.0, self.mood(o, u));
-            ui.add_space(4.0);
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 2.0;
-                ui.add_space(4.0);
-                if u.id == o.me {
-                    ui.label(secondary(tr("This is you", "Это вы")));
-                }
-                let mut about = format!(
-                    "{} · {}",
-                    role_name(&o.roles, u.role),
-                    o.channel_name(u.channel)
-                );
-                if u.server_muted {
-                    about += tr(" · muted by a moderator", " · заглушён модератором");
-                } else if u.muted {
-                    about += tr(" · microphone off", " · микрофон выключен");
-                }
-                if u.deafened {
-                    about += tr(" · sound off", " · звук выключен");
-                }
-                ui.add(egui::Label::new(secondary(&about)).wrap());
-            });
-        });
-        ui.add_space(4.0);
-        if u.id != o.me {
-            self.volume_slider(ui, o, u, act);
-        }
         ui.spacing_mut().item_spacing.y = 0.0;
-        if u.id == o.me && menu_row(ui, icon::PENCIL_SIMPLE, profile_heading(), false).clicked() {
-            act.push(Action::OpenSettings(SettingsPage::Profile));
+        let (glyph, color) = role_sign(&o.roles, u.role);
+        let place = o.channels.iter().find(|c| c.id == u.channel);
+        let place = place.map_or(icon::SPEAKER_HIGH, |c| channel_icon(c.settings.icon));
+        let mut facts = vec![
+            (glyph, role_name(&o.roles, u.role), color),
+            (place, o.channel_name(u.channel), c::GREY),
+        ];
+        // The same texts follow others in a line elsewhere.
+        let alone = |text: &'static str| text.trim_start_matches(" · ");
+        if u.server_muted {
+            let text = tr(" · muted by a moderator", " · заглушён модератором");
+            facts.push((icon::PROHIBIT, alone(text), c::RED));
+        } else if u.muted {
+            let text = tr(" · microphone off", " · микрофон выключен");
+            facts.push((icon::MICROPHONE_SLASH, alone(text), c::RED));
         }
+        if u.deafened {
+            let text = tr(" · sound off", " · звук выключен");
+            facts.push((icon::SPEAKER_SLASH, alone(text), c::RED));
+        }
+        widgets::chips(ui, &facts);
+        ui.add_space(8.0);
+        group(ui, |ui| {
+            if u.id == o.me {
+                if page_row(ui, icon::PENCIL_SIMPLE, profile_heading(), "").clicked() {
+                    act.push(Action::OpenSettings(SettingsPage::Profile));
+                }
+            } else {
+                inset(ui, |ui| self.volume_slider(ui, o, u, act));
+            }
+        });
         user_menu(ui, o, u, act);
     }
 
@@ -1212,7 +1325,32 @@ impl App {
                 | AdminDialog::Kick { .. }
                 | AdminDialog::Ban { .. }
         );
-        let ((), mut chosen) = question(ui, "admin", heading, (button, danger), |ui| match d {
+        let (glyph, color) = match &*d {
+            AdminDialog::Channel { settings, .. } => (channel_icon(settings.icon), c::ACCENT),
+            AdminDialog::ServerPassword(_)
+            | AdminDialog::Connect { .. }
+            | AdminDialog::Enter { .. } => (icon::LOCK_SIMPLE, c::BLUE),
+            AdminDialog::Delete { .. } | AdminDialog::DeleteRole { .. } => (icon::TRASH, c::RED),
+            AdminDialog::Claim { .. } | AdminDialog::Transfer { .. } => {
+                (icon::CROWN_SIMPLE, c::YELLOW)
+            }
+            AdminDialog::Kick { .. } => (icon::USER_MINUS, c::RED),
+            AdminDialog::Ban { .. } => (icon::PROHIBIT, c::RED),
+            AdminDialog::Role { settings, .. } => {
+                let color = usize::from(settings.color) % c::ROLES.len();
+                (icon::SHIELD, c::ROLES[color])
+            }
+            AdminDialog::UpdateServer => (icon::DOWNLOAD_SIMPLE, c::ACCENT),
+        };
+        let head = Head::colored(glyph, color, heading);
+        let head = match &*d {
+            // Much to fill in.
+            AdminDialog::Channel { .. } | AdminDialog::Role { .. } => head,
+            AdminDialog::Enter { name, .. } => head.note(&**name).middle(),
+            AdminDialog::Connect { bookmark, .. } => head.note(&*bookmark.address).middle(),
+            _ => head.middle(),
+        };
+        let ((), mut chosen) = question(ui, "admin", &head, (button, danger), |ui| match d {
             AdminDialog::Channel { settings, lock, .. } => {
                 channel_form(ui, settings, lock, roles);
             }
@@ -1220,20 +1358,18 @@ impl App {
                 settings, exact, ..
             } => role_form(ui, settings, exact, mine),
             AdminDialog::DeleteRole { name, .. } => {
-                ui.label(tf!(
+                words(ui, |ui| {
+                    ui.label(secondary(&tf!(
                     "Delete role “{name}”? Its people get the role of newcomers.",
-                    "Удалить роль «{name}»? Её участники получат роль новичков."; name));
+                    "Удалить роль «{name}»? Её участники получат роль новичков."; name)))
+                });
             }
-            AdminDialog::Enter { name, password, .. } => {
-                ui.label(secondary(name));
+            AdminDialog::Enter { password, .. } => {
                 password_field(ui, password);
             }
             AdminDialog::Connect {
-                bookmark,
-                password,
-                wrong,
+                password, wrong, ..
             } => {
-                ui.label(secondary(&bookmark.address));
                 password_field(ui, password);
                 if *wrong {
                     ui.add_space(4.0);
@@ -1242,16 +1378,23 @@ impl App {
                 }
             }
             AdminDialog::ServerPassword(lock) => {
-                lock_form(ui, lock, tr("Password to connect", "Подключение по паролю"));
-                ui.label(secondary(tr(
-                    "Asked once from each person, until it changes. Those online now are not asked.",
-                    "Каждый вводит его один раз, пока пароль не сменится. Тех, кто сейчас в сети, не спросят.",
-                )));
+                group(ui, |ui| {
+                    lock_form(ui, lock, tr("Password to connect", "Подключение по паролю"));
+                });
+                hint(
+                    ui,
+                    tr(
+                        "Asked once from each person, until it changes. Those online now are not asked.",
+                        "Каждый вводит его один раз, пока пароль не сменится. Тех, кто сейчас в сети, не спросят.",
+                    ),
+                );
             }
             AdminDialog::Delete { name, .. } => {
-                ui.label(tf!(
+                words(ui, |ui| {
+                    ui.label(secondary(&tf!(
                     "Delete channel “{name}”? Its people move to the first channel.",
-                    "Удалить канал «{name}»? Его участники перейдут в первый канал."; name));
+                    "Удалить канал «{name}»? Его участники перейдут в первый канал."; name)))
+                });
             }
             AdminDialog::Claim { token } => {
                 field(
@@ -1266,9 +1409,11 @@ impl App {
                     ));
             }
             AdminDialog::Kick { name, reason, .. } => {
-                ui.label(tf!(
+                words(ui, |ui| {
+                    ui.label(secondary(&tf!(
                     "“{name}” will be able to connect again.",
-                    "«{name}» сможет подключиться снова."; name));
+                    "«{name}» сможет подключиться снова."; name)))
+                });
                 ui.add_space(6.0);
                 field(
                     ui,
@@ -1283,11 +1428,14 @@ impl App {
                 minutes,
                 ..
             } => {
-                ui.label(tf!(
+                words(ui, |ui| {
+                    ui.label(secondary(&tf!(
                     "“{name}” will not be able to connect.",
-                    "«{name}» не сможет подключиться."; name));
+                    "«{name}» не сможет подключиться."; name)))
+                });
                 ui.add_space(6.0);
-                ui.label(secondary(tr("Duration", "Срок")));
+                ui.add_space(4.0);
+                caption(ui, tr("Duration", "Срок"));
                 ui.horizontal_wrapped(|ui| {
                     for (m, label) in ban_terms() {
                         if widgets::tab(ui, label, *minutes == m, false).clicked() {
@@ -1304,15 +1452,19 @@ impl App {
                 );
             }
             AdminDialog::Transfer { name, .. } => {
-                ui.label(tf!(
+                words(ui, |ui| {
+                    ui.label(secondary(&tf!(
                         "“{name}” becomes the owner and you get the highest role. Only the new owner or a command on the server can give it back.", "Владельцем станет «{name}», а вы получите высшую роль. Вернуть сервер \
-                         сможет только новый владелец или команда на сервере."; name));
+                         сможет только новый владелец или команда на сервере."; name)))
+                });
             }
             AdminDialog::UpdateServer => {
-                ui.label(tr(
+                words(ui, |ui| {
+                    ui.label(secondary(tr(
                     "Everybody is disconnected for a few seconds and then comes back. If the new version does not start, the old one returns with its data.",
                     "Все отключатся на несколько секунд и вернутся сами. Если новая версия не запустится, вернётся старая вместе с данными.",
-                ));
+                )))
+                });
             }
         });
         if chosen.is_none() && !final_step && enter_pressed(ui) {
@@ -1438,11 +1590,10 @@ impl App {
         };
         let mut act = Vec::new();
         let heading = match w {
-            ListWindow::Bans(_) => tr("Bans", "Баны"),
-            ListWindow::Audit(_) => tr("Audit log", "Журнал действий"),
+            ListWindow::Bans(_) => (icon::PROHIBIT, tr("Bans", "Баны")),
+            ListWindow::Audit(_) => (icon::CLIPBOARD_TEXT, tr("Audit log", "Журнал действий")),
         };
-        let ((), dismissed) = sheet(ui, "list", heading, |ui| {
-            ui.spacing_mut().item_spacing.y = 6.0;
+        let ((), dismissed) = sheet(ui, "list", &Head::new(heading.0, heading.1), |ui| {
             let next = match w {
                 ListWindow::Bans(p) => pages(ui, p, tr("No bans", "Банов нет"), |ui, b| {
                     ban_row(ui, b, &mut act);
@@ -1475,8 +1626,13 @@ impl App {
             "Сертификат сервера изменился",
         );
         let trust = (tr("Trust it", "Доверять"), true);
-        let ((), chosen) = question(ui, "cert-changed", heading, trust, |ui| {
-            ui.label(
+        let ((), chosen) = question(
+            ui,
+            "cert-changed",
+            &Head::colored(icon::WARNING, c::RED, heading).middle(),
+            trust,
+            |ui| {
+                ui.label(
                 RichText::new(tf!(
                     "Server {} presented a different certificate than before. This happens when an administrator reinstalled the server, or when someone is intercepting the connection. The connection was stopped.", "Сервер {} предъявил не тот сертификат, что при прошлых подключениях. \
                      Так бывает, если администратор переустановил сервер, — или если \
@@ -1486,16 +1642,17 @@ impl App {
                 .font(regular(14.0))
                 .color(c::TEXT),
             );
-            ui.add_space(8.0);
-            ui.label(secondary(tr("Before", "Был")));
-            ui.label(RichText::new(ch.expected.to_string()).font(regular(11.0)));
-            ui.label(secondary(tr("Now", "Сейчас")));
-            ui.label(RichText::new(ch.presented.to_string()).font(regular(11.0)));
-            ui.add_space(8.0);
-            ui.label(secondary(
+                ui.add_space(8.0);
+                ui.label(secondary(tr("Before", "Был")));
+                ui.label(RichText::new(ch.expected.to_string()).font(regular(11.0)));
+                ui.label(secondary(tr("Now", "Сейчас")));
+                ui.label(RichText::new(ch.presented.to_string()).font(regular(11.0)));
+                ui.add_space(8.0);
+                ui.label(secondary(
                 tr("Compare the new fingerprint with the administrator (command teamsay-server fingerprint).", "Сверьте новый отпечаток с администратором (команда teamsay-server fingerprint)."),
             ));
-        });
+            },
+        );
         if chosen == Some(Answer::Yes) {
             let ch = self.cert_changed.take().expect("shown above");
             let key = server_key(&ch.bookmark.address);
@@ -1572,6 +1729,11 @@ fn page(ui: &mut Ui, enter: (f32, f32), add: impl FnOnce(&mut Ui)) {
         });
 }
 
+/// A few lines in the middle of a sheet that asks something.
+pub(super) fn words(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> egui::Response) {
+    ui.vertical_centered(add);
+}
+
 /// What is wrong, in red.
 pub(super) fn fault(ui: &mut Ui, text: &str) {
     ui.label(RichText::new(text).font(regular(13.0)).color(c::RED));
@@ -1599,60 +1761,52 @@ fn channel_menu(ui: &mut Ui, o: &Online, channel: u32, act: &mut Vec<Action>) {
         return;
     };
     let settings = &o.channels[at].settings;
-    if o.my_channel() == channel {
-        ui.label(secondary(tr("You are in this channel", "Вы в этом канале")));
-    } else if menu_row(
-        ui,
-        icon::SIGN_IN,
-        tr("Join channel", "Перейти в канал"),
-        false,
-    )
-    .clicked()
-    {
-        act.push(Action::Join(channel));
-    }
-    if o.can(Permission::ChannelEdit)
-        && menu_row(
-            ui,
-            icon::PENCIL_SIMPLE,
-            tr("Channel settings…", "Настройки канала…"),
-            false,
-        )
-        .clicked()
-    {
-        act.push(Action::OpenAdmin(AdminDialog::Channel {
-            id: Some(channel),
-            settings: settings.clone(),
-            lock: Lock::new(o.channels[at].locked),
-        }));
-    }
-    if o.can(Permission::ChannelEdit) {
-        let up = (icon::ARROW_UP, tr("Move up", "Поднять выше"));
-        let down = (icon::ARROW_DOWN, tr("Move down", "Опустить ниже"));
-        let last = o.channels.len() - 1;
-        let places = [(up, at.checked_sub(1)), (down, Some(at + 1))];
-        for ((glyph, text), to) in places {
-            let Some(to) = to.filter(|&to| to <= last) else {
-                continue;
-            };
-            if menu_row(ui, glyph, text, false).clicked() {
-                let to = u16::try_from(to).unwrap_or(u16::MAX);
-                act.push(Action::Ask(Request::MoveChannel { channel, to }));
-                // Still open: it may have further to go.
-                act.push(Action::Open(Sheet::Channel(channel)));
+    group(ui, |ui| {
+        if o.can(Permission::ChannelEdit)
+            && menu_row(
+                ui,
+                icon::PENCIL_SIMPLE,
+                tr("Channel settings…", "Настройки канала…"),
+                false,
+            )
+            .clicked()
+        {
+            act.push(Action::OpenAdmin(AdminDialog::Channel {
+                id: Some(channel),
+                settings: settings.clone(),
+                lock: Lock::new(o.channels[at].locked),
+            }));
+        }
+        if o.can(Permission::ChannelEdit) {
+            let up = (icon::ARROW_UP, tr("Move up", "Поднять выше"));
+            let down = (icon::ARROW_DOWN, tr("Move down", "Опустить ниже"));
+            let last = o.channels.len() - 1;
+            let places = [(up, at.checked_sub(1)), (down, Some(at + 1))];
+            for ((glyph, text), to) in places {
+                let Some(to) = to.filter(|&to| to <= last) else {
+                    continue;
+                };
+                if menu_row(ui, glyph, text, false).clicked() {
+                    let to = u16::try_from(to).unwrap_or(u16::MAX);
+                    act.push(Action::Ask(Request::MoveChannel { channel, to }));
+                    // Still open: it may have further to go.
+                    act.push(Action::Open(Sheet::Channel(channel)));
+                }
             }
         }
-    }
-    // The last channel stays.
-    if o.can(Permission::ChannelEdit)
-        && o.channels.len() > 1
-        && menu_row(ui, icon::TRASH, tr("Delete…", "Удалить…"), true).clicked()
-    {
-        act.push(Action::OpenAdmin(AdminDialog::Delete {
-            channel,
-            name: settings.name.clone(),
-        }));
-    }
+    });
+    group(ui, |ui| {
+        // The last channel stays.
+        if o.can(Permission::ChannelEdit)
+            && o.channels.len() > 1
+            && menu_row(ui, icon::TRASH, tr("Delete…", "Удалить…"), true).clicked()
+        {
+            act.push(Action::OpenAdmin(AdminDialog::Delete {
+                channel,
+                name: settings.name.clone(),
+            }));
+        }
+    });
 }
 
 /// What keeps some people out.
@@ -1706,19 +1860,19 @@ pub(super) fn channel_icon(i: ChannelIcon) -> &'static str {
     }
 }
 
-/// Whether there is a password, and which.
+/// Whether there is a password, and which: lines of a [`group`].
 fn lock_form(ui: &mut Ui, lock: &mut Lock, label: &str) {
     widgets::switch(ui, &mut lock.on, label);
-    ui.add_space(4.0);
     if lock.on {
         let hint = if lock.was {
             tr("unchanged, type a new one", "прежний, можно ввести новый")
         } else {
             tr("password for everyone", "один пароль для всех")
         };
-        let edit = TextEdit::singleline(&mut lock.password).hint_text(hint);
-        widgets::input(ui, edit, f32::INFINITY, true);
-        ui.add_space(4.0);
+        inset(ui, |ui| {
+            let edit = TextEdit::singleline(&mut lock.password).hint_text(hint);
+            widgets::input(ui, edit, f32::INFINITY, true);
+        });
     }
 }
 
@@ -1741,34 +1895,39 @@ fn channel_form(ui: &mut Ui, s: &mut ChannelSettings, lock: &mut Lock, roles: &[
         &mut s.name,
         tr("up to 40 characters", "до 40 символов"),
     );
-    ui.label(secondary(tr("Icon", "Значок")));
+    ui.add_space(4.0);
+    caption(ui, tr("Icon", "Значок"));
     let glyphs = ChannelIcon::ALL.map(channel_icon);
     if let Some(i) = widgets::glyphs(ui, &glyphs, s.icon as usize) {
         s.icon = ChannelIcon::ALL[i];
     }
     ui.add_space(6.0);
     let was = s.afk;
-    widgets::switch(
-        ui,
-        &mut s.afk,
-        tr("AFK channel, no voice", "AFK-канал, без голоса"),
-    );
-    ui.add_space(4.0);
-    if !s.afk {
-        lock_form(ui, lock, tr("Password to join", "Вход по паролю"));
-        access_form(ui, &mut s.access, roles);
-        ui.label(secondary(tr("Most people at a time", "Лимит участников")));
-        let people = |n: u8| match n {
-            0 => tr("No limit", "Без лимита").to_owned(),
-            n => n.to_string(),
-        };
-        widgets::choice(ui, &people(s.limit), |ui| {
-            for n in LIMITS {
-                if widgets::option(ui, &people(n), n == s.limit).clicked() {
-                    s.limit = n;
-                }
+    let afk = tr("AFK channel, no voice", "AFK-канал, без голоса");
+    if !was {
+        ui.add_space(6.0);
+        group(ui, |ui| {
+            widgets::switch(ui, &mut s.afk, afk);
+            if s.afk {
+                return;
             }
+            lock_form(ui, lock, tr("Password to join", "Вход по паролю"));
+            let people = |n: u8| match n {
+                0 => tr("No limit", "Без лимита").to_owned(),
+                n => n.to_string(),
+            };
+            let most = tr("Most people at a time", "Лимит участников");
+            widgets::pick(ui, icon::USERS_THREE, most, &people(s.limit), |ui| {
+                for n in LIMITS {
+                    if widgets::option(ui, &people(n), n == s.limit).clicked() {
+                        s.limit = n;
+                    }
+                }
+            });
         });
+    }
+    if !s.afk {
+        access_form(ui, &mut s.access, roles);
         return;
     }
     if !was {
@@ -1782,69 +1941,75 @@ fn channel_form(ui: &mut Ui, s: &mut ChannelSettings, lock: &mut Lock, roles: &[
             s.name = "AFK".into();
         }
     }
-    ui.label(secondary(tr(
-        "Move here people who are away",
-        "Переносить сюда отошедших",
-    )));
     let after = |n: u16| match n {
         0 => tr("never", "никогда").to_owned(),
         n => tf!("after {n} min", "через {n} мин"; n),
     };
-    widgets::choice(ui, &after(s.idle_minutes), |ui| {
-        for n in IDLE {
-            if widgets::option(ui, &after(n), n == s.idle_minutes).clicked() {
-                s.idle_minutes = n;
-            }
-        }
-    });
-    ui.add_space(4.0);
-    ui.label(secondary(tr(
-        "Away: silent and not using the keyboard or the mouse.",
-        "Отошёл — значит молчит и не трогает клавиатуру и мышь.",
-    )));
+    if was {
+        ui.add_space(6.0);
+        group(ui, |ui| {
+            widgets::switch(ui, &mut s.afk, afk);
+            let move_here = tr("Move here people who are away", "Переносить сюда отошедших");
+            widgets::pick(ui, icon::MOON, move_here, &after(s.idle_minutes), |ui| {
+                for n in IDLE {
+                    if widgets::option(ui, &after(n), n == s.idle_minutes).clicked() {
+                        s.idle_minutes = n;
+                    }
+                }
+            });
+        });
+        hint(
+            ui,
+            tr(
+                "Away: silent and not using the keyboard or the mouse.",
+                "Отошёл — значит молчит и не трогает клавиатуру и мышь.",
+            ),
+        );
+    }
     access_form(ui, &mut s.access, roles);
 }
 
 /// Which roles may enter a channel.
 fn access_form(ui: &mut Ui, access: &mut Option<Vec<RoleId>>, roles: &[Role]) {
     let mut some = access.is_some();
-    widgets::switch(
-        ui,
-        &mut some,
-        tr("Only for some roles", "Только для некоторых ролей"),
-    );
-    let changed = some != access.is_some();
-    if changed {
-        *access = some.then(Vec::new);
-    }
-    ui.add_space(4.0);
-    let Some(access) = access else {
-        return;
-    };
-    let spacing = std::mem::replace(&mut ui.spacing_mut().item_spacing.y, 0.0);
-    let everywhere = |r: &&Role| r.settings.permissions.has(Permission::ChannelEdit);
-    for r in roles.iter().filter(|r| !everywhere(r)) {
-        let mut on = access.contains(&r.id);
-        let before = on;
-        ui.push_id(r.id.0, |ui| {
-            widgets::switch(ui, &mut on, role_text(&r.settings.name));
-        });
-        if on && !before {
-            access.push(r.id);
-        } else if !on {
-            access.retain(|a| *a != r.id);
+    let was = some;
+    group(ui, |ui| {
+        let only = tr("Only for some roles", "Только для некоторых ролей");
+        widgets::switch(ui, &mut some, only);
+        if some != was {
+            *access = some.then(Vec::new);
         }
+        let Some(access) = access else {
+            return;
+        };
+        let everywhere = |r: &&Role| r.settings.permissions.has(Permission::ChannelEdit);
+        for r in roles.iter().filter(|r| !everywhere(r)) {
+            let mut on = access.contains(&r.id);
+            let before = on;
+            widgets::divide(ui);
+            ui.push_id(r.id.0, |ui| {
+                widgets::switch(ui, &mut on, role_text(&r.settings.name));
+            });
+            if on && !before {
+                access.push(r.id);
+            } else if !on {
+                access.retain(|a| *a != r.id);
+            }
+        }
+    });
+    if some {
+        hint(
+            ui,
+            tr(
+                "Those who manage channels can always join.",
+                "Кто управляет каналами, может войти всегда.",
+            ),
+        );
     }
-    ui.spacing_mut().item_spacing.y = spacing;
-    ui.label(secondary(tr(
-        "Those who manage channels can always join.",
-        "Кто управляет каналами, может войти всегда.",
-    )));
-    if changed {
+    if some && !was {
         // The list has just appeared, maybe below what is visible.
         ui.scroll_to_cursor(Some(Align::BOTTOM));
     }
-    ui.add_space(4.0);
 }
 
 fn permission_text(p: Permission) -> &'static str {
@@ -1895,12 +2060,12 @@ fn role_form(ui: &mut Ui, s: &mut RoleSettings, exact: &mut bool, mine: Permissi
         &mut s.name,
         tr("up to 24 characters", "до 24 символов"),
     );
-    ui.label(secondary(tr("Color", "Цвет")));
+    ui.add_space(4.0);
+    caption(ui, tr("Color", "Цвет"));
     if let Some(i) = widgets::swatches(ui, &c::ROLES, usize::from(s.color)) {
         s.color = i as u8;
     }
     ui.add_space(6.0);
-    ui.label(secondary(tr("What it allows", "Что разрешено")));
     let mut kinds = usual_kinds();
     kinds.retain(|(_, p)| {
         Permission::ALL
@@ -1910,76 +2075,89 @@ fn role_form(ui: &mut Ui, s: &mut RoleSettings, exact: &mut bool, mine: Permissi
     let is = kinds.iter().find(|(_, p)| *p == s.permissions);
     let own = tr("I choose myself", "Выберу сам");
     let now = is.filter(|_| !*exact).map(|(text, _)| *text);
-    widgets::choice(ui, now.unwrap_or(own), |ui| {
-        for (text, p) in &kinds {
-            if widgets::option(ui, text, now == Some(*text)).clicked() {
-                (s.permissions, *exact) = (*p, false);
+    ui.add_space(4.0);
+    group(ui, |ui| {
+        let allows = tr("What it allows", "Что разрешено");
+        widgets::pick(ui, icon::SHIELD, allows, now.unwrap_or(own), |ui| {
+            for (text, p) in &kinds {
+                if widgets::option(ui, text, now == Some(*text)).clicked() {
+                    (s.permissions, *exact) = (*p, false);
+                }
+            }
+            if widgets::option(ui, own, now.is_none()).clicked() {
+                *exact = true;
+            }
+        });
+        if now.is_some() {
+            return;
+        }
+        for p in Permission::ALL {
+            if mine.has(p) {
+                let mut on = s.permissions.has(p);
+                widgets::switch(ui, &mut on, permission_text(p));
+                s.permissions.set(p, on);
             }
         }
-        if widgets::option(ui, own, now.is_none()).clicked() {
-            *exact = true;
-        }
     });
-    if now.is_some() {
-        return;
-    }
-    ui.spacing_mut().item_spacing.y = 0.0;
-    for p in Permission::ALL {
-        if mine.has(p) {
-            let mut on = s.permissions.has(p);
-            widgets::switch(ui, &mut on, permission_text(p));
-            s.permissions.set(p, on);
-        }
-    }
+}
+
+/// The sign of a role; the one that everyone has gets one too.
+fn role_sign(roles: &Roles, id: RoleId) -> (&'static str, Color32) {
+    let color = roles.get(id).map_or(c::GREY, role_color);
+    role_icon(roles, id).unwrap_or((icon::USER, color))
 }
 
 /// A line of a list of roles.
-fn role_row(ui: &mut Ui, o: &Online, r: &Role, note: &str) -> egui::Response {
-    row(ui, size::ROW_HEIGHT, |ui| {
-        let color = role_color(r);
-        let glyph = role_icon(&o.roles, r.id).map_or(icon::USER, |(g, _)| g);
-        ui.label(widgets::glyph(glyph, 18.0, color));
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.label(secondary(note));
-            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                let name = RichText::new(role_text(&r.settings.name)).font(regular(15.0));
-                ui.add(egui::Label::new(name).truncate());
-            });
-        });
-    })
+fn role_row(ui: &mut Ui, o: &Online, r: &Role, value: &str, leads: bool) -> egui::Response {
+    let (glyph, color) = role_sign(&o.roles, r.id);
+    let line = widgets::Line {
+        glyph,
+        color,
+        text: role_text(&r.settings.name),
+        value,
+        leads,
+        danger: false,
+    };
+    widgets::line(ui, &line)
 }
 
 /// All roles, highest first.
 fn roles(ui: &mut Ui, o: &Online, act: &mut Vec<Action>) {
     ui.spacing_mut().item_spacing.y = 0.0;
-    ui.label(secondary(tr(
-        "Each role is above those below it in the list.",
-        "Каждая роль старше тех, что ниже в списке.",
-    )));
-    ui.add_space(6.0);
-    for r in &o.roles.list {
-        let note = if r.id == o.roles.default {
-            tr("for newcomers", "для новичков")
-        } else {
-            ""
-        };
-        if role_row(ui, o, r, note).clicked() {
-            act.push(Action::Open(Sheet::Role(r.id)));
+    group(ui, |ui| {
+        for r in &o.roles.list {
+            let note = if r.id == o.roles.default {
+                tr("for newcomers", "для новичков")
+            } else {
+                ""
+            };
+            if role_row(ui, o, r, note, true).clicked() {
+                act.push(Action::Open(Sheet::Role(r.id)));
+            }
         }
-    }
-    if menu_row(ui, icon::PLUS, tr("Create role…", "Создать роль…"), false).clicked()
-    {
-        let mine = o.roles.permissions(o.role());
-        let usual = [Permission::Speak, Permission::Chat];
-        act.push(Action::OpenAdmin(AdminDialog::Role {
-            id: None,
-            exact: false,
-            settings: RoleSettings {
-                permissions: usual.into_iter().filter(|&p| mine.has(p)).collect(),
-                ..RoleSettings::default()
-            },
-        }));
-    }
+    });
+    hint(
+        ui,
+        tr(
+            "Each role is above those below it in the list.",
+            "Каждая роль старше тех, что ниже в списке.",
+        ),
+    );
+    group(ui, |ui| {
+        if menu_row(ui, icon::PLUS, tr("Create role…", "Создать роль…"), false).clicked()
+        {
+            let mine = o.roles.permissions(o.role());
+            let usual = [Permission::Speak, Permission::Chat];
+            act.push(Action::OpenAdmin(AdminDialog::Role {
+                id: None,
+                exact: false,
+                settings: RoleSettings {
+                    permissions: usual.into_iter().filter(|&p| mine.has(p)).collect(),
+                    ..RoleSettings::default()
+                },
+            }));
+        }
+    });
 }
 
 fn role_menu(ui: &mut Ui, o: &Online, id: RoleId, act: &mut Vec<Action>) {
@@ -1994,13 +2172,10 @@ fn role_menu(ui: &mut Ui, o: &Online, id: RoleId, act: &mut Vec<Action>) {
             "Изменить её может только роль выше.",
         )));
     }
-    if id == o.roles.default {
-        ui.label(secondary(tr(
-            "Newcomers get this role.",
-            "Эту роль получают новички.",
-        )));
-    }
-    if change {
+    group(ui, |ui| {
+        if !change {
+            return;
+        }
         if menu_row(
             ui,
             icon::PENCIL_SIMPLE,
@@ -2040,34 +2215,41 @@ fn role_menu(ui: &mut Ui, o: &Online, id: RoleId, act: &mut Vec<Action>) {
                 act.push(Action::Ask(Request::SetDefaultRole { role: id }));
                 act.push(Action::Open(Sheet::Roles));
             }
-            if menu_row(ui, icon::TRASH, tr("Delete…", "Удалить…"), true).clicked() {
-                act.push(Action::OpenAdmin(AdminDialog::DeleteRole {
-                    role: id,
-                    name: role_text(&r.settings.name).to_owned(),
-                }));
-            }
         }
-    }
+    });
+    group(ui, |ui| {
+        if change
+            && id != o.roles.default
+            && menu_row(ui, icon::TRASH, tr("Delete…", "Удалить…"), true).clicked()
+        {
+            act.push(Action::OpenAdmin(AdminDialog::DeleteRole {
+                role: id,
+                name: role_text(&r.settings.name).to_owned(),
+            }));
+        }
+    });
 }
 
 /// The roles that `u` can be given.
 fn give_role(ui: &mut Ui, o: &Online, u: &User, act: &mut Vec<Action>) {
     ui.spacing_mut().item_spacing.y = 0.0;
-    for r in &o.roles.list {
-        let has = r.id == u.role;
-        if !has && !o.roles.can_assign(o.role(), u.role, r.id) {
-            continue;
+    group(ui, |ui| {
+        for r in &o.roles.list {
+            let has = r.id == u.role;
+            if !has && !o.roles.can_assign(o.role(), u.role, r.id) {
+                continue;
+            }
+            let note = if has {
+                tr("current", "сейчас")
+            } else {
+                ""
+            };
+            if role_row(ui, o, r, note, false).clicked() && !has {
+                let (user, role) = (u.id, r.id);
+                act.push(Action::Ask(Request::SetRole { user, role }));
+            }
         }
-        let note = if has {
-            tr("current", "сейчас")
-        } else {
-            ""
-        };
-        if role_row(ui, o, r, note).clicked() && !has {
-            let (user, role) = (u.id, r.id);
-            act.push(Action::Ask(Request::SetRole { user, role }));
-        }
-    }
+    });
 }
 
 /// What one's role allows to do to `u`; nothing for most people.
@@ -2080,68 +2262,72 @@ fn user_menu(ui: &mut Ui, o: &Online, u: &User, act: &mut Vec<Action>) {
                 act.push(action());
             }
         };
-    if o.can_over(Permission::UserMute, u) {
-        let (g, mute) = if u.server_muted {
-            (icon::MICROPHONE, tr("Unmute", "Вернуть голос"))
-        } else {
-            (
-                icon::MICROPHONE_SLASH,
-                tr("Mute for everyone", "Заглушить для всех"),
-            )
-        };
-        add(ui, g, mute, false, &|| {
-            Action::Ask(Request::SetServerMute {
-                user,
-                muted: !u.server_muted,
-            })
-        });
-    }
-    if o.can_over(Permission::RoleAssign, u) {
-        let label = tr("Change role…", "Сменить роль…");
-        add(ui, icon::SHIELD, label, false, &|| {
-            Action::Open(Sheet::GiveRole(user))
-        });
-    }
-    if o.role() == RoleId::OWNER && user != o.me {
-        add(
-            ui,
-            icon::CROWN_SIMPLE,
-            tr("Transfer the server…", "Передать сервер…"),
-            false,
-            &|| Action::OpenAdmin(AdminDialog::Transfer { user, name: name() }),
-        );
-    }
-    if o.can_over(Permission::UserKick, u) {
-        add(
-            ui,
-            icon::USER_MINUS,
-            tr("Kick…", "Выгнать…"),
-            true,
-            &|| {
-                Action::OpenAdmin(AdminDialog::Kick {
+    group(ui, |ui| {
+        if o.can_over(Permission::UserMute, u) {
+            let (g, mute) = if u.server_muted {
+                (icon::MICROPHONE, tr("Unmute", "Вернуть голос"))
+            } else {
+                (
+                    icon::MICROPHONE_SLASH,
+                    tr("Mute for everyone", "Заглушить для всех"),
+                )
+            };
+            add(ui, g, mute, false, &|| {
+                Action::Ask(Request::SetServerMute {
                     user,
-                    name: name(),
-                    reason: String::new(),
+                    muted: !u.server_muted,
                 })
-            },
-        );
-    }
-    if o.can_over(Permission::UserBan, u) {
-        add(
-            ui,
-            icon::PROHIBIT,
-            tr("Ban…", "Забанить…"),
-            true,
-            &|| {
-                Action::OpenAdmin(AdminDialog::Ban {
-                    user,
-                    name: name(),
-                    reason: String::new(),
-                    minutes: ban_terms()[0].0,
-                })
-            },
-        );
-    }
+            });
+        }
+        if o.can_over(Permission::RoleAssign, u) {
+            let label = tr("Change role…", "Сменить роль…");
+            add(ui, icon::SHIELD, label, false, &|| {
+                Action::Open(Sheet::GiveRole(user))
+            });
+        }
+        if o.role() == RoleId::OWNER && user != o.me {
+            add(
+                ui,
+                icon::CROWN_SIMPLE,
+                tr("Transfer the server…", "Передать сервер…"),
+                false,
+                &|| Action::OpenAdmin(AdminDialog::Transfer { user, name: name() }),
+            );
+        }
+    });
+    group(ui, |ui| {
+        if o.can_over(Permission::UserKick, u) {
+            add(
+                ui,
+                icon::USER_MINUS,
+                tr("Kick…", "Выгнать…"),
+                true,
+                &|| {
+                    Action::OpenAdmin(AdminDialog::Kick {
+                        user,
+                        name: name(),
+                        reason: String::new(),
+                    })
+                },
+            );
+        }
+        if o.can_over(Permission::UserBan, u) {
+            add(
+                ui,
+                icon::PROHIBIT,
+                tr("Ban…", "Забанить…"),
+                true,
+                &|| {
+                    Action::OpenAdmin(AdminDialog::Ban {
+                        user,
+                        name: name(),
+                        reason: String::new(),
+                        minutes: ban_terms()[0].0,
+                    })
+                },
+            );
+        }
+    });
 }
 
 /// The sign of a role; none for the one that everyone has.
@@ -2176,12 +2362,14 @@ fn pages<'a, T>(
         ui.label(secondary(tr("Loading…", "Загрузка…")));
         return None;
     };
-    if items.is_empty() {
-        ui.label(secondary(empty));
-    }
-    for i in items {
-        row(ui, i);
-    }
+    group(ui, |ui| {
+        if items.is_empty() {
+            inset(ui, |ui| ui.label(secondary(empty)));
+        }
+        for i in items {
+            inset(ui, |ui| row(ui, i));
+        }
+    });
     if p.more && secondary_button(ui, tr("Show more", "Показать ещё")).clicked() {
         items.last()
     } else {
@@ -2216,20 +2404,18 @@ fn audit_row(ui: &mut Ui, e: &AuditEntry) {
         0 => tr("Server console", "Консоль сервера"),
         _ => &e.actor_name,
     };
-    ui.horizontal_wrapped(|ui| {
+    ui.spacing_mut().item_spacing.y = 2.0;
+    ui.horizontal(|ui| {
         ui.spacing_mut().interact_size.y = 18.0;
-        ui.label(secondary(&time_ago(e.time)));
-        ui.label(
-            RichText::new(actor)
-                .font(semibold(14.0))
-                .color(c::ACCENT_TEXT),
-        );
-        ui.label(
-            RichText::new(audit_text(e))
-                .font(regular(14.0))
-                .color(c::TEXT),
-        );
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.label(secondary(&time_ago(e.time)).font(regular(12.0)));
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                let actor = RichText::new(actor).font(semibold(14.0)).color(c::TEXT);
+                ui.add(egui::Label::new(actor).truncate());
+            });
+        });
     });
+    ui.label(secondary(&audit_text(e)));
 }
 
 fn audit_text(e: &AuditEntry) -> String {

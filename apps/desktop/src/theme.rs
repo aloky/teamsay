@@ -23,6 +23,8 @@ pub mod c {
     pub const SECTION: Color32 = hex(0x1A1919);
     pub const NAV: Color32 = hex(0x242323);
     pub const ROW: Color32 = hex(0x242323);
+    /// The side of a group of lines.
+    pub const GROUP_SIDE: Color32 = hex(0x100F0F);
     pub const PILL: Color32 = hex(0x2B2A2A);
     pub const RAISED: Color32 = hex(0x302F2F);
     pub const CONTROL: Color32 = hex(0x3F3E3E);
@@ -59,6 +61,7 @@ pub mod c {
     pub const RED: Color32 = hex(0xFF5A59);
     pub const RED_TINT: Color32 = hex(0x331718);
     pub const RED_CIRCLE: Color32 = hex(0x471D1E);
+    pub const VIOLET: Color32 = hex(0xA06BFF);
     pub const GREY: Color32 = hex(0x99A0AD);
     pub const GREY_CIRCLE: Color32 = hex(0x302F2F);
 
@@ -71,7 +74,7 @@ pub mod c {
         YELLOW,
         RED,
         hex(0xFF6FB5),
-        hex(0xA06BFF),
+        VIOLET,
     ];
 
     pub const TEXT: Color32 = hex(0xFFFFFF);

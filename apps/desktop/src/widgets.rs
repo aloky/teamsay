@@ -910,15 +910,315 @@ pub fn row(ui: &mut Ui, height: f32, add: impl FnOnce(&mut Ui)) -> Response {
     clickable(resp)
 }
 
-/// A line of a menu.
+/// Lines that belong together, on a raised card. Nothing is drawn if `add` adds nothing.
+pub fn group<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    const DEPTH: f32 = 4.0;
+    let below = [(); 2].map(|()| ui.painter().add(egui::Shape::Noop));
+    let tag = egui::UiStackInfo::default().with_tag(GROUP);
+    let r = ui.scope_builder(UiBuilder::new().ui_stack_info(tag), |ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        ui.set_width(ui.available_width());
+        add(ui)
+    });
+    let card = r.response.rect;
+    if card.height() > 1.0 {
+        let shape = |rect, fill| egui::epaint::RectShape::filled(rect, size::CARD_RADIUS, fill);
+        let side = card.with_max_y(card.bottom() + DEPTH);
+        ui.painter().set(below[0], shape(side, c::GROUP_SIDE));
+        ui.painter().set(below[1], shape(card, c::ROW));
+        ui.add_space(DEPTH + 10.0);
+    }
+    r.inner
+}
+
+const GROUP: &str = "group";
+
+/// What is not a line of a [`group`] keeps away from its edges.
+pub fn inset<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    divide(ui);
+    Frame::new()
+        .inner_margin(Margin::symmetric(14, 10))
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 6.0;
+            add(ui)
+        })
+        .inner
+}
+
+/// A thin line between this and what is above it in the [`group`].
+pub fn divide(ui: &Ui) {
+    let above = ui.min_rect();
+    if ui.stack().info.tags.contains(GROUP) && above.height() > 1.0 {
+        let x = above.x_range().shrink(14.0);
+        let y = ui.cursor().top();
+        ui.painter().hline(x, y, Stroke::new(1.0, c::LINE));
+    }
+}
+
+/// The heading of a [`group`].
+pub fn caption(ui: &mut Ui, text: &str) {
+    let text = RichText::new(text)
+        .font(semibold(12.0))
+        .color(c::TEXT_SECTION);
+    let around = Margin {
+        left: 6,
+        right: 6,
+        top: 2,
+        bottom: 4,
+    };
+    Frame::new()
+        .inner_margin(around)
+        .show(ui, |ui| ui.label(text));
+}
+
+/// A few words about the [`group`] above.
+pub fn hint(ui: &mut Ui, text: &str) {
+    Frame::new()
+        .inner_margin(Margin {
+            left: 6,
+            right: 6,
+            top: 0,
+            bottom: 10,
+        })
+        .show(ui, |ui| ui.label(secondary(text)));
+}
+
+/// The colour of the sign before a line.
+fn tint(glyph: &str) -> Color32 {
+    use crate::icon as i;
+    match glyph {
+        i::CROWN_SIMPLE | i::KEY | i::MOON => c::YELLOW,
+        i::LOCK_SIMPLE | i::SHIELD | i::SHIELD_STAR | i::HARD_DRIVES | i::GLOBE_HEMISPHERE_WEST => {
+            c::BLUE
+        }
+        i::SIGN_IN | i::HEADPHONES | i::SPEAKER_HIGH | i::CHECK_CIRCLE => c::GREEN,
+        i::USER | i::USERS_THREE | i::GAME_CONTROLLER => c::VIOLET,
+        i::CLIPBOARD_TEXT | i::WRENCH | i::ARROW_UP | i::ARROW_DOWN | i::POWER => c::GREY,
+        i::TRASH | i::PROHIBIT | i::USER_MINUS | i::SIGN_OUT => c::RED,
+        _ => c::ACCENT,
+    }
+}
+
+/// A sign on a rounded square of its colour, with the thickness of a button.
+fn sign(p: &egui::Painter, centre: egui::Pos2, d: f32, glyph: &str, color: Color32) {
+    let rect = Rect::from_center_size(centre, Vec2::splat(d));
+    let radius = d * 0.3;
+    let depth = (d * 0.07).round().max(2.0);
+    let on = |t: f32| c::SECTION.lerp_to_gamma(color, t);
+    p.rect_filled(rect, radius, on(0.12));
+    let face = rect.with_max_y(rect.bottom() - depth);
+    p.rect_filled(face, radius, on(0.27));
+    p.text(
+        face.center(),
+        Align2::CENTER_CENTER,
+        glyph,
+        icon(glyph, (d * 0.54).round()),
+        color,
+    );
+}
+
+/// The sign of a whole sheet: raised, in its full colour.
+fn emblem(p: &egui::Painter, rect: Rect, glyph: &str, color: Color32) {
+    let radius = rect.width() * 0.3;
+    p.rect_filled(rect, radius, color.lerp_to_gamma(c::BLACK, 0.4));
+    let face = rect.with_max_y(rect.bottom() - 4.0);
+    p.rect_filled(face, radius, color);
+    // Yellow is too light for white.
+    let on = if color.intensity() > 0.7 {
+        c::BG
+    } else {
+        c::TEXT
+    };
+    p.text(
+        face.center(),
+        Align2::CENTER_CENTER,
+        glyph,
+        icon(glyph, (rect.width() * 0.52).round()),
+        on,
+    );
+}
+
+/// What stands in a line of a [`group`].
+pub struct Line<'a> {
+    pub glyph: &'a str,
+    pub color: Color32,
+    pub text: &'a str,
+    /// On the right: how it is now.
+    pub value: &'a str,
+    /// Opens something else.
+    pub leads: bool,
+    pub danger: bool,
+}
+
+/// A line of a [`group`] that can be clicked. A long text takes several lines.
+pub fn line(ui: &mut Ui, l: &Line<'_>) -> Response {
+    const TILE: f32 = 32.0;
+    let width = ui.available_width();
+    let arrow = if l.leads { 18.0 } else { 0.0 };
+    let color = if l.danger { c::RED } else { c::TEXT };
+    let all = width - 12.0 - TILE - 12.0 - arrow - 14.0;
+    let p = ui.painter();
+    let whole = p.layout_no_wrap(l.text.into(), regular(15.0), color);
+    // The text comes first; a value that would hardly be seen is left out.
+    let left = (all - whole.size().x - 10.0).min(width * 0.36);
+    let value = if left < 40.0 { "" } else { l.value };
+    let mut job =
+        egui::text::LayoutJob::simple_singleline(value.into(), regular(13.0), c::TEXT_SECONDARY);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(left.max(0.0));
+    let value = p.layout_job(job);
+    let text = p.layout(l.text.into(), regular(15.0), color, all);
+    divide(ui);
+    let height = (text.size().y + 20.0).max(50.0);
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, height), Sense::click());
+    let sunk = lit(ui, rect, &resp);
+    let p = ui.painter();
+    let (left, middle) = (rect.left() + 12.0 + sunk, rect.center().y);
+    sign(
+        p,
+        egui::pos2(left + TILE / 2.0, middle),
+        TILE,
+        l.glyph,
+        l.color,
+    );
+    let at = egui::pos2(left + TILE + 12.0, middle - text.size().y / 2.0);
+    p.galley(at, text, color);
+    let right = rect.right() - 14.0 - sunk;
+    if l.leads {
+        caret(p, egui::pos2(right - 4.0, middle));
+    }
+    let at = egui::pos2(
+        right - arrow - value.size().x,
+        middle - value.size().y / 2.0,
+    );
+    p.galley(at, value, c::TEXT_SECONDARY);
+    clickable(resp)
+}
+
+/// Lights a line under the pointer; returns by how much it is pressed in.
+fn lit(ui: &Ui, rect: Rect, resp: &Response) -> f32 {
+    let held = held(ui, resp);
+    let sunk = if held { 2.0 } else { 0.0 };
+    if held || resp.hovered() || resp.has_focus() {
+        let fill = if held { c::CONTROL } else { c::RAISED };
+        ui.painter()
+            .rect_filled(rect.shrink(4.0 + sunk / 2.0), size::ROW_RADIUS, fill);
+    }
+    sunk
+}
+
+/// Points to the right.
+fn caret(p: &egui::Painter, at: egui::Pos2) {
+    let stroke = Stroke::new(2.0, c::GREY);
+    let points = [(-2.5, -5.0), (2.5, 0.0), (-2.5, 5.0)];
+    let points = points.map(|(x, y)| at + vec2(x, y));
+    p.add(egui::Shape::line(points.to_vec(), stroke));
+}
+
+/// A line of a menu. One that ends with "…" leads to something else and shows it with an
+/// arrow instead.
 pub fn menu_row(ui: &mut Ui, glyph: &str, text: &str, danger: bool) -> Response {
-    row(ui, size::ROW_HEIGHT, |ui| {
-        let color = if danger { c::RED } else { c::TEXT_SECONDARY };
-        ui.label(self::glyph(glyph, 18.0, color));
-        ui.add_space(2.0);
-        let color = if danger { c::RED } else { c::TEXT };
-        ui.label(RichText::new(text).font(regular(15.0)).color(color));
-    })
+    value_row(ui, glyph, text, "", danger)
+}
+
+/// A [`menu_row`] that says how it is now.
+pub fn value_row(ui: &mut Ui, glyph: &str, text: &str, value: &str, danger: bool) -> Response {
+    let short = text.strip_suffix('…');
+    let l = Line {
+        glyph,
+        color: if danger { c::RED } else { tint(glyph) },
+        text: short.unwrap_or(text),
+        value,
+        leads: short.is_some(),
+        danger,
+    };
+    line(ui, &l)
+}
+
+/// Tells what is going on; there is nothing to click.
+pub fn busy_row(ui: &mut Ui, glyph: &str, text: &str) {
+    let l = Line {
+        glyph,
+        color: tint(glyph),
+        text,
+        value: "",
+        leads: false,
+        danger: false,
+    };
+    line(ui, &l);
+}
+
+/// A [`value_row`] that leads to a page.
+pub fn page_row(ui: &mut Ui, glyph: &str, text: &str, value: &str) -> Response {
+    let l = Line {
+        glyph,
+        color: tint(glyph),
+        text,
+        value,
+        leads: true,
+        danger: false,
+    };
+    line(ui, &l)
+}
+
+/// Numbers side by side, each above what it is.
+pub fn numbers(ui: &mut Ui, all: &[(String, &str, Color32)]) {
+    group(ui, |ui| {
+        let size = vec2(ui.available_width(), 58.0);
+        let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+        let width = rect.width() / all.len() as f32;
+        let p = ui.painter();
+        for (i, (number, name, color)) in all.iter().enumerate() {
+            let x = rect.left() + width * (i as f32 + 0.5);
+            let text = |y, text: &str, font, color| {
+                let at = egui::pos2(x, rect.top() + y);
+                p.text(at, Align2::CENTER_CENTER, text, font, color);
+            };
+            text(22.0, number, semibold(18.0), *color);
+            text(42.0, name, regular(12.0), c::TEXT_SECTION);
+            if i > 0 {
+                let x = rect.left() + width * i as f32;
+                p.vline(x, rect.y_range().shrink(14.0), Stroke::new(1.0, c::LINE));
+            }
+        }
+    });
+}
+
+/// Short facts in the middle: sign, text and colour of each.
+pub fn chips(ui: &mut Ui, all: &[(&str, &str, Color32)]) {
+    const GAP: f32 = 6.0;
+    let room = ui.available_width();
+    let p = ui.painter().clone();
+    let made = all.iter().map(|(glyph, text, color)| {
+        let mut job =
+            egui::text::LayoutJob::simple_singleline((*text).into(), semibold(12.0), c::TEXT);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(room - 50.0);
+        let text = p.layout_job(job);
+        (*glyph, text.size().x + 38.0, text, *color)
+    });
+    let mut lines: Vec<(f32, Vec<_>)> = Vec::new();
+    for chip in made {
+        match lines.last_mut() {
+            Some((width, line)) if *width + GAP + chip.1 <= room => {
+                *width += GAP + chip.1;
+                line.push(chip);
+            }
+            _ => lines.push((chip.1, vec![chip])),
+        }
+    }
+    for (width, line) in lines {
+        let (rect, _) = ui.allocate_exact_size(vec2(room, 26.0), Sense::hover());
+        let mut x = rect.center().x - width / 2.0;
+        for (glyph, width, text, color) in line {
+            let chip = Rect::from_min_size(egui::pos2(x, rect.top()), vec2(width, 26.0));
+            p.rect_filled(chip, 13.0, c::SECTION.lerp_to_gamma(color, 0.2));
+            let at = chip.left_center() + vec2(16.0, 0.0);
+            p.text(at, Align2::CENTER_CENTER, glyph, icon(glyph, 14.0), color);
+            let at = chip.left_center() + vec2(27.0, -text.size().y / 2.0);
+            p.galley(at, text, c::TEXT);
+            x += width + GAP;
+        }
+        ui.add_space(GAP);
+    }
 }
 
 /// Tab, pressed in when selected, with a dot when there is something new behind it.
@@ -1111,17 +1411,26 @@ pub fn secondary_button(ui: &mut Ui, text: &str) -> Response {
 
 /// A [`secondary_button`] with a sign before the text.
 pub fn sign_button(ui: &mut Ui, glyph: &'static str, text: &str) -> Response {
-    let resp = wide_button(ui, "", DARK);
+    signed_button(ui, glyph, text, DARK)
+}
+
+/// A [`primary_button`] with a sign before the text.
+pub fn main_button(ui: &mut Ui, glyph: &'static str, text: &str) -> Response {
+    signed_button(ui, glyph, text, ORANGE)
+}
+
+fn signed_button(ui: &mut Ui, glyph: &'static str, text: &str, paint: Paint) -> Response {
+    let resp = wide_button(ui, "", paint);
     let p = ui.painter();
-    let sign = p.layout_no_wrap(glyph.to_owned(), icon(glyph, 20.0), DARK.text);
-    let text = p.layout_no_wrap(text.to_owned(), semibold(15.0), DARK.text);
+    let sign = p.layout_no_wrap(glyph.to_owned(), icon(glyph, 20.0), paint.text);
+    let text = p.layout_no_wrap(text.to_owned(), semibold(15.0), paint.text);
     let width = sign.size().x + 8.0 + text.size().x;
     let sunk = if held(ui, &resp) { 5.0 } else { 0.0 };
     let face = resp.rect.with_max_y(resp.rect.bottom() - 5.0);
     let mut at = face.center() + vec2(-width / 2.0, sunk);
     for part in [sign, text] {
         let size = part.size();
-        p.galley(at - vec2(0.0, size.y / 2.0), part, DARK.text);
+        p.galley(at - vec2(0.0, size.y / 2.0), part, paint.text);
         at.x += size.x + 8.0;
     }
     resp
@@ -1166,10 +1475,179 @@ fn answer(ui: &mut Ui, yes: &str, danger: bool) -> Option<Answer> {
     })
 }
 
+/// The picture beside the heading of a sheet.
+#[derive(Clone, Copy)]
+pub enum Art {
+    Sign(&'static str, Color32),
+    /// See [`face`].
+    Person(u32, Mood),
+}
+
+/// The top of a sheet.
+pub struct Head<'a> {
+    art: Art,
+    text: &'a str,
+    note: String,
+    middle: bool,
+}
+
+impl<'a> Head<'a> {
+    /// With the usual colour of `glyph`.
+    pub fn new(glyph: &'static str, text: &'a str) -> Self {
+        Self::colored(glyph, tint(glyph), text)
+    }
+
+    pub fn colored(glyph: &'static str, color: Color32, text: &'a str) -> Self {
+        Self::with(Art::Sign(glyph, color), text)
+    }
+
+    pub fn person(user: u32, mood: Mood, name: &'a str) -> Self {
+        Self::with(Art::Person(user, mood), name)
+    }
+
+    fn with(art: Art, text: &'a str) -> Self {
+        Self {
+            art,
+            text,
+            note: String::new(),
+            middle: false,
+        }
+    }
+
+    /// A smaller line below the heading.
+    pub fn note(self, note: impl Into<String>) -> Self {
+        Self {
+            note: note.into(),
+            ..self
+        }
+    }
+
+    /// Big and in the middle: a person, or a question.
+    pub fn middle(self) -> Self {
+        Self {
+            middle: true,
+            ..self
+        }
+    }
+
+    fn color(&self) -> Color32 {
+        match self.art {
+            Art::Sign(_, color) => color,
+            Art::Person(user, mood) => backdrop(mood.face.unwrap_or(user)),
+        }
+    }
+
+    /// Where the middle of the picture is, from the top left corner of the sheet.
+    fn centre(&self, width: f32) -> Vec2 {
+        if self.middle {
+            vec2(width / 2.0, 62.0)
+        } else {
+            vec2(EDGE + 23.0, 46.0)
+        }
+    }
+
+    /// True if the cross was clicked.
+    fn show(&self, ui: &mut Ui) -> bool {
+        let top = ui.cursor().min;
+        let width = ui.available_width();
+        let cross = Rect::from_min_size(top + vec2(width - 30.0, 0.0), Vec2::splat(33.0));
+        let art = |ui: &mut Ui, d: f32| match self.art {
+            Art::Sign(glyph, color) => {
+                let (rect, _) = ui.allocate_exact_size(Vec2::splat(d), Sense::hover());
+                emblem(ui.painter(), rect, glyph, color);
+            }
+            Art::Person(user, mood) => avatar(ui, user, d - 4.0, mood),
+        };
+        let heading = |size: f32| egui::Label::new(title(self.text).font(semibold(size)));
+        if self.middle {
+            ui.vertical_centered(|ui| {
+                ui.spacing_mut().item_spacing.y = 4.0;
+                ui.add_space(8.0);
+                art(ui, 68.0);
+                ui.add_space(4.0);
+                ui.add(heading(20.0).selectable(false).wrap());
+                if !self.note.is_empty() {
+                    ui.add(egui::Label::new(secondary(&self.note)).wrap());
+                }
+            });
+        } else {
+            let room = (width - 46.0 - 12.0 - 42.0).max(60.0);
+            let p = ui.painter();
+            let whole = p.layout_no_wrap(self.text.into(), semibold(18.0), c::TEXT);
+            let font = if whole.size().x > room { 15.0 } else { 18.0 };
+            ui.horizontal(|ui| {
+                ui.set_min_height(48.0);
+                ui.spacing_mut().item_spacing.x = 12.0;
+                art(ui, 46.0);
+                ui.allocate_ui_with_layout(vec2(room, 46.0), Layout::top_down(Align::Min), |ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    let lines = if self.note.is_empty() { 23.0 } else { 41.0 };
+                    ui.add_space((46.0 - lines) / 2.0);
+                    ui.add(heading(font).selectable(false).truncate());
+                    if !self.note.is_empty() {
+                        ui.add(egui::Label::new(secondary(&self.note)).truncate());
+                    }
+                });
+            });
+        }
+        // Beside the rest: it takes no room.
+        let mut corner = ui.new_child(UiBuilder::new().max_rect(cross));
+        round_button(&mut corner, crate::icon::X, 28.0, Tone::Plain)
+            .on_hover_text(tr("Close", "Закрыть"))
+            .clicked()
+    }
+}
+
+/// A light on the rounded card `rect`, brightest at `centre` and gone at `reach`.
+fn glow(p: &egui::Painter, rect: Rect, centre: egui::Pos2, reach: f32, color: Color32) {
+    const RAYS: u32 = 72;
+    const RINGS: u32 = 6;
+    let radius = f32::from(size::SHEET_RADIUS);
+    let inner = rect.shrink(radius);
+    let holds = |at: egui::Pos2| inner.distance_to_pos(at) <= radius;
+    let mut mesh = egui::Mesh::default();
+    mesh.colored_vertex(centre, color.gamma_multiply(0.26));
+    for ray in 0..RAYS {
+        let angle = std::f32::consts::TAU * ray as f32 / RAYS as f32;
+        let along = Vec2::angled(angle);
+        // How far it is to the edge of the card.
+        let (mut near, mut far) = (0.0, reach);
+        if holds(centre + along * reach) {
+            near = reach;
+        } else {
+            for _ in 0..10 {
+                let half = f32::midpoint(near, far);
+                if holds(centre + along * half) {
+                    near = half;
+                } else {
+                    far = half;
+                }
+            }
+        }
+        for ring in 1..=RINGS {
+            let r = near.min(reach * ring as f32 / RINGS as f32);
+            let left = 1.0 - r / reach;
+            let color = color.gamma_multiply(0.26 * left * left);
+            mesh.colored_vertex(centre + along * r, color);
+        }
+    }
+    let at = |ray: u32, ring: u32| 1 + (ray % RAYS) * RINGS + ring;
+    for ray in 0..RAYS {
+        mesh.add_triangle(0, at(ray, 0), at(ray + 1, 0));
+        for ring in 1..RINGS {
+            let (a, b) = (at(ray, ring - 1), at(ray + 1, ring - 1));
+            let (c, d) = (at(ray, ring), at(ray + 1, ring));
+            mesh.add_triangle(a, c, d);
+            mesh.add_triangle(a, d, b);
+        }
+    }
+    p.add(egui::Shape::mesh(mesh));
+}
+
 /// A sheet slides up from the bottom. Returns what `add` does and whether the sheet has
 /// gone: dismissed with its cross, a swipe down, a click outside or Esc.
-pub fn sheet<R>(ui: &Ui, id: &str, heading: &str, add: impl FnOnce(&mut Ui) -> R) -> (R, bool) {
-    let (r, _, gone) = sheet_with(ui, id, heading, 90.0, add, |_| None);
+pub fn sheet<R>(ui: &Ui, id: &str, head: &Head<'_>, add: impl FnOnce(&mut Ui) -> R) -> (R, bool) {
+    let (r, _, gone) = sheet_with(ui, id, head, 0.0, add, |_| None);
     (r, gone)
 }
 
@@ -1178,14 +1656,19 @@ pub fn sheet<R>(ui: &Ui, id: &str, heading: &str, add: impl FnOnce(&mut Ui) -> R
 pub fn question<R>(
     ui: &Ui,
     id: &str,
-    heading: &str,
+    head: &Head<'_>,
     (yes, danger): (&str, bool),
     add: impl FnOnce(&mut Ui) -> R,
 ) -> (R, Option<Answer>) {
-    let (r, chosen, gone) = sheet_with(ui, id, heading, 156.0, add, |ui| answer(ui, yes, danger));
+    let (r, chosen, gone) = sheet_with(ui, id, head, 82.0, add, |ui| answer(ui, yes, danger));
     let yes = chosen.filter(|a| *a == Answer::Yes);
     (r, if gone { Some(Answer::No) } else { yes })
 }
+
+/// Between a sheet and what is on it.
+const EDGE: f32 = 14.0;
+/// Between a sheet and the window.
+const AROUND: f32 = 8.0;
 
 /// Where a sheet is between frames.
 #[derive(Clone, Copy)]
@@ -1198,12 +1681,12 @@ struct Slide {
     leaving: bool,
 }
 
-/// `margin`: height of everything but the part that scrolls.
+/// `foot_height`: of what `foot` adds.
 fn sheet_with<R>(
     ui: &Ui,
     id: &str,
-    heading: &str,
-    margin: f32,
+    head: &Head<'_>,
+    foot_height: f32,
     add: impl FnOnce(&mut Ui) -> R,
     foot: impl FnOnce(&mut Ui) -> Option<Answer>,
 ) -> (R, Option<Answer>, bool) {
@@ -1222,11 +1705,13 @@ fn sheet_with<R>(
         });
     slide.frame = frame;
 
-    let tallest = (screen.height() - margin - 40.0).max(120.0);
-    let width = screen.width().min(460.0);
+    let head_height = if head.middle { 150.0 } else { 78.0 };
+    let rest = head_height + foot_height + EDGE + AROUND + 48.0;
+    let tallest = (screen.height() - rest).max(120.0);
+    let width = screen.width().min(460.0) - AROUND * 2.0;
     let there = (1.0 - slide.offset / slide.height.max(1.0)).clamp(0.0, 1.0);
     let area = Modal::default_area(id)
-        .anchor(Align2::CENTER_BOTTOM, vec2(0.0, slide.offset))
+        .anchor(Align2::CENTER_BOTTOM, vec2(0.0, slide.offset - AROUND))
         .constrain(false)
         .fade_in(false);
     let r = Modal::new(id)
@@ -1235,27 +1720,20 @@ fn sheet_with<R>(
         .frame(
             Frame::new()
                 .fill(c::SECTION)
-                .corner_radius(CornerRadius {
-                    nw: size::SHEET_RADIUS,
-                    ne: size::SHEET_RADIUS,
-                    sw: 0,
-                    se: 0,
-                })
-                .inner_margin(Margin {
-                    left: 14,
-                    right: 14,
-                    top: 8,
-                    bottom: size::BOTTOM,
-                }),
+                .stroke(Stroke::new(1.0, c::LINE))
+                .corner_radius(size::SHEET_RADIUS)
+                .inner_margin(Margin::symmetric(EDGE as i8 - 1, 8)),
         )
         .show(ctx, |ui| {
-            ui.set_width(width - 28.0);
+            ui.set_width(width - EDGE * 2.0);
             // Under everything else: a swipe may start anywhere, clicks still get through.
             let whole = Rect::from_min_size(
-                ui.max_rect().min - vec2(14.0, 8.0),
+                ui.max_rect().min - vec2(EDGE, 9.0),
                 vec2(width, slide.height),
             );
             let swipe = ui.interact(whole, id.with("swipe"), Sense::drag());
+            let at = whole.min + head.centre(width);
+            glow(ui.painter(), whole.shrink(1.0), at, 210.0, head.color());
             let (handle, _) =
                 ui.allocate_exact_size(vec2(ui.available_width(), 6.0), Sense::hover());
             ui.painter().rect_filled(
@@ -1263,19 +1741,8 @@ fn sheet_with<R>(
                 2.0,
                 c::CONTROL,
             );
-            let mut cross = false;
-            ui.horizontal(|ui| {
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    cross = round_button(ui, crate::icon::X, 28.0, Tone::Plain)
-                        .on_hover_text(tr("Close", "Закрыть"))
-                        .clicked();
-                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                        let heading = RichText::new(heading).font(semibold(18.0));
-                        ui.add(egui::Label::new(heading).selectable(false).truncate());
-                    });
-                });
-            });
-            ui.add_space(4.0);
+            let cross = head.show(ui);
+            ui.add_space(10.0);
             let r = ScrollArea::vertical()
                 .max_height(tallest)
                 // The area offers the height it had before; the content decides instead.
@@ -1283,14 +1750,20 @@ fn sheet_with<R>(
                 .auto_shrink([false, true])
                 .show(ui, add)
                 .inner;
-            (r, foot(ui), swipe, cross)
+            let answer = foot(ui);
+            if foot_height > 0.0 {
+                ui.add_space(4.0);
+            }
+            (r, answer, swipe, cross)
         });
     let dismissed = r.should_close();
     let (inner, answer, swipe, cross) = r.inner;
 
     let height = r.response.rect.height();
+    // Out of the window.
+    let away = height + AROUND;
     if slide.height == 0.0 {
-        slide.offset = height;
+        slide.offset = away;
     }
     slide.height = height;
     slide.leaving |= dismissed || cross || answer == Some(Answer::No);
@@ -1301,7 +1774,7 @@ fn sheet_with<R>(
         if swipe.drag_stopped() && (slide.offset > height * 0.3 || (fast && slide.offset > 12.0)) {
             slide.leaving = true;
         }
-        let target = if slide.leaving { height } else { 0.0 };
+        let target = if slide.leaving { away } else { 0.0 };
         let dt = ctx.input(|i| i.stable_dt).min(0.05);
         slide.offset += (target - slide.offset) * (1.0 - (-18.0 * dt).exp());
         if (target - slide.offset).abs() < 1.0 {
@@ -1310,7 +1783,7 @@ fn sheet_with<R>(
             ctx.request_repaint();
         }
     }
-    let gone = slide.leaving && slide.offset >= height;
+    let gone = slide.leaving && slide.offset >= away;
     if gone {
         ctx.data_mut(|d| d.remove::<Slide>(id));
         ctx.request_repaint();
@@ -1352,7 +1825,7 @@ pub fn input(ui: &mut Ui, edit: TextEdit<'_>, width: f32, enabled: bool) -> Resp
 }
 
 pub fn field(ui: &mut Ui, label: &str, value: &mut String, hint: &str) {
-    ui.label(secondary(label));
+    caption(ui, label);
     let edit = TextEdit::singleline(value).hint_text(hint);
     input(ui, edit, f32::INFINITY, true);
     ui.add_space(4.0);
@@ -1449,13 +1922,50 @@ pub fn choice(ui: &mut Ui, shown: &str, add: impl FnOnce(&mut Ui)) {
         icon(crate::icon::CARET_DOWN, 13.0),
         c::TEXT_SECONDARY,
     );
+    list(&resp, add);
+}
+
+/// The list that opens when `resp` is clicked.
+fn list(resp: &Response, add: impl FnOnce(&mut Ui)) {
+    let width = resp.rect.width() - 16.0;
     egui::Popup::menu(&clickable(resp.clone()))
         .id(resp.id.with("list"))
-        .width(face.width() - 16.0)
+        .width(width)
         .show(|ui| {
-            ui.set_width(face.width() - 16.0);
+            ui.set_width(width);
             ScrollArea::vertical().max_height(220.0).show(ui, add);
         });
+}
+
+/// A line of a [`group`] with a list to choose from: what it is, and below it what is chosen.
+pub fn pick(ui: &mut Ui, glyph: &str, name: &str, shown: &str, add: impl FnOnce(&mut Ui)) {
+    divide(ui);
+    let size = vec2(ui.available_width(), 58.0);
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    let sunk = lit(ui, rect, &resp);
+    let p = ui.painter();
+    let left = rect.left() + 12.0 + sunk;
+    let tile = egui::pos2(left + 16.0, rect.center().y);
+    sign(p, tile, 32.0, glyph, tint(glyph));
+    let room = rect.width() - 12.0 - 32.0 - 12.0 - 34.0;
+    for (text, font, color, y) in [
+        (name, regular(12.0), c::TEXT_SECTION, -11.0),
+        (shown, regular(15.0), c::TEXT, 8.0),
+    ] {
+        let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), font, color);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(room);
+        let galley = p.layout_job(job);
+        let at = egui::pos2(left + 44.0, rect.center().y + y - galley.size().y / 2.0);
+        p.galley(at, galley, color);
+    }
+    p.text(
+        rect.right_center() - vec2(20.0, 0.0),
+        Align2::CENTER_CENTER,
+        crate::icon::CARET_DOWN,
+        icon(crate::icon::CARET_DOWN, 13.0),
+        c::GREY,
+    );
+    list(&resp, add);
 }
 
 /// One line of a list in [`choice`].
@@ -1463,35 +1973,49 @@ pub fn option(ui: &mut Ui, text: &str, chosen: bool) -> Response {
     row(ui, 34.0, |ui| {
         let color = if chosen { c::ACCENT } else { c::TEXT };
         let text = RichText::new(text).font(regular(14.0)).color(color);
-        ui.add(egui::Label::new(text).truncate());
-    })
-}
-
-/// A setting that is on or off.
-pub fn switch(ui: &mut Ui, on: &mut bool, text: &str) {
-    let r = row(ui, size::ROW_HEIGHT, |ui| {
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let (rect, _) = ui.allocate_exact_size(vec2(42.0, 24.0), Sense::hover());
-            let t = ui
-                .ctx()
-                .animate_bool_with_time(ui.scope_id().with(text), *on, 0.1);
-            let p = ui.painter();
-            let (track, side) = if *on {
-                (c::ACCENT, c::ACCENT_DEEP)
-            } else {
-                (c::CONTROL, c::BUTTON_SIDE)
-            };
-            p.rect_filled(rect, 12.0, side);
-            p.rect_filled(rect.with_max_y(rect.bottom() - 2.0), 11.0, track);
-            let x = egui::lerp(rect.left() + 11.0..=rect.right() - 11.0, t);
-            p.circle_filled(egui::pos2(x, rect.center().y - 1.0), 8.0, c::TEXT);
+            if chosen {
+                ui.label(glyph(crate::icon::CHECK_CIRCLE, 17.0, c::ACCENT));
+            }
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                let text = RichText::new(text).font(regular(14.0));
                 ui.add(egui::Label::new(text).truncate());
             });
         });
-    });
-    if r.clicked() {
+    })
+}
+
+/// A setting that is on or off, a line of a [`group`].
+pub fn switch(ui: &mut Ui, on: &mut bool, text: &str) {
+    const KNOB: Vec2 = vec2(42.0, 24.0);
+    divide(ui);
+    let width = ui.available_width();
+    let room = width - 14.0 - 10.0 - KNOB.x - 14.0;
+    let text_shape = ui
+        .painter()
+        .layout(text.to_owned(), regular(14.0), c::TEXT, room);
+    let height = (text_shape.size().y + 20.0).max(46.0);
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, height), Sense::click());
+    let sunk = lit(ui, rect, &resp);
+    let t = ui
+        .ctx()
+        .animate_bool_with_time(ui.scope_id().with(text), *on, 0.1);
+    let p = ui.painter();
+    let at = rect.left_center() + vec2(14.0 + sunk, -text_shape.size().y / 2.0);
+    p.galley(at, text_shape, c::TEXT);
+    let knob = Rect::from_center_size(
+        rect.right_center() - vec2(14.0 + sunk + KNOB.x / 2.0, 0.0),
+        KNOB,
+    );
+    let (track, side) = if *on {
+        (c::ACCENT, c::ACCENT_DEEP)
+    } else {
+        (c::CONTROL, c::BUTTON_SIDE)
+    };
+    p.rect_filled(knob, 12.0, side);
+    p.rect_filled(knob.with_max_y(knob.bottom() - 2.0), 11.0, track);
+    let x = egui::lerp(knob.left() + 11.0..=knob.right() - 11.0, t);
+    p.circle_filled(egui::pos2(x, knob.center().y - 1.0), 8.0, c::TEXT);
+    if clickable(resp).clicked() {
         *on = !*on;
     }
 }
@@ -1502,7 +2026,7 @@ const TRACK: f32 = 12.0;
 fn track(ui: &Ui, rect: Rect, at: f32, fill: Color32) {
     let bar = Rect::from_center_size(rect.center(), vec2(rect.width(), TRACK));
     let p = ui.painter();
-    p.rect_filled(bar, TRACK / 2.0, c::BUTTON_SIDE);
+    p.rect_filled(bar, TRACK / 2.0, c::GROUP_SIDE);
     let full = bar.with_max_x(egui::lerp(bar.x_range(), at));
     if full.width() >= TRACK {
         p.rect_filled(full, TRACK / 2.0, fill);

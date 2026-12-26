@@ -133,7 +133,7 @@ impl App {
         let v = self.newest();
         if o.upkeep.updating.is_some() {
             let text = tr("Updating the server…", "Обновление сервера…");
-            menu_row(ui, icon::DOWNLOAD_SIMPLE, text, false);
+            crate::widgets::busy_row(ui, icon::DOWNLOAD_SIMPLE, text);
             return;
         }
         let Some(about) = o.outdated(v) else {

@@ -11,7 +11,7 @@ use crate::config::{DEFAULT_THRESHOLD, Volume};
 use crate::icon;
 use crate::invite::Invite;
 use crate::update::{self, Version};
-use crate::widgets::{self, Answer, field, menu_row, question, secondary};
+use crate::widgets::{self, Answer, Head, field, group, hint, menu_row, question, secondary};
 
 /// How often to look for a new version, at most.
 const LOOK_FOR_UPDATE: Duration = Duration::from_secs(24 * 60 * 60);
@@ -119,12 +119,12 @@ impl App {
         });
         let heading = tr("Join this server?", "Войти на этот сервер?");
         let join = (tr("Join", "Войти"), false);
-        let ((), mut chosen) = question(ui, "invite", heading, join, |ui| {
-            if let Some(b) = known {
-                ui.label(widgets::title(&b.name));
-            }
-            ui.label(secondary(&d.invite.address));
-            ui.add_space(6.0);
+        let head = Head::new(icon::USER_PLUS, heading).middle();
+        let head = head.note(match known {
+            Some(b) => format!("{} · {}", b.name, d.invite.address),
+            None => d.invite.address.clone(),
+        });
+        let ((), mut chosen) = question(ui, "invite", &head, join, |ui| {
             field(
                 ui,
                 tr("Nickname", "Ник"),
@@ -194,22 +194,26 @@ impl App {
     }
 
     pub(super) fn key_menu(ui: &mut Ui, act: &mut Vec<Action>) {
-        ui.label(secondary(tr(
-            "Servers know you by a secret key on this computer. Take it to another one to stay the same person there, with your role.",
-            "Серверы узнают вас по секретному ключу на этом компьютере. Перенесите его на другой, чтобы остаться собой и сохранить роль.",
-        )));
-        ui.add_space(6.0);
-        let copy = tr("Copy my key…", "Скопировать мой ключ…");
-        if menu_row(ui, icon::KEY, copy, false).clicked() {
-            act.push(Action::CopyKey);
-        }
-        let enter = tr(
-            "Use a key from another computer…",
-            "Ввести ключ с другого компьютера…",
+        hint(
+            ui,
+            tr(
+                "Servers know you by a secret key on this computer. Take it to another one to stay the same person there, with your role.",
+                "Серверы узнают вас по секретному ключу на этом компьютере. Перенесите его на другой, чтобы остаться собой и сохранить роль.",
+            ),
         );
-        if menu_row(ui, icon::PENCIL_SIMPLE, enter, false).clicked() {
-            act.push(Action::EnterKey);
-        }
+        group(ui, |ui| {
+            let copy = tr("Copy my key…", "Скопировать мой ключ…");
+            if menu_row(ui, icon::KEY, copy, false).clicked() {
+                act.push(Action::CopyKey);
+            }
+            let enter = tr(
+                "Use a key from another computer…",
+                "Ввести ключ с другого компьютера…",
+            );
+            if menu_row(ui, icon::PENCIL_SIMPLE, enter, false).clicked() {
+                act.push(Action::EnterKey);
+            }
+        });
     }
 
     /// What the key is worth is said before it is copied, not after.
@@ -219,12 +223,20 @@ impl App {
         }
         let heading = tr("Copy the key?", "Скопировать ключ?");
         let yes = (tr("Copy", "Скопировать"), true);
-        let ((), chosen) = question(ui, "copy-key", heading, yes, |ui| {
-            ui.label(secondary(tr(
+        let ((), chosen) = question(
+            ui,
+            "copy-key",
+            &Head::new(icon::KEY, heading).middle(),
+            yes,
+            |ui| {
+                super::view::words(ui, |ui| {
+                    ui.label(secondary(tr(
                 "Whoever has this key can act as you on every server, with your role. It is only for your own computers: never send it to anybody, whoever asks.",
                 "С этим ключом можно войти от вашего имени на любой сервер и с вашей ролью. Он только для ваших компьютеров: никому его не отправляйте, кто бы ни просил.",
-            )));
-        });
+            )))
+                });
+            },
+        );
         match chosen {
             Some(Answer::Yes) => {
                 self.copying_key = false;
@@ -258,22 +270,28 @@ impl App {
         };
         let heading = tr("Key from another computer", "Ключ с другого компьютера");
         let yes = (tr("Replace", "Заменить"), true);
-        let ((), chosen) = question(ui, "key", heading, yes, |ui| {
-            field(ui, tr("Key", "Ключ"), &mut d.code, "teamsay-key-…");
-            if d.wrong {
-                fault(
-                    ui,
-                    tr(
-                        "This is not a complete key. Copy it again on the other computer.",
-                        "Это не ключ или он скопирован не полностью. Скопируйте его ещё раз на другом компьютере.",
-                    ),
-                );
-            }
-            ui.label(secondary(tr(
+        let ((), chosen) = question(
+            ui,
+            "key",
+            &Head::new(icon::KEY, heading).middle(),
+            yes,
+            |ui| {
+                field(ui, tr("Key", "Ключ"), &mut d.code, "teamsay-key-…");
+                if d.wrong {
+                    fault(
+                        ui,
+                        tr(
+                            "This is not a complete key. Copy it again on the other computer.",
+                            "Это не ключ или он скопирован не полностью. Скопируйте его ещё раз на другом компьютере.",
+                        ),
+                    );
+                }
+                ui.label(secondary(tr(
                 "The key of this computer will be replaced. If you still need it, copy it first.",
                 "Ключ этого компьютера будет заменён. Если он ещё нужен, сначала скопируйте его.",
             )));
-        });
+            },
+        );
         match chosen {
             Some(Answer::Yes) => {
                 let Some(id) = crate::identity::replace(&d.code) else {
@@ -447,8 +465,10 @@ impl App {
             Update::Found(v) => tf!("Update to {v}", "Обновить до {v}"; v),
             Update::Loading(v) => tf!("Downloading {v}…", "Загрузка {v}…"; v),
         };
-        let r = menu_row(ui, icon::DOWNLOAD_SIMPLE, &text, false);
-        if r.clicked() && matches!(self.update, Update::Found(_)) {
+        if matches!(self.update, Update::Loading(_)) {
+            return widgets::busy_row(ui, icon::DOWNLOAD_SIMPLE, &text);
+        }
+        if menu_row(ui, icon::DOWNLOAD_SIMPLE, &text, false).clicked() {
             act.push(Action::InstallUpdate);
         }
     }
@@ -482,7 +502,6 @@ impl App {
                 done,
             });
         }
-        ui.add_space(4.0);
     }
 
     pub(super) fn set_volume(&mut self, user: u32, percent: u16, done: bool) {

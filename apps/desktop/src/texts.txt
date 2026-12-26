@@ -1241,15 +1241,35 @@ uk Прибрати
 kk Алып тастау
 ky Алып салуу
 
-= {} · loss {loss}%
-de {} · Verlust {loss} %
-es {} · pérdida {loss} %
-fr {} · perte {loss} %
-pt {} · perda {loss}%
-tr {} · kayıp %{loss}
-uk {} · втрати {loss} %
-kk {} · шығын {loss} %
-ky {} · жоготуу {loss} %
+= Online
+de Online
+es En línea
+fr En ligne
+pt Online
+tr Çevrimiçi
+uk У мережі
+kk Желіде
+ky Желиде
+
+= Ping, ms
+de Ping, ms
+es Ping, ms
+fr Ping, ms
+pt Ping, ms
+tr Ping, ms
+uk Пінг, мс
+kk Пинг, мс
+ky Пинг, мс
+
+= Loss, %
+de Verlust, %
+es Pérdida, %
+fr Perte, %
+pt Perda, %
+tr Kayıp, %
+uk Втрати, %
+kk Жоғалту, %
+ky Жоготуу, %
 
 = Create channel…
 de Kanal erstellen…

@@ -292,14 +292,14 @@ fn an_owner_moderates_from_the_window() {
     let guest = server.link("Guest", &guest_key).unwrap();
     s.wait("Guest");
     s.click("Guest");
-    s.wait("Member · Lobby");
+    s.wait("Member");
     assert!(!s.shows("Mute for everyone"));
     s.key(Key::Escape);
     s.settle();
     s.menu();
-    s.wait("Become owner…");
-    assert!(!s.shows("Bans…") && !s.shows("Create channel…"));
-    s.click("Become owner…");
+    s.wait("Become owner");
+    assert!(!s.shows("Bans") && !s.shows("Create channel"));
+    s.click("Become owner");
     s.fill("32 characters", &token);
     s.click("Confirm");
     s.wait("new role: Owner");
@@ -312,16 +312,16 @@ fn an_owner_moderates_from_the_window() {
     s.click("Unmute");
     s.wait("can talk again");
     s.click("Guest");
-    s.click("Change role…");
+    s.click("Change role");
     s.click("Moderator");
     s.hears("Guest: new role, Moderator");
     s.click("Guest");
-    s.click("Change role…");
+    s.click("Change role");
     s.click("Administrator");
     s.hears("Guest: new role, Administrator");
 
     s.click("Guest");
-    s.click("Kick…");
+    s.click("Kick");
     s.fill("the user will see it", "noise");
     s.click("Kick");
     let want = Removed {
@@ -333,7 +333,7 @@ fn an_owner_moderates_from_the_window() {
 
     let guest = server.link("Guest", &guest_key).unwrap();
     s.click("Guest");
-    s.click("Ban…");
+    s.click("Ban");
     s.click("forever");
     s.click("Ban");
     assert_eq!(connect_error(&closed(&guest)), "you were banned");
@@ -342,8 +342,8 @@ fn an_owner_moderates_from_the_window() {
     assert_eq!(connect_error(&refused), "you are banned on this server");
 
     s.menu();
-    s.click("Manage the server…");
-    s.click("Bans…");
+    s.click("Manage the server");
+    s.click("Bans");
     s.wait("forever · banned by Tester");
     s.click("Unban");
     s.wait("No bans");
@@ -351,8 +351,8 @@ fn an_owner_moderates_from_the_window() {
     let guest = server.link("Guest", &guest_key).unwrap();
 
     s.menu();
-    s.click("Manage the server…");
-    s.click("Audit log…");
+    s.click("Manage the server");
+    s.click("Audit log");
     s.wait("unbanned Guest");
     s.wait("banned Guest forever");
     s.wait("kicked Guest, reason: noise");
@@ -360,14 +360,14 @@ fn an_owner_moderates_from_the_window() {
     s.close_sheet();
 
     s.click("Guest");
-    s.click("Transfer the server…");
+    s.click("Transfer the server");
     s.click("Transfer");
     s.hears("Your role is now: Administrator");
     s.hears("Guest: new role, Owner");
     // The new owner is out of reach.
     s.click("Guest");
-    s.wait("Owner · Lobby");
-    assert!(!s.shows("Kick…") && !s.shows("Mute for everyone"));
+    s.wait("Owner");
+    assert!(!s.shows("Kick") && !s.shows("Mute for everyone"));
     drop(guest);
 }
 
@@ -409,8 +409,8 @@ fn a_server_password_is_set_and_asked_for() {
     });
     s.wait("new role: Owner");
     s.menu();
-    s.click("Manage the server…");
-    s.click("Server password…");
+    s.click("Manage the server");
+    s.click("Server password");
     s.click("Password to connect");
     s.click("password for everyone");
     s.frame(vec![Input::Text("pass".into())]);
@@ -459,8 +459,8 @@ fn channels_are_managed_from_the_window() {
 
     s.wait("new role: Owner");
     s.menu();
-    s.click("Manage the server…");
-    s.click("Create channel…");
+    s.click("Manage the server");
+    s.click("Create channel");
     s.fill("up to 40 characters", "Raid");
     s.click("Create");
     s.wait("New channel");
@@ -469,7 +469,7 @@ fn channels_are_managed_from_the_window() {
     s.click("Raid");
     s.hears("You joined “Raid”");
     s.press("Raid", PointerButton::Secondary);
-    s.click("Channel settings…");
+    s.click("Channel settings");
     s.click("Raid");
     s.key(Key::End);
     s.frame(vec![Input::Text("2".into())]);
@@ -480,7 +480,7 @@ fn channels_are_managed_from_the_window() {
     let guest = Screen::online(&server, "Guest");
     let mut guest = guest;
     s.press("Raid2", PointerButton::Secondary);
-    s.click("Channel settings…");
+    s.click("Channel settings");
     s.click("Password to join");
     s.click("password for everyone");
     s.frame(vec![Input::Text("pass".into())]);
@@ -495,7 +495,7 @@ fn channels_are_managed_from_the_window() {
     drop(guest);
     s.settle();
     s.press("Raid2", PointerButton::Secondary);
-    s.click("Channel settings…");
+    s.click("Channel settings");
     s.click("Password to join");
     s.click("Save");
     let start = Instant::now();
@@ -507,7 +507,7 @@ fn channels_are_managed_from_the_window() {
 
     // Room for five, then a place to be away: silent, for any number.
     s.press("Raid2", PointerButton::Secondary);
-    s.click("Channel settings…");
+    s.click("Channel settings");
     s.click(icon::TROPHY);
     s.click("No limit");
     s.click("5");
@@ -517,7 +517,7 @@ fn channels_are_managed_from_the_window() {
     assert!(!s.app.shared.gate.muted.load(Ordering::Relaxed));
     s.settle();
     s.press("Raid2", PointerButton::Secondary);
-    s.click("Channel settings…");
+    s.click("Channel settings");
     s.click("AFK channel, no voice");
     s.click("after 30 min");
     s.click("after 15 min");
@@ -542,7 +542,7 @@ fn channels_are_managed_from_the_window() {
     s.settle();
 
     s.press("Raid2", PointerButton::Secondary);
-    s.click("Delete…");
+    s.click("Delete");
     s.click("Delete");
     s.wait("Channel deleted");
     s.frame(vec![]);
@@ -569,10 +569,10 @@ fn roles_are_made_and_decide_who_enters() {
 
     // A new role is the lowest one, then it goes up.
     s.menu();
-    s.click("Manage the server…");
-    s.click("Roles…");
+    s.click("Manage the server");
+    s.click("Roles");
     s.wait("for newcomers");
-    s.click("Create role…");
+    s.click("Create role");
     s.fill("up to 24 characters", "Raider");
     s.click("Member: talks and writes");
     s.click("I choose myself");
@@ -588,7 +588,9 @@ fn roles_are_made_and_decide_who_enters() {
     s.close_sheet();
 
     s.press("Raid", PointerButton::Secondary);
-    s.click("Channel settings…");
+    s.click("Channel settings");
+    s.settle();
+    s.scroll(400.0);
     s.click("Only for some roles");
     s.click("Raider");
     s.click("Save");
@@ -599,7 +601,7 @@ fn roles_are_made_and_decide_who_enters() {
     guest.click("Raid");
     guest.wait("Could not join the channel: you do not have the right to do this");
     s.click("Guest");
-    s.click("Change role…");
+    s.click("Change role");
     s.click("Raider");
     guest.hears("Your role is now: Raider");
     guest.click("Raid");
@@ -610,10 +612,10 @@ fn roles_are_made_and_decide_who_enters() {
     // Without the role the default one is left, and the room is closed again.
     s.settle();
     s.menu();
-    s.click("Manage the server…");
-    s.click("Roles…");
+    s.click("Manage the server");
+    s.click("Roles");
     s.click("Raider");
-    s.click("Delete…");
+    s.click("Delete");
     s.click("Delete");
     guest.wait("Message to everyone");
     guest.click(icon::CARET_LEFT);
@@ -1148,8 +1150,8 @@ fn a_key_from_another_computer_replaces_this_one() {
     let server = Server::start(Store::open_in_memory().unwrap());
     let mut s = Screen::online(&server, "Tester");
     s.own();
-    s.click("My key…");
-    s.click("Copy my key…");
+    s.click("My key");
+    s.click("Copy my key");
     // Only after it has said what the key is worth.
     s.wait("Copy the key?");
     s.click("Copy");
@@ -1157,8 +1159,8 @@ fn a_key_from_another_computer_replaces_this_one() {
     s.settle();
     let mine = s.app.identity.as_ref().unwrap().key.public_key();
     s.own();
-    s.click("My key…");
-    s.click("Use a key from another computer…");
+    s.click("My key");
+    s.click("Use a key from another computer");
     s.fill("teamsay-key-…", "teamsay-key-123");
     s.click("Replace");
     s.wait("This is not a complete key. Copy it again on the other computer.");
@@ -1210,14 +1212,14 @@ fn the_owner_updates_the_server_from_the_menu() {
     let new = crate::update::Version::parse("99.0.0").unwrap();
     s.app.update = Update::Found(new);
     s.menu();
-    s.wait("Become owner…");
-    assert!(!s.shows("Update the server to 99.0.0…"));
-    s.click("Become owner…");
+    s.wait("Become owner");
+    assert!(!s.shows("Update the server to 99.0.0"));
+    s.click("Become owner");
     s.fill("32 characters", &token);
     s.click("Confirm");
     s.wait("new role: Owner");
     s.menu();
-    s.click("Update the server to 99.0.0…");
+    s.click("Update the server to 99.0.0");
     s.wait("Update the server");
     assert!(!upkeep.request.exists());
     s.click("Update");
@@ -1229,7 +1231,7 @@ fn the_owner_updates_the_server_from_the_menu() {
     std::fs::write(&upkeep.status, "failed\nno network\n").unwrap();
     std::fs::remove_file(&upkeep.request).unwrap();
     s.wait("The server was not updated: no network");
-    s.wait("Update the server to 99.0.0…");
+    s.wait("Update the server to 99.0.0");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -1250,4 +1252,142 @@ fn a_new_version_is_offered() {
     s.app.news.0.send(News::Installed).unwrap();
     s.frame(vec![]);
     assert!(s.app.quit && s.app.restart == Some(vec![]));
+}
+
+impl Screen {
+    /// Writes what is on the screen to `name`.ppm in the folder `TEAMSAY_PICTURES`.
+    fn picture(&mut self, name: &str) {
+        use crate::raster::{Painter, Target, pack};
+        const SCALE: f32 = 2.0;
+        let (w, h) = (720, 1280);
+        self.app.toasts.clear();
+        self.settle();
+        // A context of its own has all the glyphs in its first picture.
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        ctx.set_pixels_per_point(SCALE);
+        let mut painter = Painter::default();
+        let mut pixels = vec![pack(crate::theme::c::BG); w * h];
+        for i in 0..30 {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(360.0, 640.0))),
+                time: Some(f64::from(i) * 0.1),
+                ..RawInput::default()
+            };
+            let app = &mut self.app;
+            let out = ctx.run_ui(input, |ui| app.ui(ui));
+            let shapes = ctx.tessellate(out.shapes, SCALE);
+            painter.update(out.textures_delta);
+            if i == 29 {
+                let mut target = Target {
+                    pixels: &mut pixels,
+                    width: w,
+                    height: h,
+                };
+                painter.paint(&mut target, SCALE, &shapes);
+            }
+        }
+        let folder = std::env::var("TEAMSAY_PICTURES").expect("TEAMSAY_PICTURES is a folder");
+        let mut file = format!("P6\n{w} {h}\n255\n").into_bytes();
+        for p in pixels {
+            file.extend_from_slice(&p.to_be_bytes()[1..]);
+        }
+        std::fs::write(
+            std::path::Path::new(&folder).join(format!("{name}.ppm")),
+            file,
+        )
+        .unwrap();
+    }
+}
+
+/// Not a test: pictures of the sheets, to look at after a change of the design.
+#[test]
+#[ignore = "writes pictures to the folder TEAMSAY_PICTURES"]
+fn pictures_of_the_sheets() {
+    let mut store = Store::open_in_memory().unwrap();
+    let token = store.new_owner_token(Duration::from_secs(60)).unwrap();
+    let server = Server::start(store);
+    let mut s = Screen::online(&server, "Tester");
+    let _guest = server.link("Guest", &key()).unwrap();
+    s.wait("Guest");
+    if let Some(o) = s.app.online() {
+        o.link.send(Request::ClaimOwner {
+            token: OwnerToken(token),
+        });
+    }
+    s.wait("new role: Owner");
+    s.app.cfg.nickname = "Tester".into();
+    let (me, guest) = {
+        let o = s.app.online().unwrap();
+        let guest = o.users.values().find(|u| u.id != o.me).unwrap().id;
+        (o.me, guest)
+    };
+    let sheets = [
+        ("01-server", Sheet::Main),
+        ("02-manage", Sheet::Manage),
+        ("03-own", Sheet::Own),
+        ("04-user", Sheet::User(guest)),
+        ("05-me", Sheet::User(me)),
+        ("06-channel", Sheet::Channel(1)),
+        ("07-roles", Sheet::Roles),
+        ("08-role", Sheet::Role(RoleId(2))),
+        ("09-give-role", Sheet::GiveRole(guest)),
+        ("10-key", Sheet::Key),
+    ];
+    for (name, sheet) in sheets {
+        s.app.sheet = Some(sheet);
+        s.picture(name);
+    }
+    s.app.sheet = None;
+    for (name, page) in [
+        ("11-profile", SettingsPage::Profile),
+        ("12-voice", SettingsPage::Voice),
+        ("13-app", SettingsPage::App),
+    ] {
+        s.app.actions.push(Action::OpenSettings(page));
+        s.picture(name);
+        s.app.settings = None;
+    }
+    let (user, name) = (guest, "Guest".to_owned());
+    let reason = String::new();
+    let dialogs = [
+        (
+            "14-new-channel",
+            AdminDialog::Channel {
+                id: None,
+                settings: ChannelSettings::default(),
+                lock: Lock::default(),
+            },
+        ),
+        (
+            "15-ban",
+            AdminDialog::Ban {
+                user,
+                name: name.clone(),
+                reason: reason.clone(),
+                minutes: 0,
+            },
+        ),
+        ("16-kick", AdminDialog::Kick { user, name, reason }),
+        (
+            "17-delete",
+            AdminDialog::Delete {
+                channel: 1,
+                name: "Lobby".into(),
+            },
+        ),
+        ("18-password", AdminDialog::ServerPassword(Lock::new(false))),
+    ];
+    for (name, dialog) in dialogs {
+        s.app.admin_dialog = Some(dialog);
+        s.picture(name);
+        s.app.admin_dialog = None;
+    }
+    s.app.actions.push(Action::OpenAudit);
+    s.frame(vec![]);
+    s.wait("just now");
+    s.picture("19-audit");
+    s.app.list_window = None;
+    s.app.copying_key = true;
+    s.picture("20-copy-key");
 }
