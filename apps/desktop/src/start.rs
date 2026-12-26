@@ -483,6 +483,7 @@ pub(super) fn check_form(ui: &mut Ui, draft: &Config, check: &mut Option<Check>)
     match check {
         Some(Check { running: Ok(m), .. }) => {
             m.set_voice(threshold(draft));
+            m.set_denoise(draft.denoise);
             // The meter moves.
             ui.ctx().request_repaint_after(Duration::from_millis(50));
             ui.label(secondary(tr(
@@ -506,6 +507,7 @@ fn check_settings(draft: &Config) -> AudioSettings {
         input: name(&draft.input),
         output: name(&draft.output),
         voice: threshold(draft),
+        denoise: draft.denoise,
         ..AudioSettings::default()
     }
 }

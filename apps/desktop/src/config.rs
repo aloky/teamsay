@@ -116,6 +116,8 @@ pub struct Config {
     pub voice: bool,
     /// How loud a voice is, in dBFS.
     pub threshold: i16,
+    /// Noise suppression.
+    pub denoise: bool,
     pub muted: bool,
     pub deafened: bool,
     /// Closing the window keeps TeamSay running in the tray.
@@ -140,6 +142,7 @@ impl Default for Config {
             ptt: DEFAULT_PTT.into(),
             voice: true,
             threshold: DEFAULT_THRESHOLD,
+            denoise: true,
             muted: false,
             deafened: false,
             close_to_tray: true,
@@ -227,6 +230,7 @@ impl Config {
                 (None, "threshold") => {
                     c.threshold = v.parse().unwrap_or(DEFAULT_THRESHOLD);
                 }
+                (None, "denoise") => c.denoise = v == "true",
                 (None, "updates") => c.updates = v == "true",
                 (None, "volume") => c.volumes.extend(Volume::parse(&v)),
                 (None, "muted") => c.muted = v == "true",
@@ -254,7 +258,7 @@ impl Config {
         let mut out = format!(
             "language={}\nnickname={}\ninput={}\noutput={}\nptt={}\nmuted={}\ndeafened={}\n\
              close_to_tray={}\nminimize_to_tray={}\noverlay={}\noverlay_corner={}\n\
-             voice={}\nthreshold={}\nupdates={}\n",
+             voice={}\nthreshold={}\ndenoise={}\nupdates={}\n",
             self.language.code(),
             clean(&self.nickname),
             clean(&self.input),
@@ -268,6 +272,7 @@ impl Config {
             self.overlay_corner.code(),
             self.voice,
             self.threshold,
+            self.denoise,
             self.updates,
         );
         for v in &self.volumes {
@@ -305,6 +310,7 @@ mod tests {
             overlay_corner: Corner::BottomRight,
             voice: true,
             threshold: -52,
+            denoise: false,
             updates: false,
             volumes: vec![Volume {
                 server: "example.org:7443".into(),

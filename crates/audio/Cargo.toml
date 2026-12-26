@@ -14,6 +14,8 @@ teamsay-protocol = { path = "../protocol" }
 cpal = "0.18"
 # libopus bindings (PRD §7); builds libopus with CMake.
 opus = "0.4"
+# RNNoise in Rust: noise suppression. Without its command line program.
+nnnoiseless = { version = "0.5.2", default-features = false }
 # Lock-free SPSC ring buffers between audio callbacks and worker threads (PRD §7.2).
 rtrb = "0.4"
 # Resampling device rates to 48 kHz (PRD §7); e.g. 16 kHz webcam microphones.

@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/protocol", "crates/transport", "crates/audio", "crates/session", "apps/spike", "apps/desktop", "apps/server"]
 
 [workspace.package]
-version = "0.4.1"
+version = "0.5.0"
 edition = "2024"
 rust-version = "1.85"
 license = "MIT OR Apache-2.0"
@@ -52,4 +52,8 @@ x509-parser = { opt-level = "s" }
 opt-level = 3
 
 [profile.dev.package.blake2]
+opt-level = 3
+
+# A neural network over every 10 ms of the microphone.
+[profile.dev.package.nnnoiseless]
 opt-level = 3

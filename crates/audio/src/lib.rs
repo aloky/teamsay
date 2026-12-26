@@ -1,7 +1,8 @@
 //! TeamSay audio pipeline (PRD §8).
 //!
 //! ```text
-//! mic → [capture callback] → ring → [encoder thread] resample 48 kHz mono → Opus
+//! mic → [capture callback] → ring → [encoder thread] resample 48 kHz mono
+//!     → noise suppression → Opus
 //! datagram → [playout thread] jitter buffer per sender → Opus decode/FEC/PLC
 //!          → mix → limiter → ring → [playback callback] → speakers
 //! ```
@@ -11,6 +12,7 @@
 
 pub mod capture;
 pub mod codec;
+pub mod denoise;
 pub mod devices;
 pub mod jitter;
 pub mod level;

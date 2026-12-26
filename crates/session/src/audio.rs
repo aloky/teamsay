@@ -25,6 +25,8 @@ pub struct AudioSettings {
     pub ptt: Option<PttKey>,
     /// Without a key: open while it is louder than this, in dBFS; `None` = always.
     pub voice: Option<f32>,
+    /// Noise suppression.
+    pub denoise: bool,
     /// Jitter buffer depth in 20 ms frames.
     pub jitter_frames: usize,
     pub bitrate: i32,
@@ -37,6 +39,7 @@ impl Default for AudioSettings {
             output: None,
             ptt: Some(PttKey::Key(device_query::Keycode::CapsLock)),
             voice: None,
+            denoise: false,
             jitter_frames: 2,
             bitrate: codec::DEFAULT_BITRATE,
         }
@@ -90,6 +93,10 @@ impl Audio {
         let voice = settings.voice.filter(|_| settings.ptt.is_none());
         shared.gate.voice.store(voice.is_some(), Ordering::Relaxed);
         shared.gate.set_threshold(voice.unwrap_or_default());
+        shared
+            .gate
+            .denoise
+            .store(settings.denoise, Ordering::Relaxed);
 
         let encoder = match pipeline::spawn_encoder(
             mic.samples,
@@ -201,6 +208,7 @@ impl MicCheck {
             _spk: spk.stream,
         };
         check.set_voice(settings.voice);
+        check.set_denoise(settings.denoise);
         Ok(check)
     }
 
@@ -209,6 +217,11 @@ impl MicCheck {
         self.gate.set_threshold(voice.unwrap_or_default());
         self.gate.voice.store(voice.is_some(), Ordering::Relaxed);
         self.gate.open.store(voice.is_none(), Ordering::Relaxed);
+    }
+
+    /// As in [`AudioSettings::denoise`].
+    pub fn set_denoise(&self, denoise: bool) {
+        self.gate.denoise.store(denoise, Ordering::Relaxed);
     }
 }
 

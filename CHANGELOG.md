@@ -2,14 +2,19 @@
 
 What is new in every version, for the people who use it. The text of a version is also the text of its [release](https://github.com/aloky/teamsay/releases).
 
-## 0.4.1 - 2026-12-26
+## 0.5.0 - 2026-12-26
 
-A server for a Raspberry Pi. This version works with servers from 0.2.0 on.
+Others hear you, not your fan. This version works with servers from 0.2.0 on.
 
 ### New
 
+- **Noise suppression.** Takes away fans, hiss and most of the keyboard. It runs on your own computer and is on from the start; turn it off under Settings → Noise suppression, for example to play music.
 - **Server for 64-bit ARM**: a Raspberry Pi with a 64-bit system and cheap ARM servers. The install command and the Docker image are the same as before and pick the right one. We have not tried it on a real Raspberry Pi yet, so tell us how it works on yours.
 - **An owner token of your own choice** for control panels such as Dokploy: the server takes it from `TEAMSAY_OWNER_TOKEN` until it has an owner.
+
+### Improved
+
+- With noise suppression on, "When I talk" opens the microphone for a voice and hardly ever for the keyboard.
 
 ### Fixed
 

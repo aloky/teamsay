@@ -15,9 +15,9 @@ To move a server, people had to stop it and copy the right files. Many run every
   `before-restore-…` beside it. It refuses while the server is running: SQLite cannot leave the WAL mode then.
 - **The image** holds the static server and nothing else, runs as user 65532 and keeps its data in
   `/data`. The release publishes it to `ghcr.io/aloky/teamsay-server`, made from the same files as the downloads.
-- **`TEAMSAY_OWNER_TOKEN`** (since 0.4.1): control panels such as Dokploy make up a secret and show it. While
+- **`TEAMSAY_OWNER_TOKEN`** (since 0.5.0): control panels such as Dokploy make up a secret and show it. While
   the server has no owner, that token makes one; after that it does nothing.
-- **64-bit ARM** (since 0.4.1): built and tested on ARM machines, not cross-compiled. One image name serves
+- **64-bit ARM** (since 0.5.0): built and tested on ARM machines, not cross-compiled. One image name serves
   both kinds of computer. CI also starts the server as on the processor of a Raspberry Pi 4 (emulated).
 
 ## Limits

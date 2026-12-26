@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use teamsay_audio::codec::{VoiceDecoder, VoiceEncoder};
+use teamsay_audio::denoise::Denoiser;
 use teamsay_audio::jitter::{JitterBuffer, Pop};
 use teamsay_audio::resample::FrameResampler;
 use teamsay_audio::{FRAME, level, mixer};
@@ -56,6 +57,8 @@ pub struct Gate {
     threshold: AtomicU32,
     /// Microphone muted: overrides everything else.
     pub muted: AtomicBool,
+    /// Noise suppression.
+    pub denoise: AtomicBool,
 }
 
 impl Gate {
@@ -79,6 +82,10 @@ impl Gate {
 const HOLD: u32 = 20;
 /// Frames sent from before the first loud one: words begin quietly.
 const LEAD: usize = 2;
+
+/// With noise suppression a sound also has to be this likely a voice to open the
+/// microphone: keyboards are loud too.
+const VOICE: f32 = 0.5;
 
 /// Decides whether a person is talking, by loudness.
 #[derive(Default)]
@@ -242,6 +249,7 @@ pub fn spawn_encoder(
             let mut timestamp: u32 = 0;
             let mut was_on = false;
             let mut ear = Ear::default();
+            let mut denoiser: Option<Denoiser> = None;
             let mut before: VecDeque<[f32; FRAME]> = VecDeque::with_capacity(LEAD + 1);
             // Position of the next frame in 48 kHz samples.
             let mut position: u64 = 0;
@@ -276,15 +284,28 @@ pub fn spawn_encoder(
                 if resampler.process(&mut frame).is_err() {
                     continue;
                 }
-                let peak = level::peak_dbfs(&frame);
-                stats.mic_peak_db.store(peak.to_bits(), Ordering::Relaxed);
-                timestamp = timestamp.wrapping_add(FRAME as u32);
                 if let Some(tap) = tap.as_mut() {
                     tap(&frame, position);
                 }
                 position += FRAME as u64;
+                // Before the loudness is measured: noise must not open the microphone. It
+                // also listens while nothing is sent, to know the noise when a key is pressed.
+                let mut voice = 1.0;
+                if gate.denoise.load(Ordering::Relaxed) && !gate.muted.load(Ordering::Relaxed) {
+                    voice = denoiser.get_or_insert_default().process(&mut frame);
+                } else {
+                    denoiser = None;
+                }
+                let peak = level::peak_dbfs(&frame);
+                stats.mic_peak_db.store(peak.to_bits(), Ordering::Relaxed);
+                timestamp = timestamp.wrapping_add(FRAME as u32);
 
-                let heard = ear.hears(peak, gate.threshold());
+                let loud = if voice >= VOICE {
+                    peak
+                } else {
+                    f32::NEG_INFINITY
+                };
+                let heard = ear.hears(loud, gate.threshold());
                 let on = gate.is_open(heard);
                 stats.transmitting.store(on, Ordering::Relaxed);
                 if on && !was_on {
@@ -292,9 +313,9 @@ pub fn spawn_encoder(
                     let _ = encoder.reset();
                 }
                 was_on = on;
-                let voice = gate.voice.load(Ordering::Relaxed);
+                let by_voice = gate.voice.load(Ordering::Relaxed);
                 if !on {
-                    if !voice {
+                    if !by_voice {
                         before.clear();
                     } else {
                         if before.len() == LEAD {
@@ -304,7 +325,7 @@ pub fn spawn_encoder(
                     }
                     continue;
                 }
-                if voice || peak > SPEECH_DB || gate.ptt.load(Ordering::Relaxed) {
+                if by_voice || peak > SPEECH_DB || gate.ptt.load(Ordering::Relaxed) {
                     stats.spoke.store(true, Ordering::Relaxed);
                 }
                 before.push_back(frame);
@@ -479,7 +500,18 @@ mod tests {
 
     /// Runs the encoder over `loud` frames; returns what it sent.
     fn sent(gate: Gate, loud: &[bool]) -> Vec<Incoming> {
-        let (mut tx, rx) = rtrb::RingBuffer::new(FRAME * (loud.len() + 1));
+        sent_sound(gate, loud.len(), |frame, i| {
+            let a = if loud[frame] { 0.5 } else { 0.001 };
+            if i % 48 < 24 { a } else { -a }
+        })
+    }
+
+    fn sent_sound(
+        gate: Gate,
+        frames: usize,
+        mut sound: impl FnMut(usize, usize) -> f32,
+    ) -> Vec<Incoming> {
+        let (mut tx, rx) = rtrb::RingBuffer::new(FRAME * (frames + 1));
         let (out, received) = std::sync::mpsc::sync_channel(256);
         let stop = Arc::new(AtomicBool::new(false));
         let cfg = EncoderConfig {
@@ -497,13 +529,12 @@ mod tests {
             None,
         )
         .unwrap();
-        for &l in loud {
-            let a = if l { 0.5 } else { 0.001 };
+        for n in 0..frames {
             for i in 0..FRAME {
-                tx.push(if i % 48 < 24 { a } else { -a }).unwrap();
+                tx.push(sound(n, i)).unwrap();
             }
             // Slower than the encoder reads, or it drops the backlog.
-            while tx.slots() < FRAME * loud.len() {
+            while tx.slots() < FRAME * frames {
                 std::thread::sleep(Duration::from_millis(1));
             }
         }
@@ -539,6 +570,27 @@ mod tests {
         );
         assert_eq!(v.iter().filter(|f| f.epoch == 2).count(), LEAD + 1);
         assert!(v.windows(2).all(|w| w[1].sequence == w[0].sequence + 1));
+    }
+
+    #[test]
+    fn suppressed_noise_does_not_open_the_microphone() {
+        let hiss = |gate| {
+            let mut x = 0x2545_f491u32;
+            // At its loudest -37 dBFS; the microphone opens at -40.
+            let sound = |_, _| {
+                x ^= x << 13;
+                x ^= x >> 17;
+                x ^= x << 5;
+                (x as f32 / u32::MAX as f32 - 0.5) * 0.028
+            };
+            sent_sound(gate, 200, sound).len()
+        };
+        assert!(hiss(by_voice()) >= 195);
+        let gate = by_voice();
+        gate.denoise.store(true, Ordering::Relaxed);
+        // The network needs a moment to know the noise.
+        let sent = hiss(gate);
+        assert!(sent < 60, "{sent}");
     }
 
     #[test]

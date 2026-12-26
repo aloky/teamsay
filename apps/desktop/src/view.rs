@@ -1456,7 +1456,7 @@ impl App {
             let audio = |c: &Config| {
                 (
                     [c.input.clone(), c.output.clone(), c.ptt.clone()],
-                    (c.voice, c.threshold),
+                    (c.voice, c.threshold, c.denoise),
                 )
             };
             let audio_changed = audio(&draft) != audio(&self.cfg);
@@ -1471,6 +1471,7 @@ impl App {
             self.cfg.ptt = draft.ptt;
             self.cfg.voice = draft.voice;
             self.cfg.threshold = draft.threshold;
+            self.cfg.denoise = draft.denoise;
             self.cfg.updates = draft.updates;
             self.cfg.close_to_tray = draft.close_to_tray;
             self.cfg.minimize_to_tray = draft.minimize_to_tray;
@@ -1494,6 +1495,11 @@ fn voice_form(ui: &mut Ui, form: &mut SettingsForm) {
         tr("Microphone", "Микрофон"),
         &mut draft.input,
         &form.inputs,
+    );
+    widgets::switch(
+        ui,
+        &mut draft.denoise,
+        tr("Noise suppression", "Шумоподавление"),
     );
     device_combo(
         ui,

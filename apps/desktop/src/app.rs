@@ -558,6 +558,7 @@ impl App {
                 self.cfg.ptt.parse::<PttKey>().ok()
             },
             voice: self.cfg.voice.then(|| f32::from(self.cfg.threshold)),
+            denoise: self.cfg.denoise,
             ..AudioSettings::default()
         }
     }

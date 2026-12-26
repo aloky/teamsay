@@ -192,6 +192,21 @@ impl Screen {
         }
     }
 
+    /// Turns the wheel over the middle of the window.
+    fn scroll(&mut self, down: f32) {
+        self.frame(vec![
+            Input::PointerMoved(Pos2::new(180.0, 400.0)),
+            Input::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: vec2(0.0, -down),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+                modifiers: Modifiers::NONE,
+            },
+        ]);
+        self.settle();
+    }
+
     /// Opens the menu of the window.
     fn menu(&mut self) {
         // The first one, in the header; channels have their own.
@@ -859,11 +874,15 @@ fn the_way_the_microphone_opens_is_chosen_in_the_settings() {
     s.click("Settings");
     s.click("Push-to-talk");
     s.click("When I talk");
+    s.scroll(200.0);
     s.wait("Louder than the mark: others hear you");
+    assert!(s.app.audio_settings().denoise);
+    s.click("Noise suppression");
     s.click("Save");
     let c = &s.app.cfg;
     assert!(c.ptt.is_empty() && c.voice);
     assert_eq!(s.app.audio_settings().voice, Some(-40.0));
+    assert!(!s.app.audio_settings().denoise);
 }
 
 #[test]

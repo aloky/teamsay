@@ -77,7 +77,7 @@ Microphone → CPAL → bounded ring buffer → resampling to 48 kHz mono → VA
 Receive → packet check → jitter buffer per sender → Opus decode/PLC/FEC → per-user volume → mixer → limiter → output device.
 Initial parameters: 20 ms frame (960 samples), 24–32 kbit/s, mono, adaptive jitter buffer of 40–120 ms. The settings are refined by measurements.
 Send no sound while muted or with PTT off; clear the queues on disconnect or channel change. Limit the number of streams decoded at the same time and the buffer sizes.
-MVP: microphone test, gain control, VAD with hysteresis/hangover, PLC and FEC support when data is available. Noise suppression and AEC are the next stage; until then recommend a headset.
+MVP: microphone test, gain control, VAD with hysteresis/hangover, PLC and FEC support when data is available. Noise suppression is there since 0.5.0 (ADR-0023); AEC is the next stage, until then recommend a headset.
 
 ## 9. Protocol
 ALPN: teamsay/1. The protocol version is agreed before authorization. Incompatible versions are refused with a clear error.

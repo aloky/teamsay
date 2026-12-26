@@ -3369,3 +3369,13 @@ tr Güncellemeleri denetle
 uk Шукати оновлення
 kk Жаңартуларды іздеу
 ky Жаңыртууларды издөө
+
+= Noise suppression
+de Rauschunterdrückung
+es Supresión de ruido
+fr Suppression du bruit
+pt Supressão de ruído
+tr Gürültü engelleme
+uk Шумозаглушення
+kk Шуды басу
+ky Ызы-чууну басуу

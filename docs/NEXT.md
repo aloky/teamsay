@@ -22,6 +22,7 @@ Work status as of 2026-12-26. P0 is done (see ADR-0008 for measurements); the pl
     volume of single people, the key on another computer.
 13. **Links and updates on macOS** (ADR-0020, ADR-0021), **Docker image, backup and restore** (ADR-0022).
 14. **Server for 64-bit ARM**, also in the Docker image (ADR-0022).
+15. **Noise suppression** (ADR-0023).
 
 ## Next
 
@@ -33,6 +34,7 @@ Work status as of 2026-12-26. P0 is done (see ADR-0008 for measurements); the pl
 - The macOS client on a real Mac: first start, microphone and Accessibility permissions, push-to-talk, tray, an update (permissions asked again).
 - The window by hand: moving, resizing at the edges, snapping, several monitors with different scales.
 - Kazakh, Kyrgyz and the other new translations: read by a native speaker.
+- Noise suppression with real microphones and voices: does it cut off quiet people?
 - The ARM server on a real Raspberry Pi.
 - Server installation with the systemd unit on a clean Linux machine.
 - Acoustic mouth-to-ear latency: `teamsay-spike latency ADDR FP` with speakers next to the mic.
