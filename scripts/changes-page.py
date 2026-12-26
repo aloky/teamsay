@@ -12,6 +12,7 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 PAGE = ROOT / "site" / "changes.html"
+HOME = ROOT / "site" / "index.html"
 RELEASES = "https://github.com/aloky/teamsay/releases"
 
 HEAD = """<!doctype html>
@@ -132,15 +133,30 @@ def page(changelog):
     return HEAD + "\n".join(out) + "\n" + FOOT
 
 
+def home(text, changelog):
+    """The home page with the newest version of the changelog in it."""
+    newest = re.search(r"^## (\d+\.\d+\.\d+) ", changelog, re.M)[1]
+    text, found = re.subn(r"Early version [\d.]*\d", f"Early version {newest}", text)
+    if found != 1:
+        sys.exit("site/index.html: expected 'Early version 1.2.3' once")
+    return text
+
+
 def main():
-    made = page((ROOT / "CHANGELOG.md").read_text(encoding="utf-8"))
+    changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    made = page(changelog)
+    index = HOME.read_text(encoding="utf-8")
+    new_index = home(index, changelog)
     if sys.argv[1:] == ["--check"]:
         if not PAGE.exists() or PAGE.read_text(encoding="utf-8") != made:
             sys.exit("site/changes.html is out of date: run python scripts/changes-page.py")
+        if index != new_index:
+            sys.exit("site/index.html names an old version: run python scripts/changes-page.py")
     elif sys.argv[1:]:
         sys.exit(__doc__)
     else:
         PAGE.write_text(made, encoding="utf-8", newline="\n")
+        HOME.write_text(new_index, encoding="utf-8", newline="\n")
 
 
 main()
