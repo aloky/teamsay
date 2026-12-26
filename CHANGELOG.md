@@ -2,6 +2,26 @@
 
 What is new in every version, for the people who use it. The text of a version is also the text of its [release](https://github.com/aloky/teamsay/releases).
 
+## 0.9.0 - 2026-12-26
+
+Voices that hold together on a bad network, and a new look. This version works with servers from 0.2.0 on.
+
+### New
+
+- **The logo is alive.** On the first screen it flows, blinks, looks at your pointer and hops when you click it. Your avatar and three others talk around it. It rests while the window is in the background, or when your system is set to show less movement.
+- **More on the first screen.** A greeting, your servers, and the settings within reach.
+
+### Improved
+
+- **Fewer chopped words on a bad network.** TeamSay now adapts to each voice: when packets come unevenly, as on Wi-Fi or mobile networks, it waits a little longer instead of dropping them, and gets quicker again once the network is steady. In our test on an uneven network, about nine times fewer pieces of speech had to be repaired.
+- **New menus.** Lines are gathered in groups with coloured icons and show the current setting: nickname, microphone, language. The server menu shows who is online, ping and loss.
+- **Less work for your computer.** On Windows only the parts of the window that change are drawn again, and the sound wakes the processor less often.
+
+### Fixed
+
+- After a short break of the network, a voice could stay delayed until its owner paused. It catches up at once now.
+- On a Mac, an update no longer takes away the permission for the push-to-talk key.
+
 ## 0.8.1 - 2026-12-26
 
 Sound that starts on a Mac and comes back by itself. This version works with servers from 0.2.0 on.
