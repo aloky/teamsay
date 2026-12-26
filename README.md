@@ -14,6 +14,7 @@
   <a href="https://github.com/aloky/teamsay/releases/latest"><img src="https://img.shields.io/github/v/release/aloky/teamsay" alt="Latest release"></a>
   <a href="https://www.rust-lang.org"><img src="https://img.shields.io/badge/built%20in-Rust-ff6a00?logo=rust&logoColor=white" alt="Built in Rust"></a>
   <a href="#license"><img src="https://img.shields.io/badge/license-MIT%20%7C%20Apache--2.0-blue" alt="MIT or Apache-2.0"></a>
+  <a href="https://rustyard.store/apps/teamsay/"><img src="https://rustyard.store/badge.svg" alt="Listed on Rustyard"></a>
 </p>
 
 <p align="center">
