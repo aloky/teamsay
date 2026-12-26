@@ -115,7 +115,8 @@ Inter (SIL OFL): SemiBold for names, headings and buttons, Regular for the rest.
 
 Window 360×640, at least 300×440. Margin 12, below the lowest thing 18; cards 18, rows 14, fields 12, sheets 24 px radius,
 8 px from the window. Lines of a group 40 px high, their signs 26 px.
-Wide buttons 44 px high, the microphone 64 px wide. Scrolled content is cut at the edges, it does not fade.
+Wide buttons 44 px high, the microphone 64 px wide. Scrolled content is cut at the edges and does not
+fade, except the rooms: they go on behind the voice buttons and are gone at the middle of these.
 
 ## Icons
 

@@ -1466,3 +1466,49 @@ fn speed_of_the_start() {
         println!("{w}x{h}: layout, triangles, pixels: {took:?} us");
     }
 }
+
+/// More rooms than the window has space for.
+fn crowded() -> Store {
+    let mut store = Store::open_in_memory().unwrap();
+    let rooms: Vec<_> = (1..10).map(|i| format!("Room {i}")).collect();
+    store.channels_or_init(&rooms).unwrap();
+    store
+}
+
+/// Not a test: pictures of many rooms behind the voice buttons.
+#[test]
+#[ignore = "writes pictures to the folder TEAMSAY_PICTURES"]
+fn pictures_of_the_rooms() {
+    let server = Server::start(crowded());
+    let mut s = Screen::online(&server, "Tester");
+    s.picture("30-rooms");
+}
+
+#[test]
+fn rooms_behind_the_voice_buttons_are_reached_by_scrolling_only() {
+    let server = Server::start(crowded());
+    let mut s = Screen::online(&server, "Tester");
+    s.settle();
+    let place = |s: &Screen, name: &str| {
+        let found = s.texts.iter().find(|(t, _)| t == name);
+        found.map(|(_, rect)| rect.center())
+    };
+    // Where nothing of a room is to be seen a click does nothing.
+    s.press_at(Pos2::new(40.0, 600.0), PointerButton::Primary);
+    s.settle();
+    assert_eq!(s.app.online().unwrap().my_channel(), 1);
+    for _ in 0..5 {
+        s.scroll(500.0);
+    }
+    let last = place(&s, "Room 9").unwrap();
+    assert!(last.y < 520.0, "{last}");
+    s.click("Room 9");
+    s.settle();
+    s.wait("Room 9");
+    let start = Instant::now();
+    while s.app.online().unwrap().my_channel() == 1 {
+        assert!(start.elapsed() < Duration::from_secs(3));
+        std::thread::sleep(Duration::from_millis(5));
+        s.frame(vec![]);
+    }
+}

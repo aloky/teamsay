@@ -24,6 +24,8 @@ use crate::widgets::{
 };
 
 const HEADER_BUTTON: f32 = 34.0;
+/// Height of the buttons below the rooms, with the line under them.
+const VOICE_BAR: f32 = 120.0;
 /// Width of the window's edge that changes its size.
 const EDGE: f32 = 5.0;
 
@@ -37,14 +39,17 @@ impl App {
         match &self.conn {
             Conn::Online(o) => {
                 self.header(ui, o, &mut act);
-                if !self.chat_open {
-                    self.voice_bar(ui, o, enter.1, &mut act);
-                }
                 self.show_toasts(ui);
                 if self.chat_open {
                     self.chat(ui, enter, &mut act);
                 } else {
-                    page(ui, enter, |ui| self.channels(ui, o, &mut act));
+                    let below = ui.available_rect_before_wrap();
+                    page(ui, enter, |ui| {
+                        self.channels(ui, o, &mut act);
+                        // The last one can be scrolled out from under the buttons.
+                        ui.add_space(VOICE_BAR);
+                    });
+                    self.voice_bar(ui, below, o, enter.1, &mut act);
                 }
             }
             _ => self.start_screen(ui, enter, &mut act),
@@ -438,7 +443,14 @@ impl App {
     }
 
     /// Chat, microphone and sound: always at hand.
-    fn voice_bar(&self, ui: &mut Ui, o: &Online, there: f32, act: &mut Vec<Action>) {
+    fn voice_bar(
+        &self,
+        ui: &mut Ui,
+        screen: egui::Rect,
+        o: &Online,
+        there: f32,
+        act: &mut Vec<Action>,
+    ) {
         let muted = self.muted();
         let talking = self.shared.stats.transmitting.load(Ordering::Relaxed);
         let grey = c::TEXT_SECONDARY;
@@ -486,12 +498,19 @@ impl App {
                 ),
             )
         };
-        Panel::bottom("voice")
-            .resizable(false)
-            .exact_size(120.0)
-            .show_separator_line(false)
-            .frame(Frame::new().fill(c::BG))
-            .show(ui, |ui| {
+        // The list goes on behind the buttons and is gone at their middle.
+        let all = screen.with_min_y(screen.bottom() - VOICE_BAR);
+        let middle = all.top() + 42.0;
+        widgets::fade_down(ui.painter(), all.with_min_y(middle - 58.0), middle, c::BG);
+        // What cannot be seen there cannot be pressed.
+        ui.interact(
+            all.with_min_y(middle),
+            egui::Id::unique("voice bar"),
+            egui::Sense::click(),
+        );
+        ui.scope_builder(
+            egui::UiBuilder::new().id_salt("voice").max_rect(all),
+            |ui| {
                 ui.multiply_opacity(there);
                 let all = ui.max_rect();
                 let mut at = |x: f32, d: f32, glyph: &str, tone: Tone, tip: &str| {
@@ -542,7 +561,8 @@ impl App {
                     regular(12.0),
                     color,
                 );
-            });
+            },
+        );
     }
 
     fn chat(&mut self, ui: &mut Ui, enter: (f32, f32), act: &mut Vec<Action>) {
