@@ -79,7 +79,7 @@ fingerprint can still be given up front to pin it from the start.
 After a lost connection the client reconnects by itself and returns to its channel
 ([ADR-0012](adr/0012-auto-reconnect.md)).
 
-Double-click a channel to join it. Push-to-talk key and devices: "Settings".
+Click a channel to join it. Push-to-talk key and devices: under the gear, "Microphone and sound".
 
 Closing or minimizing the window hides TeamSay to the tray: voice keeps working and the
 window is destroyed to free memory (~2 MiB in the tray, [ADR-0006](adr/0006-client-memory.md)).
@@ -137,3 +137,6 @@ The Mac app is signed and notarized when the environment `Env` has these Actions
 
 `site/` is plain HTML, CSS and JavaScript without a build step. Cloudflare publishes it on
 every push to `main` (`wrangler.jsonc`).
+
+After a change of the design `uv run --with pillow python scripts/site-pictures.py` draws the pictures of
+the app anew: on the site, in the README and in the preview of links. It needs Chrome for the last one.

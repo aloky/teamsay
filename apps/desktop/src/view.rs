@@ -443,7 +443,8 @@ impl App {
         let talking = self.shared.stats.transmitting.load(Ordering::Relaxed);
         let grey = c::TEXT_SECONDARY;
         let (glyph, tone, tip) = self.microphone(o);
-        let (color, text) = if o.audio.is_none() {
+        // Tests have no devices, and the pictures of the site come from a test.
+        let (color, text) = if o.audio.is_none() && !cfg!(test) {
             (
                 c::ORANGE,
                 tr("Audio is not running", "Звук не запущен").to_owned(),

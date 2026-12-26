@@ -1536,3 +1536,123 @@ fn rooms_below_the_edge_are_reached_by_scrolling() {
         s.frame(vec![]);
     }
 }
+
+/// Not a test: the pictures of the site and the README, see `scripts/site-pictures.py`.
+#[test]
+#[ignore = "writes pictures to the folder TEAMSAY_PICTURES"]
+fn pictures_of_the_site() {
+    let mut store = Store::open_in_memory().unwrap();
+    let token = store.new_owner_token(Duration::from_secs(60)).unwrap();
+    let server = Server::start(store);
+    let mut s = Screen::online(&server, "Emma");
+    let send = |s: &mut Screen, request| {
+        s.app.online().unwrap().link.send(request);
+        std::thread::sleep(Duration::from_millis(120));
+        s.app.poll();
+    };
+    let channel = |name: &str, icon, limit, afk, access| Request::CreateChannel {
+        settings: ChannelSettings {
+            icon,
+            limit,
+            afk,
+            idle_minutes: 30,
+            access,
+            ..ChannelSettings::named(name)
+        },
+        password: Password::default(),
+    };
+    let raider = RoleId(4);
+    let token = OwnerToken(token);
+    send(&mut s, Request::ClaimOwner { token });
+    send(
+        &mut s,
+        Request::CreateRole(RoleSettings {
+            name: "Raider".into(),
+            color: 3,
+            permissions: [Permission::Speak, Permission::Chat].into_iter().collect(),
+        }),
+    );
+    let role = raider;
+    send(&mut s, Request::MoveRole { role, to: 2 });
+    let access = Some(vec![raider]);
+    send(
+        &mut s,
+        channel("Raid", ChannelIcon::Sword, 10, false, access),
+    );
+    send(&mut s, channel("AFK", ChannelIcon::Moon, 0, true, None));
+    let people = [
+        ("Alex", 1, 2, false),
+        ("Noah", 1, 3, true),
+        ("Mia", 1, 4, false),
+        ("Tim", 2, 4, false),
+        ("Liza", 2, 4, false),
+        ("Dan", 3, 3, false),
+        ("Bob", 1, 3, false),
+        ("Kate", 1, 3, false),
+        ("Leo", 1, 3, true),
+        ("Zoe", 1, 3, false),
+    ];
+    let mut links = Vec::new();
+    for (name, channel, role, muted) in people {
+        let l = server.link(name, &key()).unwrap();
+        let (user, role) = (l.welcome.user_id, RoleId(role));
+        send(&mut s, Request::SetRole { user, role });
+        l.send(Request::Join { channel });
+        l.send(Request::SetState {
+            muted,
+            deafened: false,
+        });
+        links.push(l);
+    }
+    let Conn::Online(o) = &mut s.app.conn else {
+        unreachable!()
+    };
+    o.server_name = "Our team".into();
+    let calm = |s: &mut Screen| {
+        std::thread::sleep(Duration::from_millis(200));
+        s.app.poll();
+        s.app.log.clear();
+        s.app.live.ping = 24;
+        s.app.ping_at = Some(Instant::now() + Duration::from_secs(60));
+    };
+    calm(&mut s);
+    let voice = Arc::clone(&s.app.shared.stats);
+    voice.transmitting.store(true, Ordering::Relaxed);
+    s.picture("rooms");
+    voice.transmitting.store(false, Ordering::Relaxed);
+
+    for (who, text) in [
+        (Some(0), "Hi everyone!"),
+        (Some(1), "We start in five minutes"),
+        (Some(2), "I am here already"),
+        (None, "Tim and Liza are in Raid"),
+        (None, "Come over, we are waiting"),
+        (Some(4), "The boss is ready. Are you?"),
+        (Some(0), "On my way"),
+    ] {
+        let request = Request::Chat {
+            target: ChatTarget::Server,
+            text: text.into(),
+        };
+        let from: Option<&Link> = who.map(|i: usize| &links[i]);
+        match from {
+            Some(l) => {
+                l.send(request);
+                std::thread::sleep(Duration::from_millis(120));
+                s.app.poll();
+            }
+            None => send(&mut s, request),
+        }
+    }
+    for line in &mut s.app.log {
+        line.time = (21, 40);
+    }
+    s.app.actions.push(Action::ShowChat(true));
+    s.picture("chat");
+    s.app.actions.push(Action::ShowChat(false));
+    s.app
+        .actions
+        .push(Action::OpenSettings(SettingsPage::Profile));
+    s.app.cfg.nickname = "Emma".into();
+    s.picture("avatar");
+}
