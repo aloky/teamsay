@@ -16,7 +16,9 @@ mod endpoint;
 pub mod identity;
 mod verify;
 
-pub use endpoint::{accept, client_endpoint, connect, connect_trusting, server_endpoint};
+pub use endpoint::{
+    accept, asked_name, client_endpoint, connect, connect_trusting, server_endpoint,
+};
 pub use identity::{Fingerprint, ServerIdentity};
 pub use quinn;
 pub use verify::Trust;
@@ -45,6 +47,9 @@ pub const CLOSE_REPLACED: u32 = 2;
 /// may be empty). The client must not reconnect by itself.
 pub const CLOSE_KICKED: u32 = 3;
 pub const CLOSE_BANNED: u32 = 4;
+
+/// Application close code: there is no such lobby, or no longer (ADR-0030).
+pub const CLOSE_NO_LOBBY: u32 = 5;
 
 #[derive(Debug, thiserror::Error)]
 pub enum TransportError {

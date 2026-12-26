@@ -2,6 +2,7 @@
 
 use quinn::{RecvStream, SendStream};
 use teamsay_protocol::channel::Password;
+use teamsay_protocol::control::lobby::{Created, Listing, LobbyAsk, NewLobby};
 use teamsay_protocol::control::upkeep::{About, Ask, Faces, Renamed};
 use teamsay_protocol::control::{FRAME_HEADER_LEN, frame_len};
 
@@ -51,13 +52,32 @@ pub async fn faces(conn: &quinn::Connection, mine: Option<u32>) -> Option<Faces>
     Faces::decode(&question(conn, &Ask::Faces(mine)).await?).ok()
 }
 
+/// The lobbies everybody may see. For connections without the name of a lobby (ADR-0030).
+pub async fn lobbies(conn: &quinn::Connection) -> Option<Listing> {
+    let mut frame = Vec::new();
+    LobbyAsk::List.encode_frame(&mut frame);
+    Listing::decode(&exchange(conn, &frame).await?).ok()
+}
+
+pub async fn create_lobby(conn: &quinn::Connection, new: NewLobby) -> Option<Created> {
+    let mut frame = Vec::new();
+    LobbyAsk::Create(new).encode_frame(&mut frame);
+    Created::decode(&exchange(conn, &frame).await?).ok()
+}
+
 async fn question(conn: &quinn::Connection, ask: &Ask) -> Option<Vec<u8>> {
+    let mut frame = Vec::new();
+    ask.encode_frame(&mut frame);
+    exchange(conn, &frame).await
+}
+
+/// One frame there, one back, on a stream of their own.
+async fn exchange(conn: &quinn::Connection, frame: &[u8]) -> Option<Vec<u8>> {
     let answer = async {
         let (mut send, mut recv) = conn.open_bi().await.ok()?;
-        let mut buf = Vec::new();
-        ask.encode_frame(&mut buf);
-        write_frames(&mut send, &buf).await.ok()?;
+        write_frames(&mut send, frame).await.ok()?;
         let _ = send.finish();
+        let mut buf = Vec::new();
         let got = read_frame(&mut recv, &mut buf).await.ok()?;
         got.then_some(buf)
     };

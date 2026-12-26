@@ -191,6 +191,18 @@ impl Store {
         Ok(())
     }
 
+    /// Makes `public_key` the owner of a server that nobody has entered yet.
+    pub fn found(&mut self, public_key: &PublicKey, password: &Password) -> Result<(), StoreError> {
+        let owner = self.login_with(public_key, "", &Password::default())?.id;
+        let tx = self.db.transaction()?;
+        make_owner(&tx, owner)?;
+        if !password.0.is_empty() {
+            store_server_password(&tx, owner, password, &[])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Finds or creates the user behind `public_key` and records the visit. A banned
     /// user gets [`StoreError::Banned`]; one who does not know the server's password, and
     /// is neither the owner nor remembered to have known it, [`StoreError::PasswordNeeded`].

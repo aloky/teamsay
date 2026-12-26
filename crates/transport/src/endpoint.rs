@@ -131,6 +131,15 @@ pub async fn accept(incoming: quinn::Incoming) -> Result<Connection, TransportEr
     require_datagrams(conn)
 }
 
+/// What the client called the server in the TLS handshake (SNI). Anybody on the way can read it.
+pub fn asked_name(conn: &Connection) -> Option<String> {
+    let data = conn.handshake_data()?;
+    let data = data
+        .downcast::<quinn::crypto::rustls::HandshakeData>()
+        .ok()?;
+    data.server_name
+}
+
 /// Rejects a connection that cannot carry a full-size voice datagram.
 fn require_datagrams(conn: Connection) -> Result<Connection, TransportError> {
     let fits = conn

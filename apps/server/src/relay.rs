@@ -130,6 +130,8 @@ struct Members {
     /// Characters chosen by users since the start, also of those who have left. The programs
     /// know them and tell them again (ADR-0026).
     faces: HashMap<u32, u32>,
+    /// Nobody comes in any more.
+    shut: bool,
     /// Revision of the last state event.
     revision: u64,
 }
@@ -378,8 +380,7 @@ impl Relay {
             let incoming = tokio::select! {
                 i = endpoint.accept() => i,
                 _ = idle_check.tick() => {
-                    let mut members = self.members.write().expect("members lock");
-                    members.move_away(Instant::now());
+                    self.tidy();
                     continue;
                 }
             };
@@ -400,6 +401,26 @@ impl Relay {
         }
     }
 
+    /// Moves who is away; for those who accept connections themselves instead of [`Self::serve`].
+    pub fn tidy(&self) {
+        let mut members = self.members.write().expect("members lock");
+        members.move_away(Instant::now());
+    }
+
+    /// The server has a password.
+    pub fn locked(&self) -> bool {
+        self.members.read().expect("members lock").locked
+    }
+
+    /// Disconnects everybody with this code; nobody comes in after that.
+    pub fn close(&self, code: u32) {
+        let mut members = self.members.write().expect("members lock");
+        members.shut = true;
+        for m in members.by_id.values() {
+            m.conn.close(code.into(), b"");
+        }
+    }
+
     async fn handle(self: &Arc<Self>, incoming: Incoming) {
         let remote = incoming.remote_address();
         let conn = match teamsay_transport::accept(incoming).await {
@@ -409,6 +430,12 @@ impl Relay {
                 return;
             }
         };
+        self.attend(conn).await;
+    }
+
+    /// Serves one connection until it ends.
+    pub async fn attend(self: &Arc<Self>, conn: Connection) {
+        let remote = conn.remote_address();
         let (send, mut recv, nickname, key, password) = match self.handshake(&conn).await {
             Ok(v) => v,
             Err((send, reason)) => {
@@ -572,6 +599,9 @@ impl Relay {
         nickname: &str,
     ) -> Result<(u32, tokio::sync::mpsc::Receiver<Bytes>), RefuseReason> {
         let mut members = self.members.write().expect("members lock");
+        if members.shut {
+            return Err(RefuseReason::ServerError);
+        }
         if members.has_name(nickname, id) {
             return Err(RefuseReason::NicknameTaken);
         }
