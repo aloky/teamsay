@@ -24,6 +24,8 @@ Work status as of 2026-12-26. P0 is done (see ADR-0008 for measurements); the pl
 14. **Server for 64-bit ARM**, also in the Docker image (ADR-0022).
 15. **Noise suppression** (ADR-0023).
 16. **The owner updates the server in the app** (ADR-0024).
+17. **Changing the nickname and choosing an avatar** while connected (ADR-0025, ADR-0026).
+18. **Echo cancellation and equal loudness** (ADR-0027).
 
 ## Next
 
@@ -36,6 +38,7 @@ Work status as of 2026-12-26. P0 is done (see ADR-0008 for measurements); the pl
 - The window by hand: moving, resizing at the edges, snapping, several monitors with different scales.
 - Kazakh, Kyrgyz and the other new translations: read by a native speaker.
 - Noise suppression with real microphones and voices: does it cut off quiet people?
+- Echo cancellation with real speakers, equal loudness with real people.
 - The ARM server on a real Raspberry Pi.
 - Server installation with the systemd unit on a clean Linux machine.
 - Acoustic mouth-to-ear latency: `teamsay-spike latency ADDR FP` with speakers next to the mic.

@@ -115,7 +115,10 @@ pub async fn run(server: SocketAddr, pin: Fingerprint, args: BenchArgs) -> anyho
     let (out_tx, out_rx) = tokio::sync::mpsc::channel(64);
 
     let playout = pipeline::spawn_playout(
-        spk_tx,
+        pipeline::Output {
+            samples: spk_tx,
+            copy: None,
+        },
         in_rx,
         args.jitter_frames,
         Arc::clone(&stats),
@@ -128,6 +131,7 @@ pub async fn run(server: SocketAddr, pin: Fingerprint, args: BenchArgs) -> anyho
         EncoderConfig {
             device_rate: SAMPLE_RATE,
             bitrate: args.bitrate,
+            played: None,
         },
         gate,
         Sink::Net(out_tx),

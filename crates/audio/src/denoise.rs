@@ -6,7 +6,7 @@ use crate::FRAME;
 
 /// RNNoise takes 10 ms at a time.
 const PART: usize = DenoiseState::FRAME_SIZE;
-const _: () = assert!(FRAME % PART == 0);
+const _: () = assert!(FRAME.is_multiple_of(PART));
 /// It wants samples as large as 16-bit ones.
 const SCALE: f32 = 32768.0;
 
@@ -29,7 +29,7 @@ impl Denoiser {
     pub fn process(&mut self, frame: &mut [f32; FRAME]) -> f32 {
         let mut input = [0.0f32; PART];
         let mut voice = 0.0f32;
-        for part in frame.chunks_exact_mut(PART) {
+        for part in frame.as_chunks_mut::<PART>().0 {
             for (i, s) in input.iter_mut().zip(part.iter()) {
                 *i = s * SCALE;
             }

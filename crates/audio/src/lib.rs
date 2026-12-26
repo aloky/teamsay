@@ -2,9 +2,9 @@
 //!
 //! ```text
 //! mic → [capture callback] → ring → [encoder thread] resample 48 kHz mono
-//!     → noise suppression → Opus
+//!     → echo cancellation → noise suppression → Opus
 //! datagram → [playout thread] jitter buffer per sender → Opus decode/FEC/PLC
-//!          → mix → limiter → ring → [playback callback] → speakers
+//!          → equal loudness → mix → limiter → ring → [playback callback] → speakers
 //! ```
 //!
 //! Audio callbacks only move samples between lock-free rings: no locks, no
@@ -14,8 +14,10 @@ pub mod capture;
 pub mod codec;
 pub mod denoise;
 pub mod devices;
+pub mod echo;
 pub mod jitter;
 pub mod level;
+pub mod leveler;
 pub mod mixer;
 pub mod playback;
 pub mod resample;

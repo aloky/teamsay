@@ -4,14 +4,21 @@ What is new in every version, for the people who use it. The text of a version i
 
 ## 0.8.0 - 2026-12-26
 
-Another face. This version works with servers from 0.2.0 on.
+Another face, no echo, less to press. This version works with servers from 0.2.0 on.
 
 ### New
 
 - **Choose another avatar.** Open the gear, then "Nickname and avatar", and swipe through the row until you like one, or press "Random avatar" and let it spin. Everybody sees it at once, on every server you use. The server and the others need 0.8.0 for that; older versions show the usual one.
+- **No more echo.** What your speakers play is taken out of what your microphone hears, so people with speakers no longer send everybody's words back. On for everybody; a switch in "Microphone and sound" turns it off.
+- **Everybody equally loud.** Quiet people are played louder and loud ones quieter. The volume you have chosen for somebody comes on top. A switch turns it off.
+- **Sounds when people come and go.** Two soft notes up: somebody has come into your channel; two down: somebody has left it. Useful while a game covers the window. A switch turns them off.
 
 ### Improved
 
+- **Settings work at once.** There is no "Save" any more: a switch, a device or an avatar takes effect as soon as you choose it. Only a new nickname has a button.
+- **An easier start.** The first screen asks for the invite link, a nickname and an avatar. Later only the link is left.
+- **A tidy server menu.** Channels, passwords, roles, bans and the audit log are together under "Manage the server".
+- **Roles in one step.** Choose what a role is: member, moderator or administrator. The single permissions are there for those who want them.
 - **Many more avatars.** Ten new shapes, among them a heart, a star, a rabbit and a cloud, and the dark middle has a shape of its own now: 400 pairs instead of 10, in all colours. Your usual avatar may look different after the update.
 - A new avatar jumps out in place of the old one.
 - **Notices tell more and look better.** Each one shows who it is about, what happened and where: for example who came to you from which channel. They slide in, make room for each other and slide out. Errors stay longer.

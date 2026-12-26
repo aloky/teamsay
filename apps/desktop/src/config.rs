@@ -120,6 +120,12 @@ pub struct Config {
     pub threshold: i16,
     /// Noise suppression.
     pub denoise: bool,
+    /// Echo cancellation.
+    pub echo: bool,
+    /// Everybody is played about equally loud.
+    pub even: bool,
+    /// Somebody who comes into the channel or leaves it is heard.
+    pub sounds: bool,
     pub muted: bool,
     pub deafened: bool,
     /// Closing the window keeps TeamSay running in the tray.
@@ -148,6 +154,9 @@ impl Default for Config {
             voice: true,
             threshold: DEFAULT_THRESHOLD,
             denoise: true,
+            echo: true,
+            even: true,
+            sounds: true,
             muted: false,
             deafened: false,
             close_to_tray: true,
@@ -238,6 +247,9 @@ impl Config {
                     c.threshold = v.parse().unwrap_or(DEFAULT_THRESHOLD);
                 }
                 (None, "denoise") => c.denoise = v == "true",
+                (None, "echo") => c.echo = v == "true",
+                (None, "even") => c.even = v == "true",
+                (None, "sounds") => c.sounds = v == "true",
                 (None, "updates") => c.updates = v == "true",
                 (None, "volume") => c.volumes.extend(Volume::parse(&v)),
                 (None, "muted") => c.muted = v == "true",
@@ -267,7 +279,8 @@ impl Config {
         let mut out = format!(
             "language={}\nnickname={}\ninput={}\noutput={}\nptt={}\nmuted={}\ndeafened={}\n\
              close_to_tray={}\nclose_asked={}\nminimize_hides={}\noverlay={}\noverlay_corner={}\n\
-             voice={}\nthreshold={}\ndenoise={}\nupdates={}\n",
+             voice={}\nthreshold={}\ndenoise={}\nupdates={}\n\
+             echo={}\neven={}\nsounds={}\n",
             self.language.code(),
             clean(&self.nickname),
             clean(&self.input),
@@ -284,6 +297,9 @@ impl Config {
             self.threshold,
             self.denoise,
             self.updates,
+            self.echo,
+            self.even,
+            self.sounds,
         );
         if let Some(face) = self.face {
             out += &format!("face={face}\n");
@@ -326,6 +342,9 @@ mod tests {
             voice: true,
             threshold: -52,
             denoise: false,
+            echo: false,
+            even: false,
+            sounds: false,
             updates: false,
             volumes: vec![Volume {
                 server: "example.org:7443".into(),

@@ -1,7 +1,7 @@
 //! Encoder and playout threads.
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -9,7 +9,9 @@ use std::time::{Duration, Instant};
 use bytes::Bytes;
 use teamsay_audio::codec::{VoiceDecoder, VoiceEncoder};
 use teamsay_audio::denoise::Denoiser;
+use teamsay_audio::echo::EchoCanceller;
 use teamsay_audio::jitter::{JitterBuffer, Pop};
+use teamsay_audio::leveler::Leveler;
 use teamsay_audio::resample::FrameResampler;
 use teamsay_audio::{FRAME, level, mixer};
 
@@ -59,6 +61,8 @@ pub struct Gate {
     pub muted: AtomicBool,
     /// Noise suppression.
     pub denoise: AtomicBool,
+    /// Echo cancellation.
+    pub echo: AtomicBool,
 }
 
 impl Gate {
@@ -165,6 +169,13 @@ pub enum Sink {
 pub struct EncoderConfig {
     pub device_rate: u32,
     pub bitrate: i32,
+    /// What the playout thread plays, for echo cancellation; see [`echo_ring`].
+    pub played: Option<rtrb::Consumer<f32>>,
+}
+
+/// From the playout thread to the encoder thread: a fifth of a second.
+pub fn echo_ring() -> (rtrb::Producer<f32>, rtrb::Consumer<f32>) {
+    rtrb::RingBuffer::new(FRAME * 10)
 }
 
 /// Sees every captured 48 kHz frame with the position of its first sample, counted
@@ -180,8 +191,10 @@ pub struct PlayoutControl {
     gain: AtomicU32,
     /// Gain of single senders, those not at 1.
     volumes: Mutex<Arc<HashMap<u32, f32>>>,
-    /// Set to play [`CLICK`] once, mixed after the receive path.
-    click: AtomicBool,
+    /// Everybody about equally loud.
+    pub even: AtomicBool,
+    /// A [`Sound`] to play once, mixed after the receive path; 0: none.
+    sound: AtomicU8,
 }
 
 impl Default for PlayoutControl {
@@ -189,7 +202,8 @@ impl Default for PlayoutControl {
         Self {
             gain: AtomicU32::new(1.0f32.to_bits()),
             volumes: Mutex::default(),
-            click: AtomicBool::new(false),
+            even: AtomicBool::new(false),
+            sound: AtomicU8::new(0),
         }
     }
 }
@@ -209,9 +223,48 @@ impl PlayoutControl {
         *self.volumes.lock().expect("volumes lock") = Arc::new(volumes);
     }
 
-    pub fn click(&self) {
-        self.click.store(true, Ordering::Relaxed);
+    pub fn play(&self, sound: Sound) {
+        self.sound.store(sound as u8, Ordering::Relaxed);
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sound {
+    /// For measuring the delay.
+    Click = 1,
+    /// Somebody has come into the channel: two notes up.
+    Come = 2,
+    /// Somebody has left it: two notes down.
+    Go = 3,
+}
+
+impl Sound {
+    fn waveform(code: u8) -> Vec<f32> {
+        match code {
+            0 => Vec::new(),
+            1 => click_waveform(),
+            2 => notes([587.3, 880.0]),
+            _ => notes([587.3, 440.0]),
+        }
+    }
+}
+
+/// Two soft notes, a quarter of a second together.
+fn notes(pitches: [f32; 2]) -> Vec<f32> {
+    const NOTE: usize = 4_320;
+    const RING: usize = 8_640;
+    let mut out = vec![0.0f32; NOTE + RING];
+    for (n, pitch) in pitches.into_iter().enumerate() {
+        for (i, s) in out[n * NOTE..][..RING].iter_mut().enumerate() {
+            let t = i as f32 / teamsay_audio::SAMPLE_RATE as f32;
+            let swell = (t / 0.006).min(1.0);
+            // Silent at the end.
+            let fade = (-t * 22.0).exp() * (1.0 - i as f32 / RING as f32);
+            let turn = std::f32::consts::TAU * pitch * t;
+            *s += 0.11 * swell * fade * (turn.sin() + 0.25 * (2.0 * turn).sin());
+        }
+    }
+    out
 }
 
 /// 5 ms, 2 kHz tone burst with a Hann envelope: short, and well inside the band of
@@ -242,6 +295,7 @@ pub fn spawn_encoder(
     let mut resampler = FrameResampler::new(cfg.device_rate)?;
     let mut encoder = VoiceEncoder::new(cfg.bitrate)?;
     let device_rate = u64::from(cfg.device_rate);
+    let mut played = cfg.played;
     Ok(std::thread::Builder::new()
         .name("encoder".into())
         .spawn(move || {
@@ -252,6 +306,8 @@ pub fn spawn_encoder(
             let mut was_on = false;
             let mut ear = Ear::default();
             let mut denoiser: Option<Denoiser> = None;
+            let mut canceller: Option<EchoCanceller> = None;
+            let mut far = [0.0f32; FRAME];
             let mut before: VecDeque<[f32; FRAME]> = VecDeque::with_capacity(LEAD + 1);
             // Position of the next frame in 48 kHz samples.
             let mut position: u64 = 0;
@@ -290,10 +346,31 @@ pub fn spawn_encoder(
                     tap(&frame, position);
                 }
                 position += FRAME as u64;
+                let muted = gate.muted.load(Ordering::Relaxed);
+                if let Some(played) = played.as_mut() {
+                    let on = gate.echo.load(Ordering::Relaxed);
+                    if !on {
+                        canceller = None;
+                    }
+                    // What it has learnt about the room is kept while muted.
+                    let mut working = on.then(|| canceller.get_or_insert_default());
+                    while let Ok(chunk) = played.read_chunk(FRAME) {
+                        let (a, b) = chunk.as_slices();
+                        far[..a.len()].copy_from_slice(a);
+                        far[a.len()..].copy_from_slice(b);
+                        chunk.commit_all();
+                        if let Some(c) = working.as_mut().filter(|_| !muted) {
+                            c.played(&far);
+                        }
+                    }
+                    if let Some(c) = working.filter(|_| !muted) {
+                        c.process(&mut frame);
+                    }
+                }
                 // Before the loudness is measured: noise must not open the microphone. It
                 // also listens while nothing is sent, to know the noise when a key is pressed.
                 let mut voice = 1.0;
-                if gate.denoise.load(Ordering::Relaxed) && !gate.muted.load(Ordering::Relaxed) {
+                if gate.denoise.load(Ordering::Relaxed) && !muted {
                     voice = denoiser.get_or_insert_default().process(&mut frame);
                 } else {
                     denoiser = None;
@@ -365,9 +442,17 @@ pub fn spawn_encoder(
         })?)
 }
 
+/// Where the playout thread writes.
+pub struct Output {
+    pub samples: rtrb::Producer<f32>,
+    /// The same once more, for [`EncoderConfig::played`].
+    pub copy: Option<rtrb::Producer<f32>>,
+}
+
 struct Speaker {
     jitter: JitterBuffer,
     decoder: VoiceDecoder,
+    leveler: Leveler,
     last_heard: Instant,
 }
 
@@ -375,7 +460,10 @@ struct Speaker {
 /// device, mixes one 20 ms frame whenever less than one frame is queued for playback.
 /// Returns `incoming` when stopped, so a restarted audio pipeline can take it over.
 pub fn spawn_playout(
-    mut output: rtrb::Producer<f32>,
+    Output {
+        samples: mut output,
+        mut copy,
+    }: Output,
     incoming: Receiver<Incoming>,
     jitter_frames: usize,
     stats: Arc<Stats>,
@@ -392,8 +480,8 @@ pub fn spawn_playout(
             let mut pcm = [0.0f32; FRAME];
             let mut mix = [0.0f32; FRAME];
             let mut last_gc = Instant::now();
-            let click = click_waveform();
-            let mut click_at: Option<usize> = None;
+            let mut sound: Vec<f32> = Vec::new();
+            let mut sound_at = 0;
             let mut heard: Vec<(u32, f32)> = Vec::new();
             let mut volumes = Arc::default();
 
@@ -435,25 +523,35 @@ pub fn spawn_playout(
                         }
                     };
                     if ok {
+                        // As loud as they are, not as they are played.
+                        heard.push((id, level::peak_dbfs(&pcm)));
+                        let even = control.even.load(Ordering::Relaxed);
+                        s.leveler.process(&mut pcm, even);
                         let own = volumes.get(&id).copied().unwrap_or(1.0);
                         mixer::add(&mut mix, &pcm, gain * own);
                         active += 1;
-                        heard.push((id, level::peak_dbfs(&pcm)));
                     }
                 }
                 if !heard.is_empty() {
                     activity.mark(&heard);
                 }
-                if control.click.swap(false, Ordering::Relaxed) {
-                    click_at = Some(0);
+                let new = control.sound.swap(0, Ordering::Relaxed);
+                if new != 0 {
+                    (sound, sound_at) = (Sound::waveform(new), 0);
                 }
-                if let Some(at) = click_at {
-                    let n = (click.len() - at).min(FRAME);
-                    mixer::add(&mut mix[..n], &click[at..at + n], 1.0);
-                    click_at = (at + n < click.len()).then_some(at + n);
-                }
+                let rest = &sound[sound_at..];
+                let n = rest.len().min(FRAME);
+                mixer::add(&mut mix[..n], &rest[..n], 1.0);
+                sound_at += n;
                 mixer::limit(&mut mix);
                 stats.speakers.store(active, Ordering::Relaxed);
+                // Full while nobody reads it: the old sound is of no use then anyway.
+                if let Some(Ok(mut chunk)) = copy.as_mut().map(|c| c.write_chunk(FRAME)) {
+                    let (a, b) = chunk.as_mut_slices();
+                    a.copy_from_slice(&mix[..a.len()]);
+                    b.copy_from_slice(&mix[a.len()..]);
+                    chunk.commit_all();
+                }
                 if let Ok(mut chunk) = output.write_chunk(FRAME) {
                     let (a, b) = chunk.as_mut_slices();
                     a.copy_from_slice(&mix[..a.len()]);
@@ -489,6 +587,7 @@ fn speaker(
             Speaker {
                 jitter: JitterBuffer::new(jitter_frames),
                 decoder: VoiceDecoder::new().ok()?,
+                leveler: Leveler::default(),
                 last_heard: Instant::now(),
             },
         );
@@ -519,6 +618,7 @@ mod tests {
         let cfg = EncoderConfig {
             device_rate: teamsay_audio::SAMPLE_RATE,
             bitrate: teamsay_audio::codec::DEFAULT_BITRATE,
+            played: None,
         };
         let stats = Arc::new(Stats::default());
         let thread = spawn_encoder(
@@ -593,6 +693,72 @@ mod tests {
         // The network needs a moment to know the noise.
         let sent = hiss(gate);
         assert!(sent < 60, "{sent}");
+    }
+
+    /// The microphone hears what is played, a little later; returns how loud that is after
+    /// two seconds, dBFS.
+    fn echo_left(cancel: bool) -> f32 {
+        const FRAMES: usize = 150;
+        // Different every time, like speech, but not as long to compute.
+        let mut x = 0x2545_f491u32;
+        let played: Vec<f32> = (0..FRAMES * FRAME)
+            .map(|i| {
+                x ^= x << 13;
+                x ^= x >> 17;
+                x ^= x << 5;
+                let loud = (i as f32 / 4_000.0).sin().max(0.0);
+                loud * (x as f32 / u32::MAX as f32 - 0.5) * 0.4
+            })
+            .collect();
+        let gate = Gate::default();
+        gate.open.store(true, Ordering::Relaxed);
+        gate.echo.store(cancel, Ordering::Relaxed);
+        let (mut mic, rx) = rtrb::RingBuffer::new(FRAME * 4);
+        let (mut far, far_rx) = echo_ring();
+        let (out, _received) = std::sync::mpsc::sync_channel(FRAMES);
+        let stop = Arc::new(AtomicBool::new(false));
+        let stats = Arc::new(Stats::default());
+        let cfg = EncoderConfig {
+            device_rate: teamsay_audio::SAMPLE_RATE,
+            bitrate: teamsay_audio::codec::DEFAULT_BITRATE,
+            played: Some(far_rx),
+        };
+        let thread = spawn_encoder(
+            rx,
+            cfg,
+            Arc::new(gate),
+            Sink::Local(out),
+            Arc::clone(&stats),
+            Arc::clone(&stop),
+            None,
+        )
+        .unwrap();
+        let mut loudest = f32::NEG_INFINITY;
+        for n in 0..FRAMES {
+            for &s in &played[n * FRAME..(n + 1) * FRAME] {
+                far.push(s).unwrap();
+            }
+            for i in n * FRAME..(n + 1) * FRAME {
+                let echo = i.checked_sub(2_400).map_or(0.0, |i| 0.5 * played[i]);
+                mic.push(echo).unwrap();
+            }
+            while mic.slots() < FRAME * 4 {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            std::thread::sleep(Duration::from_millis(2));
+            if n > 100 {
+                loudest = loudest.max(stats.mic_peak_db());
+            }
+        }
+        stop.store(true, Ordering::Relaxed);
+        thread.join().unwrap();
+        loudest
+    }
+
+    #[test]
+    fn what_is_played_does_not_come_back_through_the_microphone() {
+        let (with, without) = (echo_left(false), echo_left(true));
+        assert!(with > -25.0 && without < with - 20.0, "{with} -> {without}");
     }
 
     #[test]

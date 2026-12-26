@@ -17,6 +17,7 @@ use teamsay_protocol::moderation::{
 };
 use teamsay_session::audio::{Audio, AudioSettings, Shared};
 use teamsay_session::link::{Event, Link, Removed, Replaced, RequestError, Wake, Who, server_key};
+use teamsay_session::pipeline::Sound;
 use teamsay_session::ptt::PttKey;
 use teamsay_transport::{Fingerprint, Trust};
 
@@ -41,6 +42,9 @@ mod looks;
 
 #[path = "toasts.rs"]
 mod toasts;
+
+#[path = "settings.rs"]
+mod settings;
 use server_update::Upkeep;
 use toasts::{Note, Toast, Topic};
 
@@ -52,6 +56,8 @@ const PING_EVERY: Duration = Duration::from_secs(2);
 enum Sheet {
     /// The server.
     Main,
+    /// What only some may do with the server.
+    Manage,
     /// The user and this app.
     Own,
     Channel(u32),
@@ -200,6 +206,8 @@ struct ConnectForm {
     fingerprint: String,
     nickname: String,
     error: Option<String>,
+    /// The first avatar is chosen here.
+    reel: Option<Reel>,
 }
 
 /// The server presented another certificate than the remembered one (PRD §10).
@@ -322,6 +330,8 @@ enum AdminDialog {
     Role {
         id: Option<RoleId>,
         settings: RoleSettings,
+        /// Each permission is chosen by itself.
+        exact: bool,
     },
     DeleteRole {
         role: RoleId,
@@ -512,6 +522,7 @@ impl App {
         shared
             .control
             .set_gain(if cfg.deafened { 0.0 } else { 1.0 });
+        shared.control.even.store(cfg.even, Ordering::Relaxed);
         let connect = ConnectForm {
             nickname: cfg.nickname.clone(),
             ..ConnectForm::default()
@@ -593,6 +604,7 @@ impl App {
             },
             voice: self.cfg.voice.then(|| f32::from(self.cfg.threshold)),
             denoise: self.cfg.denoise,
+            echo: self.cfg.echo,
             ..AudioSettings::default()
         }
     }
@@ -906,12 +918,12 @@ impl App {
                     let (address, first_use) = (address.clone(), *first_use);
                     let bookmark = bookmark.clone();
                     let key = server_key(&address);
-                    if self.known.get(&key) != Some(link.fingerprint) {
-                        if let Err(e) = self.known.remember(&key, link.fingerprint) {
-                            self.error(tf!(
+                    if self.known.get(&key) != Some(link.fingerprint)
+                        && let Err(e) = self.known.remember(&key, link.fingerprint)
+                    {
+                        self.error(tf!(
                                 "Could not save the server's fingerprint: {e}",
                                 "Не удалось сохранить отпечаток сервера: {e}"; e));
-                        }
                     }
                     if first_use {
                         self.info(tf!(
@@ -1099,6 +1111,7 @@ impl App {
         // The same as the text, for a notice.
         let note;
         let mut topic = None;
+        let mut sound = None;
         let Conn::Online(o) = &mut self.conn else {
             return;
         };
@@ -1259,6 +1272,7 @@ impl App {
                 let sign = (crate::icon::SIGN_IN, c::GREEN);
                 note = Note::person(u.id, sign, u.nickname.clone(), what);
                 topic = Some(Topic::Whereabouts(u.id));
+                sound = (u.channel == o.my_channel()).then_some(Sound::Come);
                 o.users.insert(u.id, u);
                 self.ask_faces();
                 t
@@ -1276,7 +1290,8 @@ impl App {
                 };
                 note = Note::person(user, sign, o.nick(user), what.into());
                 topic = Some(Topic::Whereabouts(user));
-                o.users.remove(&user);
+                let was = o.users.remove(&user).map(|u| u.channel);
+                sound = (was == Some(o.my_channel())).then_some(Sound::Go);
                 if matches!(self.sheet, Some(Sheet::User(u) | Sheet::GiveRole(u)) if u == user) {
                     self.sheet = None;
                 }
@@ -1295,6 +1310,11 @@ impl App {
                     self.sync_gate();
                     return self.write(Tab::Server, Kind::Info, None, t);
                 }
+                sound = match o.my_channel() {
+                    mine if mine == channel => Some(Sound::Come),
+                    mine if mine == from => Some(Sound::Go),
+                    _ => None,
+                };
                 note = {
                     let what = if channel == o.my_channel() {
                         let from = o.channel_name(from);
@@ -1326,6 +1346,9 @@ impl App {
         };
         self.sync_gate();
         self.push_noted(Tab::Server, Kind::Info, None, text, (note, topic));
+        if let Some(sound) = sound.filter(|_| self.cfg.sounds && !self.cfg.deafened) {
+            self.shared.control.play(sound);
+        }
     }
 
     fn run_actions(&mut self) {

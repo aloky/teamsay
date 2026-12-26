@@ -53,6 +53,9 @@ shrinks and the new one jumps out. Eyes closed: muted. Talking: the outline of t
 sound off. The sign of a role has its colour: a crown for the owner, a shield for those who keep
 order, a star for the rest, none for the role of newcomers.
 
+Settings have no button to save them: a choice takes effect when it is made. Only what is typed
+waits for one.
+
 People are characters, things are rounded squares, actions are circles or wide buttons.
 
 ## Notices

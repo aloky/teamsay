@@ -1466,7 +1466,7 @@ mod tests {
             id,
             nickname: nick.into(),
             channel: 2,
-            muted: id % 2 == 0,
+            muted: id.is_multiple_of(2),
             deafened: false,
             server_muted: id == 4,
             role: if id == 3 {

@@ -3689,3 +3689,113 @@ tr şimdi “{ch}” kanalında
 uk тепер у «{ch}»
 kk енді «{ch}» арнасында
 ky эми «{ch}» каналында
+
+= Avatar: swipe to choose
+de Avatar: zum Wählen wischen
+es Avatar: desliza para elegir
+fr Avatar : faites glisser pour choisir
+pt Avatar: deslize para escolher
+tr Avatar: seçmek için kaydırın
+uk Аватарка: гортайте
+kk Аватар: сырғытып таңдаңыз
+ky Аватар: сүрүп тандаңыз
+
+= Manage the server…
+de Server verwalten…
+es Administrar el servidor…
+fr Gérer le serveur…
+pt Gerir o servidor…
+tr Sunucuyu yönet…
+uk Керування сервером…
+kk Серверді басқару…
+ky Серверди башкаруу…
+
+= Manage the server
+de Server verwalten
+es Administrar el servidor
+fr Gérer le serveur
+pt Gerir o servidor
+tr Sunucuyu yönet
+uk Керування сервером
+kk Серверді басқару
+ky Серверди башкаруу
+
+= Member: talks and writes
+de Mitglied: spricht und schreibt
+es Miembro: habla y escribe
+fr Membre : parle et écrit
+pt Membro: fala e escreve
+tr Üye: konuşur ve yazar
+uk Учасник: говорить і пише
+kk Қатысушы: сөйлейді және жазады
+ky Катышуучу: сүйлөйт жана жазат
+
+= Moderator: also mutes and kicks
+de Moderator: schaltet auch stumm und wirft hinaus
+es Moderador: también silencia y expulsa
+fr Modérateur : coupe aussi le micro et expulse
+pt Moderador: também silencia e expulsa
+tr Moderatör: ayrıca susturur ve atar
+uk Модератор: ще заглушує й виганяє
+kk Модератор: дыбысын өшіреді және шығарады
+ky Модератор: үнүн өчүрөт жана чыгарат
+
+= Administrator: everything
+de Administrator: alles
+es Administrador: todo
+fr Administrateur : tout
+pt Administrador: tudo
+tr Yönetici: her şey
+uk Адміністратор: усе
+kk Әкімші: бәрі
+ky Администратор: баары
+
+= I choose myself
+de Ich wähle selbst
+es Elijo yo
+fr Je choisis moi-même
+pt Eu escolho
+tr Kendim seçerim
+uk Виберу сам
+kk Өзім таңдаймын
+ky Өзүм тандайм
+
+= Save the nickname
+de Spitznamen speichern
+es Guardar el apodo
+fr Enregistrer le pseudo
+pt Guardar o apelido
+tr Takma adı kaydet
+uk Зберегти нік
+kk Никті сақтау
+ky Никти сактоо
+
+= Echo cancellation
+de Echounterdrückung
+es Cancelación de eco
+fr Annulation de l’écho
+pt Cancelamento de eco
+tr Yankı engelleme
+uk Придушення луни
+kk Жаңғырықты басу
+ky Жаңырыкты басуу
+
+= Everybody equally loud
+de Alle gleich laut
+es Todos igual de fuerte
+fr Tout le monde au même volume
+pt Todos com o mesmo volume
+tr Herkes aynı seste
+uk Усі однаково гучно
+kk Бәрі бірдей қатты
+ky Баары бирдей катуу
+
+= Sounds when people come and go
+de Töne beim Kommen und Gehen
+es Sonidos al entrar y salir
+fr Sons d’arrivée et de départ
+pt Sons de entrada e saída
+tr Giriş ve çıkış sesleri
+uk Звуки входу й виходу
+kk Кіру және шығу дыбыстары
+ky Кирүү жана чыгуу үндөрү

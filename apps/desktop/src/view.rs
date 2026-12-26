@@ -12,10 +12,8 @@ use egui::{
 };
 
 use super::*;
-use crate::config::{Corner, OverlayMode};
 use crate::icon;
 use crate::invite::Invite;
-use crate::lang::Lang;
 use crate::motion::{Faces, entering};
 use crate::reel::Reel;
 use crate::theme::{c, regular, semibold, size};
@@ -24,16 +22,6 @@ use crate::widgets::{
     round_button, row, secondary, secondary_button, sheet, title,
 };
 
-/// Keys offered for push-to-talk (any `device_query` key name also works in the file).
-#[cfg(not(target_os = "macos"))]
-const PTT_KEYS: [&str; 12] = [
-    "CapsLock", "LAlt", "RAlt", "LControl", "RControl", "LShift", "Grave", "V", "B", "F13",
-    "Mouse4", "Mouse5",
-];
-#[cfg(target_os = "macos")]
-const PTT_KEYS: [&str; 10] = [
-    "ROption", "LOption", "RCommand", "LControl", "RControl", "LShift", "Grave", "V", "B", "F13",
-];
 const HEADER_BUTTON: f32 = 34.0;
 /// Width of the window's edge that changes its size.
 const EDGE: f32 = 5.0;
@@ -701,7 +689,9 @@ impl App {
         page(ui, enter, |ui| {
             ui.vertical_centered(|ui| {
                 ui.add_space(8.0);
-                widgets::logo(ui, 76.0);
+                // The first time there is more below.
+                let first = validate_nickname(&self.cfg.nickname).is_none();
+                widgets::logo(ui, if first { 52.0 } else { 76.0 });
                 ui.add_space(4.0);
                 ui.label(RichText::new("TeamSay").font(semibold(22.0)));
             });
@@ -723,11 +713,12 @@ impl App {
                 ui.add_space(8.0);
             }
             if form {
+                self.update_row(ui, act);
                 self.connect_form(ui, act);
             } else {
                 self.saved_servers(ui, act);
+                self.update_row(ui, act);
             }
-            self.update_row(ui, act);
         });
     }
 
@@ -759,13 +750,9 @@ impl App {
     }
 
     fn connect_form(&mut self, ui: &mut Ui, act: &mut Vec<Action>) {
+        // Who has a nickname already changes it in the profile; it may be taken on a server.
+        let first = validate_nickname(&self.cfg.nickname).is_none();
         let f = &mut self.connect;
-        field(
-            ui,
-            tr("Nickname", "Ник"),
-            &mut f.nickname,
-            tr("how others see you", "как вас будут видеть"),
-        );
         field(
             ui,
             tr(
@@ -775,6 +762,22 @@ impl App {
             &mut f.address,
             "example.org",
         );
+        if first || f.error.is_some() || f.reel.is_some() {
+            field(
+                ui,
+                tr("Nickname", "Ник"),
+                &mut f.nickname,
+                tr("how others see you", "как вас будут видеть"),
+            );
+        }
+        if first && self.cfg.face.is_none() {
+            let reel = f.reel.get_or_insert_with(Reel::random);
+            ui.label(secondary(tr(
+                "Avatar: swipe to choose",
+                "Аватарка: листайте",
+            )));
+            reel.show(ui, c::BG);
+        }
         // Invite links bring it; it is typed only to correct it.
         if !f.fingerprint.is_empty() {
             field(
@@ -786,8 +789,8 @@ impl App {
         }
         ui.add_space(8.0);
         let go = primary_button(ui, tr("Connect", "Подключиться")).clicked();
-        if secondary_button(ui, tr("Check the microphone", "Проверить микрофон")).clicked()
-        {
+        let check = tr("Check the microphone", "Проверить микрофон");
+        if (first || f.reel.is_some()) && secondary_button(ui, check).clicked() {
             act.push(Action::OpenSettings(SettingsPage::Voice));
         }
         if !(go || (enter_pressed(ui) && self.no_sheet())) {
@@ -814,8 +817,7 @@ impl App {
             if !own.is_empty() {
                 b.fingerprint = own.to_owned();
             }
-            self.cfg.nickname = nick;
-            self.save_config();
+            self.introduce(nick);
             act.push(Action::Connect(b));
             return;
         }
@@ -835,9 +837,17 @@ impl App {
             address: f.address.trim().to_owned(),
             fingerprint: f.fingerprint.trim().to_owned(),
         };
-        self.cfg.nickname = nick;
-        self.save_config();
+        self.introduce(nick);
         act.push(Action::Connect(b));
+    }
+
+    /// What was typed and chosen on the first screen stays.
+    fn introduce(&mut self, nick: String) {
+        self.cfg.nickname = nick;
+        if let Some(reel) = &self.connect.reel {
+            self.cfg.face = Some(reel.face());
+        }
+        self.save_config();
     }
 
     // ----- sheets -----
@@ -866,6 +876,10 @@ impl App {
                 })
                 .1
             }
+            (Sheet::Manage, Some(o)) => {
+                let heading = tr("Manage the server", "Управление сервером");
+                sheet(ui, "manage", heading, |ui| Self::manage_menu(ui, o, act)).1
+            }
             (Sheet::Own, _) => sheet(ui, "own", own_heading(), |ui| self.own_menu(ui, act)).1,
             (Sheet::Key, _) => {
                 let heading = tr("My key", "Мой ключ");
@@ -874,12 +888,11 @@ impl App {
             (Sheet::Saved(address), _) => {
                 let b = self.cfg.bookmarks.iter().find(|b| b.address == *address);
                 sheet(ui, "saved", b.map_or("", |b| &b.name), |ui| {
-                    if let Some(b) = b {
-                        if menu_row(ui, icon::SIGN_IN, tr("Connect", "Подключиться"), false)
+                    if let Some(b) = b
+                        && menu_row(ui, icon::SIGN_IN, tr("Connect", "Подключиться"), false)
                             .clicked()
-                        {
-                            act.push(Action::Connect(b.clone()));
-                        }
+                    {
+                        act.push(Action::Connect(b.clone()));
                     }
                     if menu_row(ui, icon::TRASH, tr("Remove", "Удалить"), true).clicked() {
                         act.push(Action::Forget(address.clone()));
@@ -948,6 +961,35 @@ impl App {
         if menu_row(ui, icon::USER_PLUS, invite, false).clicked() {
             act.push(Action::CopyInvite);
         }
+        if manages(o) {
+            let manage = tr("Manage the server…", "Управление сервером…");
+            if menu_row(ui, icon::HARD_DRIVES, manage, false).clicked() {
+                act.push(Action::Open(Sheet::Manage));
+            }
+        }
+        if o.reconnecting.is_none()
+            && o.role() != RoleId::OWNER
+            && menu_row(
+                ui,
+                icon::CROWN_SIMPLE,
+                tr("Become owner…", "Стать владельцем…"),
+                false,
+            )
+            .clicked()
+        {
+            act.push(Action::OpenAdmin(AdminDialog::Claim {
+                token: String::new(),
+            }));
+        }
+        let leave = tr("Disconnect from the server", "Отключиться от сервера");
+        if menu_row(ui, icon::SIGN_OUT, leave, false).clicked() {
+            act.push(Action::Disconnect);
+        }
+    }
+
+    /// For those who may: channels, roles, bans.
+    fn manage_menu(ui: &mut Ui, o: &Online, act: &mut Vec<Action>) {
+        ui.spacing_mut().item_spacing.y = 0.0;
         if o.can(Permission::ChannelEdit)
             && menu_row(
                 ui,
@@ -990,24 +1032,6 @@ impl App {
             && menu_row(ui, icon::CLIPBOARD_TEXT, tr("Audit log…", "Журнал…"), false).clicked()
         {
             act.push(Action::OpenAudit);
-        }
-        if o.reconnecting.is_none()
-            && o.role() != RoleId::OWNER
-            && menu_row(
-                ui,
-                icon::CROWN_SIMPLE,
-                tr("Become owner…", "Стать владельцем…"),
-                false,
-            )
-            .clicked()
-        {
-            act.push(Action::OpenAdmin(AdminDialog::Claim {
-                token: String::new(),
-            }));
-        }
-        let leave = tr("Disconnect from the server", "Отключиться от сервера");
-        if menu_row(ui, icon::SIGN_OUT, leave, false).clicked() {
-            act.push(Action::Disconnect);
         }
     }
 
@@ -1190,7 +1214,9 @@ impl App {
             AdminDialog::Channel { settings, lock, .. } => {
                 channel_form(ui, settings, lock, roles);
             }
-            AdminDialog::Role { settings, .. } => role_form(ui, settings, mine),
+            AdminDialog::Role {
+                settings, exact, ..
+            } => role_form(ui, settings, exact, mine),
             AdminDialog::DeleteRole { name, .. } => {
                 ui.label(tf!(
                     "Delete role “{name}”? Its people get the role of newcomers.",
@@ -1365,7 +1391,9 @@ impl App {
                 minutes,
                 reason,
             }),
-            AdminDialog::Role { id, mut settings } => {
+            AdminDialog::Role {
+                id, mut settings, ..
+            } => {
                 // A name that was only shown in the user's language stays as it is.
                 let old = id.and_then(|id| roles.iter().find(|r| r.id == id));
                 if let Some(old) = old.map(|r| &r.settings.name)
@@ -1495,246 +1523,6 @@ impl App {
             self.cert_changed = None;
         }
     }
-
-    fn settings_dialog(&mut self, ui: &Ui) {
-        let Some(form) = &mut self.settings else {
-            return;
-        };
-        let was_checking = matches!(&form.check, Some(c) if start::check_level(Some(c)).is_some());
-        let page = form.page;
-        // The one others see now.
-        let shown = match &self.conn {
-            Conn::Online(o) => o.face(o.me),
-            _ => self.cfg.face.unwrap_or(0),
-        };
-        let heading = match page {
-            SettingsPage::Profile => profile_heading(),
-            SettingsPage::Voice => tr("Microphone and sound", "Микрофон и звук"),
-            SettingsPage::App => app_heading(),
-        };
-        let save = (tr("Save", "Сохранить"), false);
-        let (nick_ok, chosen) = question(ui, "settings", heading, save, |ui| {
-            match page {
-                SettingsPage::Profile => {
-                    let reel = form.reel.get_or_insert_with(|| Reel::new(shown));
-                    reel.show(ui);
-                    ui.add_space(4.0);
-                    let another = tr("Random avatar", "Случайная аватарка");
-                    if widgets::sign_button(ui, icon::DICE_FIVE, another).clicked() {
-                        reel.spin(ui);
-                    }
-                    form.draft.face = reel.chosen().or(self.cfg.face);
-                    ui.add_space(10.0);
-                    let hint = tr("how others see you", "как вас будут видеть");
-                    field(ui, hint, &mut form.draft.nickname, "");
-                    let ok = validate_nickname(&form.draft.nickname).is_some();
-                    if !ok {
-                        fault(ui, nickname_rule());
-                    }
-                    return ok;
-                }
-                SettingsPage::Voice => {
-                    voice_form(ui, form);
-                    return true;
-                }
-                SettingsPage::App => {}
-            }
-            ui.label(secondary(tr("Language", "Язык")));
-            widgets::choice(ui, form.draft.language.name(), |ui| {
-                for l in Lang::ALL {
-                    if widgets::option(ui, l.name(), form.draft.language == l).clicked() {
-                        form.draft.language = l;
-                    }
-                }
-            });
-            ui.add_space(10.0);
-            ui.label(secondary(tr("Window", "Окно")));
-            widgets::switch(
-                ui,
-                &mut form.draft.close_to_tray,
-                tr("Keep running when closed", "Работать после закрытия"),
-            );
-            widgets::switch(
-                ui,
-                &mut form.draft.minimize_to_tray,
-                tr("Minimize to the tray", "Сворачивать в трей"),
-            );
-            if cfg!(windows) {
-                overlay_form(ui, &mut form.draft);
-            }
-            ui.add_space(10.0);
-            widgets::switch(
-                ui,
-                &mut form.draft.updates,
-                tr("Look for updates", "Искать обновления"),
-            );
-            true
-        });
-        if chosen == Some(Answer::No) {
-            self.settings = None;
-            self.sync_gate();
-            return;
-        }
-        if was_checking != self.checking() {
-            self.sync_gate();
-        }
-        if chosen.is_some() && nick_ok {
-            let draft = self.settings.take().expect("open").draft;
-            let audio = |c: &Config| {
-                (
-                    [c.input.clone(), c.output.clone(), c.ptt.clone()],
-                    (c.voice, c.threshold, c.denoise),
-                )
-            };
-            let audio_changed = audio(&draft) != audio(&self.cfg);
-            if let Some(nick) = validate_nickname(&draft.nickname)
-                && nick != self.cfg.nickname
-            {
-                self.connect.nickname.clone_from(&nick);
-                self.rename(nick);
-            }
-            if let Some(face) = draft.face.filter(|_| draft.face != self.cfg.face) {
-                self.wear(face);
-            }
-            self.cfg.language = draft.language;
-            lang::set(draft.language);
-            self.cfg.input = draft.input;
-            self.cfg.output = draft.output;
-            self.cfg.ptt = draft.ptt;
-            self.cfg.voice = draft.voice;
-            self.cfg.threshold = draft.threshold;
-            self.cfg.denoise = draft.denoise;
-            self.cfg.updates = draft.updates;
-            // Whoever has seen the switch knows.
-            self.cfg.close_asked |= page == SettingsPage::App;
-            self.cfg.close_to_tray = draft.close_to_tray;
-            self.cfg.minimize_to_tray = draft.minimize_to_tray;
-            self.cfg.overlay = draft.overlay;
-            self.cfg.overlay_corner = draft.overlay_corner;
-            self.save_config();
-            if audio_changed {
-                self.restart_audio();
-            }
-            self.sync_gate();
-            self.look_for_update();
-        }
-    }
-}
-
-/// Devices, when the microphone is open, and a check of it.
-fn voice_form(ui: &mut Ui, form: &mut SettingsForm) {
-    let draft = &mut form.draft;
-    device_combo(
-        ui,
-        tr("Microphone", "Микрофон"),
-        &mut draft.input,
-        &form.inputs,
-    );
-    widgets::switch(
-        ui,
-        &mut draft.denoise,
-        tr("Noise suppression", "Шумоподавление"),
-    );
-    device_combo(
-        ui,
-        tr("Speakers or headphones", "Динамики или наушники"),
-        &mut draft.output,
-        &form.outputs,
-    );
-    ui.add_space(6.0);
-    ui.label(secondary(tr("Voice transmission", "Передача голоса")));
-    let modes = [
-        ("Push-to-talk", false, false),
-        (tr("When I talk", "Когда я говорю"), true, false),
-        (tr("Always", "Всегда"), true, true),
-    ];
-    let now = match (draft.ptt.is_empty(), draft.voice) {
-        (false, _) => 0,
-        (true, true) => 1,
-        (true, false) => 2,
-    };
-    ui.push_id("mode", |ui| {
-        widgets::choice(ui, modes[now].0, |ui| {
-            for (i, (name, free, always)) in modes.into_iter().enumerate() {
-                if widgets::option(ui, name, i == now).clicked() && i != now {
-                    draft.ptt = if free {
-                        String::new()
-                    } else {
-                        DEFAULT_PTT.into()
-                    };
-                    draft.voice = !always;
-                }
-            }
-        });
-    });
-    let level = start::check_level(form.check.as_ref());
-    if !draft.ptt.is_empty() {
-        let key = draft.ptt.clone();
-        widgets::choice(ui, &key, |ui| {
-            for k in PTT_KEYS {
-                if widgets::option(ui, k, draft.ptt == k).clicked() {
-                    draft.ptt = k.to_owned();
-                }
-            }
-        });
-        ui.label(secondary(tr(
-            "The key also works while the window is in the background or a game is open.",
-            "Клавиша работает и когда окно в фоне или открыта игра.",
-        )));
-        if cfg!(target_os = "macos") {
-            ui.label(secondary(tr(
-                "Allow this for TeamSay: System Settings → Privacy & Security → Accessibility.",
-                "Разрешите это TeamSay: Системные настройки → Конфиденциальность \
-                 и безопасность → Универсальный доступ.",
-            )));
-        }
-    } else if draft.voice {
-        start::threshold_form(ui, draft, level);
-    }
-    if let Some(level) = level.filter(|_| !draft.ptt.is_empty() || !draft.voice) {
-        start::meter(ui, level);
-    }
-    start::check_form(ui, draft, &mut form.check);
-}
-
-/// Names over games and other programs.
-fn overlay_form(ui: &mut Ui, draft: &mut Config) {
-    ui.add_space(10.0);
-    ui.label(secondary(tr("Overlay in games", "Оверлей в играх")));
-    let mode = |m: OverlayMode| match m {
-        OverlayMode::Off => tr("Off", "Выключен"),
-        OverlayMode::Talking => tr("Those who are talking", "Кто говорит"),
-        OverlayMode::Everyone => tr("Everyone in the channel", "Все в канале"),
-    };
-    widgets::choice(ui, mode(draft.overlay), |ui| {
-        for m in OverlayMode::ALL {
-            if widgets::option(ui, mode(m), draft.overlay == m).clicked() {
-                draft.overlay = m;
-            }
-        }
-    });
-    if draft.overlay == OverlayMode::Off {
-        return;
-    }
-    let corner = |x: Corner| match x {
-        Corner::TopLeft => tr("Top left", "Слева сверху"),
-        Corner::TopRight => tr("Top right", "Справа сверху"),
-        Corner::BottomLeft => tr("Bottom left", "Слева снизу"),
-        Corner::BottomRight => tr("Bottom right", "Справа снизу"),
-    };
-    ui.push_id("corner", |ui| {
-        widgets::choice(ui, corner(draft.overlay_corner), |ui| {
-            for x in Corner::ALL {
-                if widgets::option(ui, corner(x), draft.overlay_corner == x).clicked() {
-                    draft.overlay_corner = x;
-                }
-            }
-        });
-    });
-    ui.label(secondary(tr(
-        "Shown while another program is in front. In the game choose a borderless window: exclusive full screen covers it.",
-        "Виден, пока открыта другая программа. В игре выберите окно без рамки: полноэкранный режим его закроет.",
-    )));
 }
 
 /// Top line of a screen.
@@ -1792,7 +1580,7 @@ fn own_heading() -> &'static str {
     tr("Profile and settings", "Профиль и настройки")
 }
 
-fn app_heading() -> &'static str {
+pub(super) fn app_heading() -> &'static str {
     tr("App settings", "Настройки приложения")
 }
 
@@ -2074,8 +1862,31 @@ fn permission_text(p: Permission) -> &'static str {
     }
 }
 
-/// Everything about a role that can be chosen; only the permissions one has.
-fn role_form(ui: &mut Ui, s: &mut RoleSettings, mine: Permissions) {
+/// Has something to do in [`App::manage_menu`].
+fn manages(o: &Online) -> bool {
+    use Permission::{AuditRead, ChannelEdit, RoleAssign, ServerEdit, UserBan};
+    let any = [ChannelEdit, ServerEdit, RoleAssign, UserBan, AuditRead];
+    any.into_iter().any(|p| o.can(p))
+}
+
+/// What a role usually allows: the roles of a new server, the lowest first.
+fn usual_kinds() -> Vec<(&'static str, Permissions)> {
+    let texts = [
+        tr("Member: talks and writes", "Участник: говорит и пишет"),
+        tr(
+            "Moderator: also mutes and kicks",
+            "Модератор: ещё заглушает и выгоняет",
+        ),
+        tr("Administrator: everything", "Администратор: всё"),
+    ];
+    let list = Roles::default().list;
+    let allows = list.iter().rev().map(|r| r.settings.permissions);
+    texts.into_iter().zip(allows).collect()
+}
+
+/// Everything about a role that can be chosen; only the permissions one has. `exact`: each
+/// permission by itself.
+fn role_form(ui: &mut Ui, s: &mut RoleSettings, exact: &mut bool, mine: Permissions) {
     field(
         ui,
         tr("Name", "Название"),
@@ -2088,6 +1899,28 @@ fn role_form(ui: &mut Ui, s: &mut RoleSettings, mine: Permissions) {
     }
     ui.add_space(6.0);
     ui.label(secondary(tr("What it allows", "Что разрешено")));
+    let mut kinds = usual_kinds();
+    kinds.retain(|(_, p)| {
+        Permission::ALL
+            .into_iter()
+            .all(|x| mine.has(x) || !p.has(x))
+    });
+    let is = kinds.iter().find(|(_, p)| *p == s.permissions);
+    let own = tr("I choose myself", "Выберу сам");
+    let now = is.filter(|_| !*exact).map(|(text, _)| *text);
+    widgets::choice(ui, now.unwrap_or(own), |ui| {
+        for (text, p) in &kinds {
+            if widgets::option(ui, text, now == Some(*text)).clicked() {
+                (s.permissions, *exact) = (*p, false);
+            }
+        }
+        if widgets::option(ui, own, now.is_none()).clicked() {
+            *exact = true;
+        }
+    });
+    if now.is_some() {
+        return;
+    }
     ui.spacing_mut().item_spacing.y = 0.0;
     for p in Permission::ALL {
         if mine.has(p) {
@@ -2138,6 +1971,7 @@ fn roles(ui: &mut Ui, o: &Online, act: &mut Vec<Action>) {
         let usual = [Permission::Speak, Permission::Chat];
         act.push(Action::OpenAdmin(AdminDialog::Role {
             id: None,
+            exact: false,
             settings: RoleSettings {
                 permissions: usual.into_iter().filter(|&p| mine.has(p)).collect(),
                 ..RoleSettings::default()
@@ -2175,6 +2009,7 @@ fn role_menu(ui: &mut Ui, o: &Online, id: RoleId, act: &mut Vec<Action>) {
         {
             act.push(Action::OpenAdmin(AdminDialog::Role {
                 id: Some(id),
+                exact: false,
                 settings: RoleSettings {
                     name: role_text(&r.settings.name).to_owned(),
                     ..r.settings.clone()
@@ -2561,7 +2396,7 @@ fn messages(ui: &mut Ui, lines: &[&Line], all_events: bool, face: &dyn Fn(u32) -
     asked
 }
 
-fn profile_heading() -> &'static str {
+pub(super) fn profile_heading() -> &'static str {
     tr("Nickname and avatar", "Ник и аватарка")
 }
 
@@ -2592,25 +2427,4 @@ fn no_messages(ui: &mut Ui) {
         regular(13.0),
         c::TEXT_SECONDARY,
     );
-}
-
-fn device_combo(ui: &mut Ui, label: &str, value: &mut String, names: &[String]) {
-    ui.label(secondary(label));
-    let shown = if value.is_empty() {
-        tr("Default", "По умолчанию").to_owned()
-    } else {
-        value.clone()
-    };
-    widgets::choice(ui, &shown, |ui| {
-        let default = tr("Default", "По умолчанию");
-        if widgets::option(ui, default, value.is_empty()).clicked() {
-            value.clear();
-        }
-        for n in names {
-            if widgets::option(ui, n, value == n).clicked() {
-                value.clone_from(n);
-            }
-        }
-    });
-    ui.add_space(4.0);
 }

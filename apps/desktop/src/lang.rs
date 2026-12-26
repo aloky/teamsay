@@ -201,6 +201,7 @@ mod tests {
             include_str!("app.rs"),
             include_str!("start.rs"),
             include_str!("looks.rs"),
+            include_str!("settings.rs"),
             include_str!("toasts.rs"),
             include_str!("server_update.rs"),
             include_str!("view.rs"),

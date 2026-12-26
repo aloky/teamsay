@@ -11,7 +11,7 @@ use std::thread::JoinHandle;
 use teamsay_audio::{capture, codec, devices, playback};
 
 use crate::pipeline::{
-    self, Activity, EncoderConfig, Gate, Incoming, Outgoing, PlayoutControl, Sink, Stats,
+    self, Activity, EncoderConfig, Gate, Incoming, Outgoing, Output, PlayoutControl, Sink, Stats,
 };
 use crate::ptt::{self, PttKey};
 
@@ -27,6 +27,8 @@ pub struct AudioSettings {
     pub voice: Option<f32>,
     /// Noise suppression.
     pub denoise: bool,
+    /// Echo cancellation.
+    pub echo: bool,
     /// Jitter buffer depth in 20 ms frames.
     pub jitter_frames: usize,
     pub bitrate: i32,
@@ -40,9 +42,30 @@ impl Default for AudioSettings {
             ptt: Some(PttKey::Key(device_query::Keycode::CapsLock)),
             voice: None,
             denoise: false,
+            echo: false,
             jitter_frames: 2,
             bitrate: codec::DEFAULT_BITRATE,
         }
+    }
+}
+
+impl AudioSettings {
+    /// What changes at once, also while the pipeline runs.
+    pub fn tune(&self, gate: &Gate) {
+        let voice = self.voice.filter(|_| self.ptt.is_none());
+        let open = self.ptt.is_none() && voice.is_none();
+        gate.set_threshold(voice.unwrap_or_default());
+        gate.voice.store(voice.is_some(), Ordering::Relaxed);
+        gate.open.store(open, Ordering::Relaxed);
+        gate.denoise.store(self.denoise, Ordering::Relaxed);
+        gate.echo.store(self.echo, Ordering::Relaxed);
+    }
+
+    /// `other` needs a restart: other devices or another key.
+    pub fn needs_restart(&self, other: &Self) -> bool {
+        (&self.input, &self.output, self.ptt, self.jitter_frames)
+            != (&other.input, &other.output, other.ptt, other.jitter_frames)
+            || self.bitrate != other.bitrate
     }
 }
 
@@ -86,23 +109,15 @@ impl Audio {
             Err(e) => return Err((e, incoming)),
         };
         let stop = Arc::new(AtomicBool::new(false));
-        shared.gate.open.store(
-            settings.ptt.is_none() && settings.voice.is_none(),
-            Ordering::Relaxed,
-        );
-        let voice = settings.voice.filter(|_| settings.ptt.is_none());
-        shared.gate.voice.store(voice.is_some(), Ordering::Relaxed);
-        shared.gate.set_threshold(voice.unwrap_or_default());
-        shared
-            .gate
-            .denoise
-            .store(settings.denoise, Ordering::Relaxed);
+        settings.tune(&shared.gate);
+        let (to_echo, played) = pipeline::echo_ring();
 
         let encoder = match pipeline::spawn_encoder(
             mic.samples,
             EncoderConfig {
                 device_rate: mic.device_rate,
                 bitrate: settings.bitrate,
+                played: Some(played),
             },
             Arc::clone(&shared.gate),
             Sink::Net(outgoing),
@@ -114,7 +129,10 @@ impl Audio {
             Err(e) => return Err((e, incoming)),
         };
         let playout = pipeline::spawn_playout(
-            spk.samples,
+            Output {
+                samples: spk.samples,
+                copy: Some(to_echo),
+            },
             incoming,
             settings.jitter_frames,
             Arc::clone(&shared.stats),
@@ -184,6 +202,8 @@ impl MicCheck {
             EncoderConfig {
                 device_rate: mic.device_rate,
                 bitrate: settings.bitrate,
+                // The user is to hear themselves.
+                played: None,
             },
             Arc::clone(&shared.gate),
             Sink::Local(tx),
@@ -192,7 +212,10 @@ impl MicCheck {
             None,
         )?;
         pipeline::spawn_playout(
-            spk.samples,
+            Output {
+                samples: spk.samples,
+                copy: None,
+            },
             rx,
             settings.jitter_frames,
             Arc::default(),

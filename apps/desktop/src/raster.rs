@@ -88,7 +88,7 @@ impl Painter {
 }
 
 fn paint_mesh(target: &mut Target<'_>, clip: Clip, ppp: f32, mesh: &Mesh, texture: &ColorImage) {
-    for t in mesh.indices.chunks_exact(3) {
+    for t in mesh.indices.as_chunks::<3>().0 {
         let [Some(a), Some(b), Some(c)] = [t[0], t[1], t[2]].map(|i| mesh.vertices.get(i as usize))
         else {
             continue;

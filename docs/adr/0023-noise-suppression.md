@@ -18,7 +18,7 @@ Fans and keyboards reach everybody in the channel, and open a microphone that op
 - 10 ms more delay.
 - Other people talking in the room are voices too and stay.
 - Sharp hiss is only made quieter.
-- No echo cancellation.
+- No echo cancellation (added in ADR-0027).
 
 ## Verification
 A generated voice at -28 dBFS, mixed with generated noise, on one computer (level in the pauses):

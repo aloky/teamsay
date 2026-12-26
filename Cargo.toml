@@ -5,7 +5,7 @@ members = ["crates/protocol", "crates/transport", "crates/audio", "crates/sessio
 [workspace.package]
 version = "0.8.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.91"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/aloky/teamsay"
 publish = false

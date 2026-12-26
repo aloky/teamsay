@@ -316,7 +316,10 @@ async fn run(
 
     let (in_tx, in_rx) = std::sync::mpsc::sync_channel(256);
     let playout = pipeline::spawn_playout(
-        spk_samples,
+        pipeline::Output {
+            samples: spk_samples,
+            copy: None,
+        },
         in_rx,
         dev.jitter_frames as usize,
         Arc::clone(&stats),
@@ -348,7 +351,7 @@ async fn run(
                     match e {
                         Event::StartTrial => {
                             gate.open.store(true, Ordering::Relaxed);
-                            control.click();
+                            control.play(pipeline::Sound::Click);
                         }
                         Event::DirectHeard { gain } => control.set_gain(gain),
                         Event::Measured { .. } | Event::NoDirect | Event::NoEcho => {
@@ -368,6 +371,8 @@ async fn run(
         EncoderConfig {
             device_rate,
             bitrate: dev.bitrate,
+            // It listens for its own echo.
+            played: None,
         },
         Arc::clone(&gate),
         sink,

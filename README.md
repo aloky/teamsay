@@ -27,9 +27,9 @@
 - **Channels and chat.** Only people in the same channel hear you. Write to the channel or to the whole server. Icons, limits, passwords and an AFK channel for those who are away.
 - **Invite with a link.** Friends open it, press one button and talk.
 - **Push-to-talk in the background.** It works while a game is open. Or let the microphone open by voice.
-- **Noise suppression** on your own computer, against fans, hiss and keyboards.
-- **Everyone at the right volume**, a microphone check, and an overlay with those who talk over the game (Windows, borderless window).
-- **Little memory.** 3 to 6 MB on Windows, 1.5 MB in the tray while you stay connected. See the [comparison](#memory-compared). One 11 MB file, no installer.
+- **Noise suppression** on your own computer, against fans, hiss and keyboards, and **echo cancellation** for those with speakers.
+- **Everyone equally loud** by itself, a volume for each person, a microphone check, and an overlay with those who talk over the game (Windows, borderless window).
+- **Little memory.** 3 to 6 MB on Windows, 1.5 MB in the tray while you stay connected. See the [comparison](#memory-compared). One 12 MB file, no installer.
 - **Updates with one click** on Windows. Once a day the app asks GitHub for a new version; a setting turns it off.
 - **Reconnects by itself** and returns to the same channel.
 - **Roles and moderation.** Make your own roles, choose what they allow and which channels they enter; server mute, kick, timed bans, audit log.
@@ -113,3 +113,4 @@ above, without any additional terms or conditions.
 The Inter ([license](apps/desktop/assets/fonts/Inter-LICENSE.txt)) and Onest
 ([license](site/assets/Onest-LICENSE.txt)) fonts are under the SIL Open Font License 1.1.
 Noise suppression is RNNoise ([license](crates/audio/RNNOISE-LICENSE.txt)), in the Rust version by Joe Neeman.
+Echo cancellation is AEC3 of WebRTC ([license](crates/audio/SONORA-LICENSE.txt)), in the Rust version `sonora`.

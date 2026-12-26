@@ -83,7 +83,12 @@ impl ClientKey {
             return None;
         }
         let byte = |pair: &[u8]| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok();
-        let bytes: Vec<u8> = digits.chunks_exact(2).map(byte).collect::<Option<_>>()?;
+        let bytes: Vec<u8> = digits
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|b| byte(b))
+            .collect::<Option<_>>()?;
         let (seed, sum) = bytes.split_at(32);
         if sha256(seed)[..4] != *sum {
             return None;

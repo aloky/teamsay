@@ -324,10 +324,10 @@ impl ApplicationHandler<UserEvent> for Shell {
             }
             _ => {}
         }
-        if let Some(g) = &mut self.gui {
-            if g.on_event(&event) {
-                g.window.request_redraw();
-            }
+        if let Some(g) = &mut self.gui
+            && g.on_event(&event)
+        {
+            g.window.request_redraw();
         }
     }
 

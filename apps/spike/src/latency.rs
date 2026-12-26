@@ -247,7 +247,11 @@ mod tests {
         {
             for (i, s) in frame.iter_mut().enumerate() {
                 let p = pos + i as u64;
-                *s = if p % 7 == 0 { noise } else { -noise / 2.0 };
+                *s = if p.is_multiple_of(7) {
+                    noise
+                } else {
+                    -noise / 2.0
+                };
                 for &(start, level) in &clicks {
                     if p >= start && p < start + ms(5) {
                         *s += level * if (p - start) % 24 < 12 { 1.0 } else { -1.0 };

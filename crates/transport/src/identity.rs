@@ -59,7 +59,7 @@ impl FromStr for Fingerprint {
             return Err(TransportError::InvalidFingerprint);
         }
         let mut out = [0u8; 32];
-        for (i, pair) in hex.chunks_exact(2).enumerate() {
+        for (i, pair) in hex.as_chunks::<2>().0.iter().enumerate() {
             let hi = hex_val(pair[0]).ok_or(TransportError::InvalidFingerprint)?;
             let lo = hex_val(pair[1]).ok_or(TransportError::InvalidFingerprint)?;
             out[i] = (hi << 4) | lo;

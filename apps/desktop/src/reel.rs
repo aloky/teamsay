@@ -7,7 +7,6 @@ use egui::{Color32, CursorIcon, Event, EventFilter, Key, MouseWheelUnit, Rect, S
 use egui::{pos2, vec2};
 
 use crate::motion::is_calm;
-use crate::theme::c;
 use crate::widgets::{Mood, face, face_of_shape};
 
 const HEIGHT: f32 = 100.0;
@@ -51,8 +50,13 @@ impl Reel {
         }
     }
 
+    /// For somebody who has no character yet.
+    pub fn random() -> Self {
+        Self::new(RandomState::new().hash_one(0) as u32)
+    }
+
     /// The character at a place.
-    fn face(&self, place: i32) -> u32 {
+    fn face_at(&self, place: i32) -> u32 {
         if place == 0 {
             return self.own;
         }
@@ -63,9 +67,14 @@ impl Reel {
         face_of_shape(self.seed.hash_one(place) as u32, shape)
     }
 
-    /// The chosen character, none if it is the one from the beginning.
-    pub fn chosen(&self) -> Option<u32> {
-        (self.chosen != 0).then(|| self.face(self.chosen))
+    /// The chosen character.
+    pub fn face(&self) -> u32 {
+        self.face_at(self.chosen)
+    }
+
+    /// It has stopped at the chosen one.
+    pub fn rests(&self) -> bool {
+        self.flight.is_none()
     }
 
     fn go(&mut self, ui: &Ui, place: i32, lasts: f32) {
@@ -84,7 +93,8 @@ impl Reel {
         self.go(ui, self.chosen + places, 1.3);
     }
 
-    pub fn show(&mut self, ui: &mut Ui) {
+    /// `behind`: the colour the row fades into.
+    pub fn show(&mut self, ui: &mut Ui, behind: Color32) {
         let (rect, resp) =
             ui.allocate_exact_size(vec2(ui.available_width(), HEIGHT), Sense::click_and_drag());
         let resp = resp.on_hover_and_drag_cursor(CursorIcon::Grab);
@@ -137,7 +147,7 @@ impl Reel {
             self.go(ui, self.chosen + by, 0.35);
         }
         self.fly(ui);
-        self.draw(ui, rect);
+        self.draw(ui, rect, behind);
     }
 
     /// Fast at first, then slower and slower.
@@ -156,7 +166,7 @@ impl Reel {
         }
     }
 
-    fn draw(&self, ui: &Ui, rect: Rect) {
+    fn draw(&self, ui: &Ui, rect: Rect, behind: Color32) {
         // Up to the edges of the sheet.
         let rect = rect.expand2(vec2(14.0, 0.0));
         let p = ui
@@ -170,7 +180,7 @@ impl Reel {
                 continue;
             }
             let mood = Mood {
-                face: Some(self.face(place)),
+                face: Some(self.face_at(place)),
                 ..Mood::default()
             };
             face(&p, centre, size(from), 0, mood);
@@ -182,7 +192,7 @@ impl Reel {
             (rect.right(), rect.right() - soft),
         ] {
             let mut mesh = egui::Mesh::default();
-            for (x, color) in [(edge, c::SECTION), (inner, Color32::TRANSPARENT)] {
+            for (x, color) in [(edge, behind), (inner, Color32::TRANSPARENT)] {
                 for y in [rect.top(), rect.bottom()] {
                     mesh.colored_vertex(pos2(x, y), color);
                 }
@@ -217,10 +227,10 @@ mod tests {
     #[test]
     fn the_row_keeps_its_characters_and_neighbours_differ() {
         let reel = Reel::new(3);
-        assert_eq!((reel.face(0), reel.chosen()), (3, None));
+        assert_eq!(reel.face(), 3);
         for place in 1..60 {
-            assert_eq!(reel.face(place), reel.face(place));
-            assert_ne!(reel.face(place), reel.face(place + 1));
+            assert_eq!(reel.face_at(place), reel.face_at(place));
+            assert_ne!(reel.face_at(place), reel.face_at(place + 1));
         }
     }
 

@@ -342,6 +342,7 @@ fn an_owner_moderates_from_the_window() {
     assert_eq!(connect_error(&refused), "you are banned on this server");
 
     s.menu();
+    s.click("Manage the server…");
     s.click("Bans…");
     s.wait("forever · banned by Tester");
     s.click("Unban");
@@ -350,6 +351,7 @@ fn an_owner_moderates_from_the_window() {
     let guest = server.link("Guest", &guest_key).unwrap();
 
     s.menu();
+    s.click("Manage the server…");
     s.click("Audit log…");
     s.wait("unbanned Guest");
     s.wait("banned Guest forever");
@@ -407,6 +409,7 @@ fn a_server_password_is_set_and_asked_for() {
     });
     s.wait("new role: Owner");
     s.menu();
+    s.click("Manage the server…");
     s.click("Server password…");
     s.click("Password to connect");
     s.click("password for everyone");
@@ -456,6 +459,7 @@ fn channels_are_managed_from_the_window() {
 
     s.wait("new role: Owner");
     s.menu();
+    s.click("Manage the server…");
     s.click("Create channel…");
     s.fill("up to 40 characters", "Raid");
     s.click("Create");
@@ -565,10 +569,13 @@ fn roles_are_made_and_decide_who_enters() {
 
     // A new role is the lowest one, then it goes up.
     s.menu();
+    s.click("Manage the server…");
     s.click("Roles…");
     s.wait("for newcomers");
     s.click("Create role…");
     s.fill("up to 24 characters", "Raider");
+    s.click("Member: talks and writes");
+    s.click("I choose myself");
     s.click("Write in the chat");
     s.click("Create");
     s.click("Raider");
@@ -603,6 +610,7 @@ fn roles_are_made_and_decide_who_enters() {
     // Without the role the default one is left, and the room is closed again.
     s.settle();
     s.menu();
+    s.click("Manage the server…");
     s.click("Roles…");
     s.click("Raider");
     s.click("Delete…");
@@ -621,7 +629,9 @@ fn the_language_is_chosen_in_the_settings() {
     s.settle();
     s.click("English");
     s.click("Русский");
-    s.click("Save");
+    // At once, also here.
+    s.wait("Искать обновления");
+    s.close_sheet();
     s.own();
     s.wait("Настройки приложения");
     s.settle();
@@ -639,7 +649,9 @@ fn a_new_nickname_is_shown_at_once() {
         s.own();
         s.click("Nickname and avatar");
         s.app.settings.as_mut().unwrap().draft.nickname = to.into();
-        s.click("Save");
+        s.wait("Save the nickname");
+        s.settle();
+        s.click("Save the nickname");
     };
     change(&mut s, "guest");
     s.wait("Somebody here is called guest already");
@@ -667,17 +679,23 @@ fn a_random_avatar_is_chosen_and_seen_by_the_others() {
     s.own();
     s.click("Nickname and avatar");
     s.click("Random avatar");
-    let first = s.app.settings.as_ref().unwrap().draft.face.unwrap();
-    s.click("Random avatar");
-    let second = s.app.settings.as_ref().unwrap().draft.face.unwrap();
-    assert!(first != me && second != first);
-    // Only a look at it so far.
+    // Nobody has it before the row stands still.
     assert_eq!(seen(&s), me);
-    s.click("Save");
-    assert_eq!((seen(&s), s.app.cfg.face), (second, Some(second)));
+    for _ in 0..20 {
+        s.frame(vec![]);
+    }
+    let first = seen(&s);
+    s.click("Random avatar");
+    for _ in 0..20 {
+        s.frame(vec![]);
+    }
+    let second = seen(&s);
+    assert!(first != me && second != first);
+    assert_eq!(s.app.cfg.face, Some(second));
     let until = Instant::now() + Duration::from_secs(10);
     while seen(&other) != second {
         assert!(Instant::now() < until, "the other one does not see it");
+        s.frame(Vec::new());
         other.frame(Vec::new());
         std::thread::sleep(Duration::from_millis(20));
     }
@@ -690,7 +708,18 @@ fn an_avatar_beside_is_clicked_swiped_or_turned_to() {
     s.own();
     s.click("Nickname and avatar");
     s.settle();
-    let chosen = |s: &Screen| s.app.settings.as_ref().unwrap().draft.face;
+    let reel = |s: &Screen| {
+        s.app
+            .settings
+            .as_ref()
+            .unwrap()
+            .reel
+            .as_ref()
+            .unwrap()
+            .face()
+    };
+    let own = reel(&s);
+    let chosen = |s: &Screen| Some(reel(s)).filter(|f| *f != own);
     // The row is above the button.
     let (_, button) = s.texts.iter().find(|(t, _)| t == "Random avatar").unwrap();
     let middle = button.center() - vec2(0.0, 80.0);
@@ -1151,11 +1180,13 @@ fn the_way_the_microphone_opens_is_chosen_in_the_settings() {
     s.wait("Louder than the mark: others hear you");
     assert!(s.app.audio_settings().denoise);
     s.click("Noise suppression");
-    s.click("Save");
+    s.click("Echo cancellation");
+    s.click("Sounds when people come and go");
     let c = &s.app.cfg;
     assert!(c.ptt.is_empty() && c.voice);
     assert_eq!(s.app.audio_settings().voice, Some(-40.0));
-    assert!(!s.app.audio_settings().denoise);
+    let audio = s.app.audio_settings();
+    assert!(!audio.denoise && !audio.echo && !c.sounds && c.even);
 }
 
 #[test]
