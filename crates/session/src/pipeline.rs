@@ -691,7 +691,10 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(1));
             }
         }
-        std::thread::sleep(Duration::from_millis(50));
+        // To the last frame, however busy the computer is; one that is read is also sent.
+        while tx.slots() < FRAME * (frames + 1) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
         stop.store(true, Ordering::Relaxed);
         thread.join().unwrap();
         assert_eq!(stats.capture_skipped.load(Ordering::Relaxed), 0);
