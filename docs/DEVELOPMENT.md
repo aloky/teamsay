@@ -121,7 +121,7 @@ A later correction of `CHANGELOG.md` on `main` also corrects the texts of publis
 
 ### Apple's signature
 
-The Mac app is signed and notarized when the repository has these Actions secrets. Without them
+The Mac app is signed and notarized when the environment `Env` has these Actions secrets. Without them
 (a fork) the signature is ad hoc, and a tag does not publish.
 
 | Secret | What |

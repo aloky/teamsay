@@ -40,6 +40,8 @@ jobs:
 
   macos:
     runs-on: macos-latest
+    # Holds the secrets for the signature of Apple; a fork has none.
+    environment: Env
     steps:
       - uses: actions/checkout@v4
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
