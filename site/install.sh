@@ -9,7 +9,9 @@
 #   --uninstall         removes the server, keeps its data in /var/lib/teamsay
 set -euo pipefail
 
-FROM=${TEAMSAY_FROM:-https://github.com/aloky/teamsay/releases/latest/download}
+FROM=https://github.com/aloky/teamsay/releases/latest/download
+# Every release is signed. The same key as packaging/release.der.
+KEY=MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEGYG7cLb0DgSjeds1BhbGnYGp2+xuNOXyFAwczSZmwptw+gn1z9w/5EXgLYASRveXUBfkfht9qLQjpl39mCjhcg==
 BIN=/usr/local/bin/teamsay-server
 UNIT=/etc/systemd/system/teamsay.service
 DATA=/var/lib/teamsay
@@ -19,6 +21,11 @@ say() { printf '\033[1m%s\033[0m\n' "$*"; }
 fail() {
     printf '\033[31m%s\033[0m\n' "$*" >&2
     exit 1
+}
+# Whether $1 has the signature $2 of the releases. $3: a directory for the key.
+signed() {
+    { echo "-----BEGIN PUBLIC KEY-----"; fold -w 64 <<< "$KEY"; echo "-----END PUBLIC KEY-----"; } > "$3/key.pem"
+    openssl dgst -sha256 -verify "$3/key.pem" -signature "$2" "$1" > /dev/null 2>&1
 }
 server() { (cd / && runuser -u teamsay -- "$BIN" "$@" --data-dir "$DATA"); }
 
@@ -68,7 +75,7 @@ main() {
         command -v sudo > /dev/null || fail "Run this command as root."
         echo "Installing needs root rights."
         # The script came through a pipe, so root gets its text, not a file.
-        exec sudo bash -c "$(declare -p FROM BIN UNIT DATA PORT)
+        exec sudo bash -c "$(declare -p FROM KEY BIN UNIT DATA PORT)
 $(declare -f)
 set -euo pipefail
 main \"\$@\"" install.sh ${args[@]+"${args[@]}"}
@@ -86,7 +93,7 @@ main \"\$@\"" install.sh ${args[@]+"${args[@]}"}
         *) fail "There is no server for $(uname -m), only for 64-bit x86 and 64-bit ARM." ;;
     esac
     local tool
-    for tool in curl tar sha256sum runuser useradd awk; do
+    for tool in curl openssl tar sha256sum runuser useradd awk; do
         command -v "$tool" > /dev/null || fail "Install $tool first."
     done
 
@@ -102,6 +109,9 @@ main \"\$@\"" install.sh ${args[@]+"${args[@]}"}
     trap 'rm -rf "$tmp"' EXIT
     curl -fsSL --retry 3 -o "$tmp/$FILE" "$FROM/$FILE"
     curl -fsSL --retry 3 -o "$tmp/sums" "$FROM/SHA256SUMS.txt"
+    curl -fsSL --retry 3 -o "$tmp/sums.sig" "$FROM/SHA256SUMS.txt.sig"
+    signed "$tmp/sums" "$tmp/sums.sig" "$tmp" ||
+        fail "The download is not signed by TeamSay, so nothing was installed."
     (cd "$tmp" && grep " $FILE\$" sums | sha256sum --check --status) ||
         fail "The download is damaged: its checksum does not match. Try again."
     mkdir "$tmp/files"

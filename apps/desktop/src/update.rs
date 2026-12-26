@@ -92,11 +92,21 @@ fn version_in(out: &str) -> Option<Version> {
 /// Whether [`install`] works on this system.
 pub const CAN_INSTALL: bool = cfg!(any(windows, target_os = "macos"));
 
-/// Downloads `file` of `version` to `to` and compares its checksum.
+/// Every release is signed with the key that belongs to this one.
+#[cfg(any(windows, target_os = "macos", test))]
+const RELEASE_KEY: &[u8] = include_bytes!("../../../packaging/release.der");
+
+/// Downloads `file` of `version` to `to`: only what the signed list of checksums names.
 #[cfg(any(windows, target_os = "macos"))]
 fn download(version: Version, file: &str, to: &std::path::Path) -> anyhow::Result<()> {
     let from = format!("{RELEASES}/download/v{version}");
     let sums = run(&["-L", "--max-time", "60", &format!("{from}/SHA256SUMS.txt")])?;
+    let signature = format!("{from}/SHA256SUMS.txt.sig");
+    let signature = run(&["-L", "--max-time", "60", &signature])?;
+    anyhow::ensure!(
+        teamsay_transport::auth::is_signed(RELEASE_KEY, &sums, &signature),
+        "the release is not signed by TeamSay"
+    );
     let path = to.to_string_lossy().into_owned();
     run(&[
         "-L",
@@ -420,5 +430,25 @@ mod tests {
         assert!(swap(&exe, &new).is_err());
         assert_eq!(std::fs::read(&exe).unwrap(), b"new");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn only_the_key_of_the_releases_signs() {
+        // openssl dgst -sha256 -sign release.key, of "signed\n"
+        let signature = [
+            0x30, 0x45, 0x02, 0x20, 0x3b, 0x41, 0xe8, 0x80, 0xf7, 0xdd, 0x10, 0x5d, 0x1f, 0x1d,
+            0x56, 0xb3, 0x92, 0xf9, 0xff, 0x29, 0x06, 0x87, 0xbe, 0xb5, 0x06, 0x34, 0xc8, 0x1b,
+            0xdd, 0x31, 0x58, 0x6c, 0xc7, 0xea, 0xbc, 0xcf, 0x02, 0x21, 0x00, 0x94, 0x3a, 0x9a,
+            0x76, 0x07, 0x6e, 0x08, 0x43, 0x14, 0xe6, 0x5b, 0x47, 0xc0, 0x33, 0x3b, 0x29, 0x5b,
+            0x62, 0x01, 0x09, 0x7b, 0x40, 0x79, 0x7b, 0x4d, 0xa3, 0x2f, 0x24, 0x1c, 0x11, 0xd5,
+            0x34,
+        ];
+        let ok = |data: &[u8], signature: &[u8]| {
+            teamsay_transport::auth::is_signed(RELEASE_KEY, data, signature)
+        };
+        assert!(ok(b"signed\n", &signature));
+        assert!(!ok(b"changed\n", &signature));
+        assert!(!ok(b"signed\n", b""));
+        assert!(!ok(b"signed\n", &signature[1..]));
     }
 }

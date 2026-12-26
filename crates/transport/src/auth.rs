@@ -22,6 +22,19 @@ pub fn sha256(data: &[u8]) -> [u8; 32] {
         .expect("SHA-256 is 32 bytes")
 }
 
+/// Whether `signature` (ECDSA with P-256 and SHA-256, ASN.1) of `data` was made with the key
+/// whose public half is `key`, in DER.
+pub fn is_signed(key: &[u8], data: &[u8], signature: &[u8]) -> bool {
+    use aws_lc_rs::signature::{ECDSA_P256_SHA256_ASN1, UnparsedPublicKey};
+    // The point is the end of the document.
+    let Some(point) = key.len().checked_sub(65).map(|at| &key[at..]) else {
+        return false;
+    };
+    UnparsedPublicKey::new(&ECDSA_P256_SHA256_ASN1, point)
+        .verify(data, signature)
+        .is_ok()
+}
+
 /// A client's identity key. The secret part never leaves this type except as the
 /// PKCS#8 document returned by [`ClientKey::generate`], for the caller to store.
 pub struct ClientKey {

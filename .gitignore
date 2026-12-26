@@ -6,3 +6,5 @@
 # Server data (TLS key and certificate)
 /data
 *.der
+# The public half of the key that signs the releases.
+!/packaging/release.der

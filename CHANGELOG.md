@@ -25,6 +25,7 @@ Another face, no echo, less to press. This version works with servers from 0.2.0
 - **Notices tell more and look better.** Each one shows who it is about, what happened and where: for example who came to you from which channel. They slide in, make room for each other and slide out. Errors stay longer.
 - **Voices are visible.** The outline of an avatar turns orange while its owner talks. It flows, and grows and shrinks with the voice.
 - A message shows up as a notice while the chat is closed.
+- **Updates are signed.** From this version on the app and the server install only releases signed with the TeamSay key. Files replaced on the way or on the release page are refused.
 - **Your key is harder to give away.** TeamSay says what it is worth before it copies it, keeps it out of the clipboard history, and takes it out of the clipboard after a minute.
 - The buttons at the top are easier to see, and the one for leaving the server is red.
 - The files say who made them: the properties of the Windows programs and the information of the Mac app name novo.kg.

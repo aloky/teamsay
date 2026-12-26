@@ -119,7 +119,7 @@ git tag v0.3.0 && git push origin v0.3.0
 The site and the README link to `releases/latest/download/…`, so keep the file names.
 A later correction of `CHANGELOG.md` on `main` also corrects the texts of published releases.
 
-### Apple's signature
+### Signatures
 
 The Mac app is signed and notarized when the environment `Env` has these Actions secrets. Without them
 (a fork) the signature is ad hoc, and a tag does not publish.
@@ -131,6 +131,7 @@ The Mac app is signed and notarized when the environment `Env` has these Actions
 | `MAC_NOTARY_KEY` | App Store Connect API key, text of the `.p8` (a team key, role Developer) |
 | `MAC_NOTARY_KEY_ID` | its Key ID |
 | `MAC_NOTARY_ISSUER` | the Issuer ID above the list of keys |
+| `RELEASE_KEY` | private half of `packaging/release.der` in PEM; signs `SHA256SUMS.txt` of every release ([ADR-0021](adr/0021-updates.md)) |
 
 ## Site
 

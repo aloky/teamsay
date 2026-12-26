@@ -8,7 +8,9 @@
 # If the new version does not run, the old one comes back with its data.
 set -Eeuo pipefail
 
-FROM=${TEAMSAY_FROM:-https://github.com/aloky/teamsay/releases/latest/download}
+FROM=https://github.com/aloky/teamsay/releases/latest/download
+# Every release is signed. The same key as packaging/release.der.
+KEY=MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEGYG7cLb0DgSjeds1BhbGnYGp2+xuNOXyFAwczSZmwptw+gn1z9w/5EXgLYASRveXUBfkfht9qLQjpl39mCjhcg==
 BIN=/usr/local/bin/teamsay-server
 LIB=/usr/local/lib/teamsay
 UNITS=/etc/systemd/system
@@ -26,6 +28,11 @@ give_up() {
     echo "$1" >&2
     status failed "$1"
     exit 1
+}
+# Whether $1 has the signature $2 of the releases. $3: a directory for the key.
+signed() {
+    { echo "-----BEGIN PUBLIC KEY-----"; fold -w 64 <<< "$KEY"; echo "-----END PUBLIC KEY-----"; } > "$3/key.pem"
+    openssl dgst -sha256 -verify "$3/key.pem" -signature "$2" "$1" > /dev/null 2>&1
 }
 as_teamsay() { (cd / && runuser -u teamsay -- "$@"); }
 version_of() { as_teamsay "$1" version | sed -n '1s/^[^0-9]*\([0-9.]*\).*/\1/p'; }
@@ -63,9 +70,13 @@ main() {
     chmod 755 "$tmp"
     mkdir "$tmp/new" "$tmp/old"
     if ! curl -fsSL --retry 3 --max-time 600 -o "$tmp/$file" "$FROM/$file" ||
-        ! curl -fsSL --retry 3 --max-time 60 -o "$tmp/sums" "$FROM/SHA256SUMS.txt"; then
+        ! curl -fsSL --retry 3 --max-time 60 -o "$tmp/sums" "$FROM/SHA256SUMS.txt" ||
+        ! curl -fsSL --retry 3 --max-time 60 -o "$tmp/sums.sig" "$FROM/SHA256SUMS.txt.sig"; then
         give_up "the new version could not be downloaded"
     fi
+    command -v openssl > /dev/null || give_up "install openssl on the server first"
+    signed "$tmp/sums" "$tmp/sums.sig" "$tmp" ||
+        give_up "the new version is not signed by TeamSay, so it was not installed"
     (cd "$tmp" && grep " $file\$" sums | sha256sum --check --status) ||
         give_up "the download is damaged"
     tar -xzf "$tmp/$file" -C "$tmp/new" --no-same-owner

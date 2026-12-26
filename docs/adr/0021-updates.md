@@ -21,8 +21,12 @@ The app is one file that people download by hand. Few would do that again for ev
   `tccutil`, and the app asks again.
 
 ## Limits
-- The checksum comes from the same place as the file: it finds damage, not a taken-over GitHub
-  account. The releases carry GitHub's build attestations for those who want to check; the app does not.
+- **Signature** (since 0.8.0): the checksums come from the same place as the files, so the list is
+  signed (`SHA256SUMS.txt.sig`, ECDSA P-256). The app, `install.sh` and the server's `update.sh` carry the
+  public key (`packaging/release.der`) and refuse a release that is not signed with it. Someone who can
+  replace the files of a release cannot sign them. Someone who can run the workflow with its secrets can.
+- An older signed version could be offered to the app as a new one. The server compares versions.
+- A lost key means that nobody can update with the button: a copy is kept outside GitHub.
 - A folder without the right to write needs a download by hand; so does a Mac app that was not moved
   out of the disk image or the downloads.
 
