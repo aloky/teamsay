@@ -117,7 +117,7 @@ Window 360×640, at least 300×440. Margin 12, below the lowest thing 18; cards 
 8 px from the window. Lines of a group 40 px high, their signs 26 px.
 Wide buttons 44 px high, the microphone 64 px wide. Scrolled content is cut at the edges and does not
 fade. The rooms go on behind the voice buttons as if behind frosted glass, fully out of focus from the middle
-of the buttons down.
+of the buttons down, and fade out towards the bottom.
 
 ## Icons
 

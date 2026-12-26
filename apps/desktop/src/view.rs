@@ -498,7 +498,7 @@ impl App {
                 ),
             )
         };
-        // The list goes on behind the buttons, out of focus.
+        // The list goes on behind the buttons, out of focus and fading.
         let all = screen.with_min_y(screen.bottom() - VOICE_BAR);
         let middle = all.top() + 42.0;
         widgets::frost(ui.painter(), all, middle);

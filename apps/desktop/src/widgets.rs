@@ -2007,7 +2007,7 @@ pub fn enter_pressed(ui: &Ui) -> bool {
 }
 
 /// What is drawn below `rect` so far is seen as through frosted glass: not at all at its upper
-/// edge and fully from `full` down.
+/// edge and fully from `full` down, where it also fades into the background.
 pub fn frost(p: &egui::Painter, rect: Rect, full: f32) {
     p.add(egui::Shape::Callback(egui::PaintCallback {
         rect,

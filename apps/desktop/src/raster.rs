@@ -41,7 +41,7 @@ pub struct Target<'a> {
 pub struct Frost {
     /// The part of the height, from above, in which it grows from nothing to all.
     pub ramp: f32,
-    /// Mixed into it, so that text on it can be read.
+    /// What it fades into further down, so that text on it can be read.
     pub tint: Color32,
 }
 
@@ -49,8 +49,8 @@ pub struct Frost {
 const GRAIN: f32 = 3.0;
 /// How far the blur reaches, in these squares.
 const REACH: usize = 6;
-/// The most of the tint.
-const TINT: f32 = 0.45;
+/// The part of the height at which only the tint is left.
+const GONE: f32 = 0.85;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Clip {
@@ -278,6 +278,7 @@ fn frost(target: &mut Target<'_>, at: Clip, ppp: f32, f: &Frost) {
         let (above, below, down) = between(y, h);
         let done = (y as f32 / (f.ramp * height as f32).max(1.0)).min(1.0);
         let much = done * done * (3.0 - 2.0 * done);
+        let faded = (y as f32 / (GONE * height as f32).max(1.0)).min(1.0);
         let row = (top + y) * target.width + left;
         for (p, &(a, b, right)) in target.pixels[row..row + width].iter_mut().zip(&columns) {
             let old = rgb(*p);
@@ -288,7 +289,7 @@ fn frost(target: &mut Target<'_>, at: Clip, ppp: f32, f: &Frost) {
                 };
                 let (a, b) = (line(above), line(below));
                 let soft = a + (b - a) * down;
-                let soft = soft + (tint[i] - soft) * TINT;
+                let soft = soft + (tint[i] - soft) * faded;
                 (old[i] + (soft - old[i]) * much + 0.5) as u8
             });
             *p = u32::from_be_bytes([0, new[0], new[1], new[2]]);
@@ -800,7 +801,7 @@ mod tests {
     }
 
     #[test]
-    fn a_blur_is_soft_and_grows_from_above() {
+    fn a_blur_is_soft_grows_from_above_and_fades_out() {
         const SIDE: usize = 90;
         // Black on the left, white on the right.
         let mut pixels: Vec<u32> = (0..SIDE * SIDE)
@@ -824,8 +825,9 @@ mod tests {
         frost(&mut target, at, 1.0, &f);
         let row = |y: usize| &pixels[y * SIDE..(y + 1) * SIDE];
         assert!(row(0).iter().all(|p| [0, 0x00FF_FFFF].contains(p)));
-        let last: Vec<_> = row(SIDE - 1).iter().map(|p| p & 0xFF).collect();
-        assert!(last.windows(2).all(|w| w[0] <= w[1] && w[1] - w[0] < 20));
-        assert!(last[SIDE / 2 - 6] > 10 && last[0] < 5, "{last:?}");
+        let middle: Vec<_> = row(SIDE / 2).iter().map(|p| p & 0xFF).collect();
+        assert!(middle.windows(2).all(|w| w[0] <= w[1] && w[1] - w[0] < 20));
+        assert!(middle[SIDE / 2 - 6] > 10 && middle[0] < 5, "{middle:?}");
+        assert!(row(SIDE - 1).iter().all(|p| *p == 0), "it fades out below");
     }
 }
