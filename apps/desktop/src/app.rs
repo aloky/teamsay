@@ -24,6 +24,7 @@ use crate::config::{Bookmark, Config, Corner, DEFAULT_PTT, OverlayMode};
 use crate::known::KnownServers;
 use crate::lang::{self, tf, tr};
 use crate::overlay::Person;
+use crate::reel::Reel;
 use crate::theme::c;
 
 #[path = "view.rs"]
@@ -238,6 +239,8 @@ struct SettingsForm {
     outputs: Vec<String>,
     page: SettingsPage,
     check: Option<Check>,
+    /// The avatars to choose from, once shown.
+    reel: Option<Reel>,
 }
 
 /// The password of a channel being edited. What it is now is not known here.
@@ -1383,6 +1386,7 @@ impl App {
                         outputs: names(teamsay_audio::devices::list_outputs()),
                         page,
                         check: None,
+                        reel: None,
                     });
                 }
                 Action::Join(ch) => {

@@ -44,9 +44,11 @@ people) shrink a little and get lighter instead. Every control reacts to the pre
 
 ## People
 
-A character made of the logo: a coloured body, a black front, two eyes. Colour and shape (ten
-of them) come from the server's permanent number of the user, so they survive a change of
-nickname, or from the number of a random one the user has chosen. When it changes, the old one
+A character made of the logo: a coloured body, a black front, two eyes. Colour, the shape
+of the body and that of the front (twenty each, in any pair) come from the server's permanent number of the user, so they survive a change of
+nickname, or from the number of a random one the user has chosen. They are chosen in
+a row: the middle one is big, its neighbours smaller, the edges fade; it is swiped, clicked,
+turned with the wheel or the arrow keys, and a button sends it spinning. When it changes, the old one
 shrinks and the new one jumps out. Eyes closed: muted. Talking: the outline of the character turns orange and flows, the bigger the louder. Signs on the corners: role, microphone or
 sound off. The sign of a role has its colour: a crown for the owner, a shield for those who keep
 order, a star for the rest, none for the role of newcomers.

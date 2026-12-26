@@ -684,6 +684,49 @@ fn a_random_avatar_is_chosen_and_seen_by_the_others() {
 }
 
 #[test]
+fn an_avatar_beside_is_clicked_swiped_or_turned_to() {
+    let server = Server::start(Store::open_in_memory().unwrap());
+    let mut s = Screen::online(&server, "Tester");
+    s.own();
+    s.click("Nickname and avatar");
+    s.settle();
+    let chosen = |s: &Screen| s.app.settings.as_ref().unwrap().draft.face;
+    // The row is above the button.
+    let (_, button) = s.texts.iter().find(|(t, _)| t == "Random avatar").unwrap();
+    let middle = button.center() - vec2(0.0, 80.0);
+    assert_eq!(chosen(&s), None);
+    s.press_at(middle, PointerButton::Primary);
+    assert_eq!(chosen(&s), None);
+    s.press_at(middle + vec2(84.0, 0.0), PointerButton::Primary);
+    let next = chosen(&s);
+    assert!(next.is_some());
+
+    // Back with the keys and to the same one again with the mouse.
+    for _ in 0..30 {
+        s.frame(vec![]);
+    }
+    s.key(Key::ArrowLeft);
+    assert_eq!(chosen(&s), None);
+    for _ in 0..30 {
+        s.frame(vec![]);
+    }
+    let button = |pos, pressed| Input::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    s.frame(vec![button(middle, true)]);
+    for i in 1..=10 {
+        let to = middle - vec2(6.2 * i as f32, 0.0);
+        s.frame(vec![Input::PointerMoved(to)]);
+    }
+    s.settle();
+    s.frame(vec![button(middle - vec2(62.0, 0.0), false)]);
+    assert_eq!(chosen(&s), next);
+}
+
+#[test]
 fn leaving_the_server_closing_and_quitting_are_three_things() {
     let server = Server::start(Store::open_in_memory().unwrap());
     let mut s = Screen::online(&server, "Tester");

@@ -17,6 +17,7 @@ use crate::icon;
 use crate::invite::Invite;
 use crate::lang::Lang;
 use crate::motion::{Faces, entering};
+use crate::reel::Reel;
 use crate::theme::{c, regular, semibold, size};
 use crate::widgets::{
     self, Answer, Mood, Tone, avatar, enter_pressed, field, menu_row, primary_button, question,
@@ -1515,16 +1516,14 @@ impl App {
         let (nick_ok, chosen) = question(ui, "settings", heading, save, |ui| {
             match page {
                 SettingsPage::Profile => {
-                    let face = form.draft.face.unwrap_or(shown);
-                    let mood = Mood {
-                        face: Some(face),
-                        ..Mood::default()
-                    };
-                    ui.vertical_centered(|ui| avatar(ui, 0, 96.0, mood));
+                    let reel = form.reel.get_or_insert_with(|| Reel::new(shown));
+                    reel.show(ui);
+                    ui.add_space(4.0);
                     let another = tr("Random avatar", "Случайная аватарка");
                     if widgets::sign_button(ui, icon::DICE_FIVE, another).clicked() {
-                        form.draft.face = Some(widgets::another_face(face));
+                        reel.spin(ui);
                     }
+                    form.draft.face = reel.chosen().or(self.cfg.face);
                     ui.add_space(10.0);
                     let hint = tr("how others see you", "как вас будут видеть");
                     field(ui, hint, &mut form.draft.nickname, "");

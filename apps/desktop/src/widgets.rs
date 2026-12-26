@@ -258,38 +258,95 @@ fn backdrop(user: u32) -> Color32 {
     .into()
 }
 
-const SHAPES: u32 = 10;
+const SHAPES: u32 = 20;
 
 /// 7 and the number of shapes have no common divisor: neighbours differ, all are used.
 fn shape_of(face: u32) -> u32 {
     face.wrapping_mul(7) % SHAPES
 }
 
-/// The number of some other character, of another shape and colour than `now`.
-pub fn another_face(now: u32) -> u32 {
-    use std::hash::{BuildHasher, RandomState};
-    loop {
-        // Every `RandomState` is another one.
-        let face = RandomState::new().hash_one(now) as u32;
-        let (a, b) = (hue(face), hue(now));
-        let apart = (a - b).abs().min(1.0 - (a - b).abs());
-        if shape_of(face) != shape_of(now) && apart > 0.12 {
-            return face;
-        }
+/// The shape of the dark middle; it has nothing to do with that of the outline.
+fn middle_of(face: u32) -> u32 {
+    (face.wrapping_mul(0x9E37_79B1) >> 16) % SHAPES
+}
+
+/// The biggest circle in a shape, as a part of its size: how far below the centre it is and its
+/// radius.
+fn inside(shape: u32) -> (f32, f32) {
+    match shape {
+        0 | 10 => (0.0, 0.92),
+        1 | 3 => (0.0, 0.86),
+        2 => (0.0, 0.74),
+        4 => (0.12, 0.86),
+        5 => (0.2, 0.78),
+        6 => (-0.05, 0.8),
+        7 => (0.0, 0.7),
+        8 => (0.1, 0.86),
+        11 => (0.14, 0.68),
+        12 => (0.0, 0.76),
+        13 => (0.02, 0.68),
+        14 => (-0.06, 0.72),
+        15 => (0.0, 0.7),
+        16 => (-0.06, 0.76),
+        17 => (0.22, 0.76),
+        18 => (-0.07, 0.7),
+        19 => (0.14, 0.68),
+        _ => (0.0, 0.82),
     }
+}
+
+/// The number of a character of this shape, otherwise as random as `number`.
+pub fn face_of_shape(number: u32, shape: i32) -> u32 {
+    // Does not wrap around at the end.
+    let start = number / SHAPES % (u32::MAX / SHAPES) * SHAPES;
+    // 3 undoes the 7 of `shape_of`: 21 is 1 more than all shapes.
+    start + shape.rem_euclid(SHAPES as i32) as u32 * 3 % SHAPES
 }
 
 fn hue(face: u32) -> f32 {
     (f64::from(face) * 0.618_033_988_749_895).fract() as f32
 }
 
+/// A filled shape with a soft edge. Unlike egui's own it may bend inwards, as long as all of its
+/// edge is seen from its middle.
+fn smooth(points: &[egui::Pos2], color: Color32, pixels_per_point: f32) -> egui::Mesh {
+    let n = points.len();
+    let sum = points.iter().fold(Vec2::ZERO, |sum, p| sum + p.to_vec2());
+    let mut mesh = egui::Mesh::default();
+    mesh.colored_vertex((sum / n as f32).to_pos2(), color);
+    for i in 0..n {
+        // Clockwise: outwards is to the left of the way.
+        let way = (points[(i + 1) % n] - points[(i + n - 1) % n]).normalized();
+        let out = vec2(way.y, -way.x) * 0.5 / pixels_per_point;
+        mesh.colored_vertex(points[i] - out, color);
+        mesh.colored_vertex(points[i] + out, Color32::TRANSPARENT);
+        let (a, b) = (1 + 2 * i as u32, 1 + 2 * ((i + 1) % n) as u32);
+        mesh.add_triangle(0, a, b);
+        mesh.add_triangle(a, a + 1, b + 1);
+        mesh.add_triangle(a, b + 1, b);
+    }
+    mesh
+}
+
 /// Outline of a character within a circle of radius `r`. Made of discs and rounded polygons
 /// of one colour, so any of them may overlap.
 fn body(p: &egui::Painter, centre: egui::Pos2, r: f32, shape: u32, color: Color32, wave: Wave) {
     let fill = |points: Vec<Vec2>| {
-        let points = points.into_iter().map(|v| centre + wave.moved(v) * r);
-        let points = points.collect();
-        p.add(egui::Shape::convex_polygon(points, color, Stroke::NONE));
+        // Long sides bend as well.
+        let next = points.iter().cycle().skip(1);
+        let points = points.iter().zip(next).flat_map(|(&a, &b)| {
+            let parts = match wave.strength {
+                0.0 => 1,
+                _ => ((b - a).length() / 0.12).ceil().max(1.0) as u32,
+            };
+            (0..parts).map(move |i| a + (b - a) * (i as f32 / parts as f32))
+        });
+        let points: Vec<_> = points.map(|v| centre + wave.moved(v) * r).collect();
+        p.add(if wave.strength == 0.0 {
+            egui::Shape::convex_polygon(points, color, Stroke::NONE)
+        } else {
+            smooth(&points, color, p.pixels_per_point()).into()
+        });
     };
     let disc = |x: f32, y: f32, radius: f32| {
         if wave.strength == 0.0 {
@@ -308,6 +365,21 @@ fn body(p: &egui::Painter, centre: egui::Pos2, r: f32, shape: u32, color: Color3
             let a = i as f32 / count as f32 * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
             disc(a.cos() * distance, a.sin() * distance, radius);
         }
+    };
+    // A disc drawn out to a round tip, in one smooth line.
+    let drop = |(x, y, big): (f32, f32, f32), (tip_x, tip_y, small): (f32, f32, f32)| {
+        let (disc, tip) = (vec2(x, y), vec2(tip_x, tip_y));
+        let way = tip - disc;
+        // The sides touch both circles this far from the direction of the tip.
+        let side = ((big - small) / way.length()).acos();
+        let arc = |middle: Vec2, radius: f32, from: f32, to: f32| {
+            (0..=24).map(move |i| {
+                let a = way.angle() + from + (to - from) * i as f32 / 24.0;
+                middle + Vec2::angled(a) * radius
+            })
+        };
+        let around = arc(disc, big, side, std::f32::consts::TAU - side);
+        fill(arc(tip, small, -side, side).chain(around).collect());
     };
     // Corners clockwise, rounded by `round`.
     let polygon = |corners: &[(f32, f32)], round: f32| {
@@ -367,10 +439,7 @@ fn body(p: &egui::Painter, centre: egui::Pos2, r: f32, shape: u32, color: Color3
             polygon(&[(0.68, -0.8), (0.66, 0.0), (0.12, -0.5)], 0.12);
         }
         // Drop.
-        5 => {
-            disc(0.0, 0.2, 0.78);
-            polygon(&[(0.0, -0.82), (0.56, -0.12), (-0.56, -0.12)], 0.16);
-        }
+        5 => drop((0.0, 0.2, 0.78), (0.0, -0.82, 0.16)),
         // Ghost.
         6 => {
             disc(0.0, -0.14, 0.82);
@@ -395,6 +464,76 @@ fn body(p: &egui::Painter, centre: egui::Pos2, r: f32, shape: u32, color: Color3
             disc(0.0, 0.1, 0.86);
             disc(-0.62, -0.6, 0.32);
             disc(0.62, -0.6, 0.32);
+        }
+        // Circle.
+        10 => disc(0.0, 0.0, 0.92),
+        // Triangle.
+        11 => polygon(&[(0.0, -0.56), (0.56, 0.42), (-0.56, 0.42)], 0.34),
+        // Rhombus.
+        12 => polygon(&[(0.0, -0.66), (0.66, 0.0), (0.0, 0.66), (-0.66, 0.0)], 0.3),
+        // Star.
+        13 => {
+            disc(0.0, 0.0, 0.62);
+            for i in 0..5 {
+                let up = i as f32 / 5.0 * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
+                let at = |a: f32, r: f32| ((up + a).cos() * r, (up + a).sin() * r);
+                polygon(&[at(0.0, 0.84), at(0.75, 0.52), at(-0.75, 0.52)], 0.14);
+            }
+        }
+        // Heart.
+        14 => {
+            drop((-0.42, -0.3, 0.52), (0.0, 0.72, 0.2));
+            drop((0.42, -0.3, 0.52), (0.0, 0.72, 0.2));
+        }
+        // Plus.
+        15 => {
+            polygon(
+                &[(-0.28, -0.72), (0.28, -0.72), (0.28, 0.72), (-0.28, 0.72)],
+                0.22,
+            );
+            polygon(
+                &[(-0.72, -0.28), (0.72, -0.28), (0.72, 0.28), (-0.72, 0.28)],
+                0.22,
+            );
+            disc(0.0, 0.0, 0.72);
+        }
+        // Shield.
+        16 => polygon(
+            &[
+                (-0.6, -0.6),
+                (0.6, -0.6),
+                (0.6, 0.16),
+                (0.0, 0.7),
+                (-0.6, 0.16),
+            ],
+            0.22,
+        ),
+        // Rabbit.
+        17 => {
+            disc(0.0, 0.22, 0.76);
+            polygon(&[(-0.4, -0.74), (-0.34, 0.0)], 0.22);
+            polygon(&[(0.4, -0.74), (0.34, 0.0)], 0.22);
+        }
+        // Cloud.
+        18 => {
+            disc(0.0, -0.12, 0.66);
+            disc(-0.52, 0.2, 0.44);
+            disc(0.52, 0.2, 0.44);
+            polygon(
+                &[(-0.52, 0.2), (0.52, 0.2), (0.52, 0.42), (-0.52, 0.42)],
+                0.22,
+            );
+        }
+        // Crown.
+        19 => {
+            polygon(
+                &[(-0.58, -0.1), (0.58, -0.1), (0.58, 0.62), (-0.58, 0.62)],
+                0.2,
+            );
+            for x in [-0.64, 0.0, 0.64] {
+                let base = x * 0.6;
+                polygon(&[(x, -0.7), (base + 0.25, 0.2), (base - 0.25, 0.2)], 0.14);
+            }
         }
         // Sun.
         _ => {
@@ -443,7 +582,25 @@ pub fn face(p: &egui::Painter, centre: egui::Pos2, d: f32, user: u32, mood: Mood
     // The rest swells only a little.
     let d = d * (1.0 + 0.05 * loud);
     let front = centre + vec2(-d * 0.01, d * 0.01);
-    body(p, front, d * 0.34, shape, c::BG, Wave::default());
+    let middle = middle_of(own);
+    let (front, r) = if middle == shape {
+        (front, d * 0.34)
+    } else {
+        // With an edge of the outline around it everywhere.
+        let (down, free) = inside(shape);
+        // Ears and corners reach further than the rest.
+        let reach = match middle {
+            4 | 6 | 8 => 0.88,
+            1 | 19 => 0.94,
+            _ => 1.0,
+        };
+        (
+            front + vec2(0.0, down * d * 0.5),
+            d * 0.5 * (free - 0.1).min(0.68) * reach,
+        )
+    };
+    body(p, front, r, middle, c::BG, Wave::default());
+    let front = front + vec2(0.0, inside(middle).0 * r);
     for side in [-1.0, 1.0] {
         // Tilted by 6°, as in the logo.
         let eye = front + vec2(side * d * 0.09, side * d * 0.009);

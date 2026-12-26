@@ -24,6 +24,7 @@ mod motion;
 mod overlay;
 mod platform;
 mod raster;
+mod reel;
 mod single;
 mod theme;
 mod tray;

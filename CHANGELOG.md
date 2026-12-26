@@ -8,10 +8,11 @@ Another face. This version works with servers from 0.2.0 on.
 
 ### New
 
-- **Choose another avatar.** Open the gear, then "Nickname and avatar", and press "Random avatar" until you like one. Everybody sees it at once, on every server you use. The server and the others need 0.8.0 for that; older versions show the usual one.
+- **Choose another avatar.** Open the gear, then "Nickname and avatar", and swipe through the row until you like one, or press "Random avatar" and let it spin. Everybody sees it at once, on every server you use. The server and the others need 0.8.0 for that; older versions show the usual one.
 
 ### Improved
 
+- **Many more avatars.** Ten new shapes, among them a heart, a star, a rabbit and a cloud, and the dark middle has a shape of its own now: 400 pairs instead of 10, in all colours. Your usual avatar may look different after the update.
 - A new avatar jumps out in place of the old one.
 - **Notices tell more and look better.** Each one shows who it is about, what happened and where: for example who came to you from which channel. They slide in, make room for each other and slide out. Errors stay longer.
 - **Voices are visible.** The outline of an avatar turns orange while its owner talks. It flows, and grows and shrinks with the voice.
