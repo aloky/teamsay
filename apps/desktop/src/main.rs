@@ -327,6 +327,9 @@ impl ApplicationHandler<UserEvent> for Shell {
                     self.close_window();
                     return;
                 }
+                if minimized {
+                    self.app.leave_lobbies();
+                }
             }
             _ => {}
         }

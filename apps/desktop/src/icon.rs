@@ -59,11 +59,21 @@ pub const ARROW_UP: &str = "\u{E08E}";
 pub const CARET_DOWN: &str = "\u{E136}";
 pub const CARET_LEFT: &str = "\u{E138}";
 pub const DOTS_THREE: &str = "\u{E1FE}";
+pub const MAGNIFYING_GLASS: &str = "\u{E30C}";
 pub const MINUS: &str = "\u{E32A}";
 pub const PLUS: &str = "\u{E3D4}";
 pub const SQUARE: &str = "\u{E45E}";
 pub const X: &str = "\u{E4F6}";
 
-pub const LINE: [&str; 9] = [
-    ARROW_DOWN, ARROW_UP, CARET_DOWN, CARET_LEFT, DOTS_THREE, MINUS, PLUS, SQUARE, X,
+pub const LINE: [&str; 10] = [
+    ARROW_DOWN,
+    ARROW_UP,
+    CARET_DOWN,
+    CARET_LEFT,
+    DOTS_THREE,
+    MAGNIFYING_GLASS,
+    MINUS,
+    PLUS,
+    SQUARE,
+    X,
 ];

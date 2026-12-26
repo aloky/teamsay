@@ -50,6 +50,7 @@ impl App {
             _ => self.start_screen(ui, enter, &mut act),
         }
         self.sheet(ui, &mut act);
+        self.lobbies_drawn();
         self.actions.extend(act);
         self.settings_dialog(ui);
         self.closing_dialog(ui);
@@ -899,6 +900,17 @@ impl App {
         let Some(s) = self.sheet.clone() else {
             return;
         };
+        if s == Sheet::Lobbies {
+            let head = Head::colored(
+                icon::USERS_THREE,
+                c::VIOLET,
+                tr("Public lobbies", "Публичные лобби"),
+            );
+            if sheet(ui, "lobbies", &head, |ui| self.find_lobby(ui, act)).1 {
+                self.sheet = None;
+            }
+            return;
+        }
         let online = self.online();
         let chosen = act.len();
         let dismissed = match (&s, online) {
@@ -1029,7 +1041,7 @@ impl App {
                 }
                 None => true,
             },
-            (_, None) => true,
+            (Sheet::Lobbies, _) | (_, None) => true,
         };
         if dismissed && act.len() == chosen {
             self.sheet = None;

@@ -23,10 +23,14 @@ protocol, transport and server crates of this repository.
   carries their public key; that key is the owner from the first connection on. There is no token.
 - A lobby is removed 60 s after the last person has left. Connections to one that is gone are closed with
   code 5, and the client does not try again.
-- The app asks for the list every 15 s, only while the first screen is shown and the window has the focus.
-  The question carries no nickname and no key. Lobbies are not added to the saved servers.
+- The list is live: the app asks once, and the server sends the list again within half a second of every
+  change. The connection exists only while the first screen is shown and the window is neither minimized
+  nor closed. The question carries no nickname and no key. Lobbies are not added to the saved servers.
+- The newest lobbies come first. The first screen shows five; a sheet has all of them and a search by name,
+  which happens in the app.
 - The certificate is trusted on first use, as with other servers (ADR-0010), once for all lobbies.
-- Limits: 200 lobbies, 50 people in one, 1000 connections in all; per address 5 lobbies at a time and
+- Limits: 200 lobbies, 50 people in one, 1000 connections in all, 2000 people who look at the
+  list (others get it without the changes); per address 5 lobbies at a time and
   20 an hour. The operator can close a lobby by its id.
 
 ## Consequences
@@ -35,4 +39,6 @@ protocol, transport and server crates of this repository.
 - Voice is encrypted on the way, but whoever runs the public server could listen, as on any server.
 - The names of lobbies are written by strangers and shown to everybody. There is no filter; closing by hand
   is the only means so far.
+- With many lobbies and many people looking, every change goes to all of them: the whole list, up to some
+  kilobytes each.
 - Whether 1000 connections fit on a given machine has not been measured.

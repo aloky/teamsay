@@ -3,7 +3,8 @@
 //!
 //! A lobby has a short id. A client asks for it in the TLS handshake, as the name of the server
 //! ([`server_name`]); from then on the lobby is a server like any other. A connection without
-//! such a name is for questions: each has a bidirectional stream, one frame there, one back.
+//! such a name is for questions: each has a bidirectional stream, one frame there, one back; for
+//! the list one more whenever it changes, as long as the stream is open.
 //! Whatever follows the known fields is ignored, for later ones.
 
 use super::{ControlError, PublicKey, Reader, Writer, frame, len_u16};
@@ -56,7 +57,7 @@ pub fn from_server_name(name: &str) -> Option<String> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LobbyAsk {
-    /// The answer is a [`Listing`].
+    /// The answer is a [`Listing`], and another one after every change until the stream ends.
     List,
     /// The answer is [`Created`].
     Create(NewLobby),
@@ -84,7 +85,7 @@ pub struct Lobby {
     pub locked: bool,
 }
 
-/// The fullest first.
+/// The newest first.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Listing(pub Vec<Lobby>);
 

@@ -76,6 +76,8 @@ enum Sheet {
     Key,
     /// A saved server, by its address.
     Saved(String),
+    /// All public lobbies, to look for one.
+    Lobbies,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -408,6 +410,7 @@ enum Action {
     EnterLobby(Bookmark),
     /// Asks what it is to be like.
     NewLobby,
+    FindLobby,
     MakeLobby {
         name: String,
         password: Password,
@@ -871,7 +874,6 @@ impl App {
             if is_lobby(&o.address) {
                 // Nobody will have these numbers again.
                 self.cfg.volumes.retain(|v| !is_lobby(&v.server));
-                self.lobbies_changed();
             }
             self.shared
                 .stats
@@ -1035,7 +1037,6 @@ impl App {
                     if is_lobby(&bookmark.address) {
                         self.conn = Conn::Idle;
                         self.connect.error = Some(msg);
-                        self.lobbies_changed();
                         return;
                     }
                     if self.connect.address.trim() != bookmark.address.trim() {
@@ -1464,6 +1465,7 @@ impl App {
                     }
                 }
                 Action::NewLobby => self.new_lobby(),
+                Action::FindLobby => self.look_for_lobbies(),
                 Action::MakeLobby {
                     name,
                     password,
@@ -1687,6 +1689,7 @@ impl App {
 
     pub fn note_hidden(&mut self) {
         self.hidden = true;
+        self.leave_lobbies();
         // Nobody would know that the microphone is still being listened to.
         if let Some(s) = &mut self.settings {
             s.check = None;

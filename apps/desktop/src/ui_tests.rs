@@ -1704,17 +1704,23 @@ impl LobbyServer {
             let ask = LobbyAsk::decode(&buf).ok()?;
             buf.clear();
             match ask {
-                LobbyAsk::List => {
-                    let all = all.lock().unwrap();
-                    let shown = all.iter().map(|(id, name, relay)| Lobby {
-                        id: id.clone(),
-                        name: name.clone(),
-                        people: relay.peer_count() as u16,
-                        limit: 50,
-                        locked: relay.locked(),
-                    });
-                    Listing(shown.collect()).encode_frame(&mut buf);
-                }
+                LobbyAsk::List => loop {
+                    let list = {
+                        let all = all.lock().unwrap();
+                        let shown = all.iter().map(|(id, name, relay)| Lobby {
+                            id: id.clone(),
+                            name: name.clone(),
+                            people: relay.peer_count() as u16,
+                            limit: 50,
+                            locked: relay.locked(),
+                        });
+                        Listing(shown.collect())
+                    };
+                    buf.clear();
+                    list.encode_frame(&mut buf);
+                    write_frames(&mut send, &buf).await.ok()?;
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                },
                 LobbyAsk::Create(new) => {
                     let mut store = Store::open_in_memory().unwrap();
                     store.found(&new.owner, &new.password).unwrap();
@@ -1811,7 +1817,7 @@ fn a_lobby_is_made_found_and_entered_from_the_first_screen() {
 }
 
 #[test]
-fn a_long_list_of_lobbies_is_shown_on_request() {
+fn five_lobbies_are_shown_as_they_change_and_all_can_be_searched() {
     let server = LobbyServer::start();
     for i in 0..9 {
         let store = Store::open_in_memory().unwrap();
@@ -1823,9 +1829,28 @@ fn a_long_list_of_lobbies_is_shown_on_request() {
     s.app.lobbies.server.clone_from(&server.address);
     s.wait("Lobby 0");
     s.scroll(900.0);
-    s.click("Show all: 9");
-    s.scroll(900.0);
-    s.wait("Lobby 8");
+    s.wait("Lobby 4");
+    assert!(!s.shows("Lobby 5"));
+    // Without asking again.
+    server.places.lock().unwrap().remove(0);
+    s.wait("Lobby 5");
+    assert!(!s.shows("Lobby 0"));
+    s.click("Find a lobby");
+    s.wait("Name of the lobby");
+    s.settle();
+    s.frame(vec![Input::Text("LOBBY 8".into())]);
+    s.settle();
+    let rows = s.texts.iter().filter(|(t, _)| t == "0/50").count();
+    // Five of the first screen are under the sheet.
+    assert!(s.shows("Lobby 8") && rows <= 6);
+    s.frame(vec![Input::Text("!".into())]);
+    s.wait("No such lobby");
+    server.places.lock().unwrap()[0].1 = "Lobby 8!".into();
+    s.wait("Lobby 8!");
+    // The connection ends when nobody looks.
+    assert!(s.app.lobbies_watched());
+    s.app.note_hidden();
+    assert!(!s.app.lobbies_watched());
 }
 
 /// Not a test: pictures of the first screen with lobbies.
@@ -1872,4 +1897,7 @@ fn pictures_of_the_lobbies() {
     s.picture("42-lobbies");
     s.app.actions.push(Action::NewLobby);
     s.picture("43-new-lobby");
+    s.app.admin_dialog = None;
+    s.app.actions.push(Action::FindLobby);
+    s.picture("44-find-lobby");
 }

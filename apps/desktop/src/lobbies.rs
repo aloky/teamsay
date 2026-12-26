@@ -11,16 +11,17 @@ use teamsay_session::lobby;
 use super::view::nickname_rule;
 use super::*;
 use crate::icon;
-use crate::widgets::{self, group, hint, menu_row, value_row};
+use crate::widgets::{self, group, hint, value_row};
 
 /// The server that everybody's lobbies are on.
 const SERVER: &str = if cfg!(test) { "" } else { "teamsay.global" };
 /// Another one, for trying it out; empty: no lobbies.
 const OTHER: &str = "TEAMSAY_LOBBIES";
-/// While the first screen is looked at.
-const ASK_EVERY: Duration = Duration::from_secs(15);
-/// More are shown on request.
-const FEW: usize = 6;
+/// The newest ones, on the first screen. The others are in a sheet.
+const FEW: usize = 5;
+/// After a lost connection; longer each time.
+const AGAIN: Duration = Duration::from_secs(2);
+const AGAIN_AT_MOST: Duration = Duration::from_secs(30);
 
 type Answer<T> = Result<(T, Fingerprint), String>;
 
@@ -36,11 +37,19 @@ pub(super) struct Lobbies {
     all: Option<Vec<Lobby>>,
     /// The last question got no answer.
     silent: bool,
-    asked: Option<Instant>,
-    asking: bool,
-    /// Every lobby is shown, not only the first ones.
-    unfolded: bool,
+    /// Tells of every change while there is somebody to see it.
+    watch: Option<tokio::task::AbortHandle>,
+    /// The list is in the frame being drawn.
+    drawn: bool,
+    /// What is looked for by name.
+    search: String,
     pub(super) making: bool,
+}
+
+/// Whether the lobby is the one looked for: all words are in its name, or it is its id.
+fn found(l: &Lobby, search: &str) -> bool {
+    let (name, search) = (l.name.to_lowercase(), search.trim().to_lowercase());
+    l.id == search || search.split_whitespace().all(|w| name.contains(w))
 }
 
 impl Default for Lobbies {
@@ -49,9 +58,9 @@ impl Default for Lobbies {
             server: std::env::var(OTHER).unwrap_or_else(|_| SERVER.into()),
             all: None,
             silent: false,
-            asked: None,
-            asking: false,
-            unfolded: false,
+            watch: None,
+            drawn: false,
+            search: String::new(),
             making: false,
         }
     }
@@ -68,41 +77,60 @@ impl App {
         known.map_or(Trust::FirstUse, Trust::Pinned)
     }
 
-    /// Asks for the list now and then. To be called while it is shown.
-    fn ask_lobbies(&mut self, ui: &Ui) {
-        // Nobody looks: the server need not know.
-        if self.lobbies.asking || !ui.input(|i| i.focused) {
+    /// To be called while the list is shown.
+    fn watch_lobbies(&mut self) {
+        self.lobbies.drawn = true;
+        if self.lobbies.watch.is_some() {
             return;
         }
-        if let Some(wait) = self
-            .lobbies
-            .asked
-            .and_then(|t| ASK_EVERY.checked_sub(t.elapsed()))
-        {
-            ui.ctx().request_repaint_after(wait);
-            return;
-        }
-        self.lobbies.asking = true;
-        self.lobbies.asked = Some(Instant::now());
-        let (server, trust) = (self.lobbies.server.clone(), self.lobby_trust());
+        let (server, mut trust) = (self.lobbies.server.clone(), self.lobby_trust());
         let (tx, wake) = (self.news.0.clone(), Arc::clone(&self.wake));
-        self.rt.spawn(async move {
-            let all = lobby::list(&server, trust).await;
-            let all = all.map_err(|e| format!("{e:#}"));
-            let _ = tx.send(News::Lobby(LobbyNews::List(all)));
-            wake();
+        let task = self.rt.spawn(async move {
+            let mut again = AGAIN;
+            loop {
+                let mut seen = None;
+                let end = lobby::watch(&server, trust, |all, fingerprint| {
+                    seen = Some(fingerprint);
+                    let _ = tx.send(News::Lobby(LobbyNews::List(Ok((all, fingerprint)))));
+                    wake();
+                });
+                let end = end.await;
+                if let Some(fingerprint) = seen {
+                    trust = Trust::Pinned(fingerprint);
+                    again = AGAIN;
+                }
+                match end {
+                    // A busy server: what it said is still true for a while.
+                    Ok(()) => again = AGAIN_AT_MOST / 2,
+                    Err(e) => {
+                        let _ = tx.send(News::Lobby(LobbyNews::List(Err(format!("{e:#}")))));
+                        wake();
+                    }
+                }
+                tokio::time::sleep(again).await;
+                again = (again * 2).min(AGAIN_AT_MOST);
+            }
         });
+        self.lobbies.watch = Some(task.abort_handle());
     }
 
-    /// The list is asked for anew when it is shown again.
-    pub(super) fn lobbies_changed(&mut self) {
-        self.lobbies.asked = None;
+    /// After every frame: without the list in it the server need not tell of changes.
+    pub(super) fn lobbies_drawn(&mut self) {
+        if !std::mem::take(&mut self.lobbies.drawn) {
+            self.leave_lobbies();
+        }
+    }
+
+    /// Nobody sees the list any more.
+    pub fn leave_lobbies(&mut self) {
+        if let Some(watch) = self.lobbies.watch.take() {
+            watch.abort();
+        }
     }
 
     pub(super) fn lobby_news(&mut self, news: LobbyNews) {
         match news {
             LobbyNews::List(answer) => {
-                self.lobbies.asking = false;
                 self.lobbies.silent = answer.is_err();
                 // Old ones would lead nowhere.
                 self.lobbies.all = answer.ok().map(|(all, fingerprint)| {
@@ -112,7 +140,6 @@ impl App {
             }
             LobbyNews::Made(name, answer) => {
                 self.lobbies.making = false;
-                self.lobbies_changed();
                 let why = match answer {
                     Ok((Created::Done(id), fingerprint)) => {
                         self.remember_lobbies(fingerprint);
@@ -228,53 +255,28 @@ impl App {
         if self.lobbies.server.is_empty() {
             return;
         }
-        self.ask_lobbies(ui);
+        self.watch_lobbies();
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             widgets::caption(ui, tr("Public lobbies", "Публичные лобби"));
             let Some(all) = &self.lobbies.all else {
-                hint(
-                    ui,
-                    if self.lobbies.silent {
-                        tr("Not available right now", "Сейчас недоступны")
-                    } else {
-                        tr("Loading…", "Загрузка…")
-                    },
-                );
+                hint(ui, self.no_lobbies());
                 return;
             };
             if all.is_empty() {
-                hint(
-                    ui,
-                    tr(
-                        "Nobody is here yet. Create a lobby and invite your friends.",
-                        "Пока никого нет. Создайте лобби и позовите друзей.",
-                    ),
-                );
+                hint(ui, self.no_lobbies());
+                return;
             }
-            // One more line would say as much as the line it takes.
-            let unfold = !self.lobbies.unfolded && all.len() > FEW + 1;
-            let shown = if unfold { FEW } else { all.len() };
-            let mut whole = false;
             group(ui, |ui| {
-                for l in &all[..shown] {
-                    let glyph = if l.locked {
-                        icon::LOCK_SIMPLE
-                    } else {
-                        icon::USERS_THREE
-                    };
-                    let people = format!("{}/{}", l.people, l.limit);
-                    if value_row(ui, glyph, &l.name, &people, false).clicked() {
-                        act.push(Action::EnterLobby(self.lobby_place(&l.id, l.name.clone())));
-                    }
+                for l in all.iter().take(FEW) {
+                    self.lobby_row(ui, l, act);
                 }
-                if unfold {
-                    let n = all.len();
-                    let text = tf!("Show all: {n}", "Показать все: {n}"; n);
-                    whole = menu_row(ui, icon::ARROW_DOWN, &text, false).clicked();
+                let find = tr("Find a lobby", "Найти лобби");
+                let n = all.len().to_string();
+                if widgets::page_row(ui, icon::MAGNIFYING_GLASS, find, &n).clicked() {
+                    act.push(Action::FindLobby);
                 }
             });
-            self.lobbies.unfolded |= whole;
         });
         ui.add_space(2.0);
         if self.lobbies.making {
@@ -284,6 +286,99 @@ impl App {
             if widgets::secondary_button(ui, create).clicked() {
                 act.push(Action::NewLobby);
             }
+        }
+    }
+
+    fn no_lobbies(&self) -> &'static str {
+        match &self.lobbies.all {
+            Some(_) => tr(
+                "Nobody is here yet. Create a lobby and invite your friends.",
+                "Пока никого нет. Создайте лобби и позовите друзей.",
+            ),
+            None if self.lobbies.silent => tr("Not available right now", "Сейчас недоступны"),
+            None => tr("Loading…", "Загрузка…"),
+        }
+    }
+
+    fn lobby_row(&self, ui: &mut Ui, l: &Lobby, act: &mut Vec<Action>) {
+        let glyph = if l.locked {
+            icon::LOCK_SIMPLE
+        } else {
+            icon::USERS_THREE
+        };
+        let people = format!("{}/{}", l.people, l.limit);
+        if value_row(ui, glyph, &l.name, &people, false).clicked() {
+            act.push(Action::EnterLobby(self.lobby_place(&l.id, l.name.clone())));
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn lobbies_watched(&self) -> bool {
+        self.lobbies.watch.is_some()
+    }
+
+    pub(super) fn look_for_lobbies(&mut self) {
+        self.lobbies.search.clear();
+        self.sheet = Some(Sheet::Lobbies);
+    }
+
+    /// In a sheet: all of them, or those with the name looked for.
+    pub(super) fn find_lobby(&mut self, ui: &mut Ui, act: &mut Vec<Action>) {
+        let edit = egui::TextEdit::singleline(&mut self.lobbies.search)
+            .hint_text(tr("Name of the lobby", "Название лобби"));
+        let r = widgets::input(ui, edit, f32::INFINITY, true);
+        if ui.memory(|m| m.focused().is_none()) {
+            r.request_focus();
+        }
+        ui.add_space(8.0);
+        // The sheet keeps its height, so that the field does not move while one types.
+        let height = (ui.ctx().content_rect().height() - 250.0).clamp(120.0, 420.0);
+        let area = egui::ScrollArea::vertical()
+            .id_salt("found")
+            .max_height(height)
+            .min_scrolled_height(height)
+            .auto_shrink([false, false]);
+        let area = area.show(ui, |ui| {
+            let all = self.lobbies.all.as_deref().unwrap_or_default();
+            if all.is_empty() {
+                hint(ui, self.no_lobbies());
+                return;
+            }
+            let search = &self.lobbies.search;
+            let some = all.iter().filter(|l| found(l, search));
+            let some: Vec<_> = some.collect();
+            if some.is_empty() {
+                hint(ui, tr("No such lobby", "Такого лобби нет"));
+                return;
+            }
+            group(ui, |ui| {
+                for l in some {
+                    self.lobby_row(ui, l, act);
+                }
+            });
+        });
+        widgets::round_ends(ui, &area, crate::theme::c::SECTION);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lobbies_are_found_by_words_and_by_id() {
+        let l = Lobby {
+            id: "k7f3q2".into(),
+            name: "Ночной Рейд 2".into(),
+            people: 1,
+            limit: 50,
+            locked: false,
+        };
+        for yes in ["", " ", "рейд", "НОЧ", "2 ночной", "K7F3Q2"] {
+            assert!(found(&l, yes), "{yes:?}");
+        }
+        for no in ["день", "рейд 3", "k7f3"] {
+            assert!(!found(&l, no), "{no:?}");
         }
     }
 }

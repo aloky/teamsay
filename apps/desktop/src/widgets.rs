@@ -990,7 +990,12 @@ fn tint(glyph: &str) -> Color32 {
         }
         i::SIGN_IN | i::HEADPHONES | i::SPEAKER_HIGH | i::CHECK_CIRCLE => c::GREEN,
         i::USER | i::USERS_THREE | i::GAME_CONTROLLER => c::VIOLET,
-        i::CLIPBOARD_TEXT | i::WRENCH | i::ARROW_UP | i::ARROW_DOWN | i::POWER => c::GREY,
+        i::CLIPBOARD_TEXT
+        | i::MAGNIFYING_GLASS
+        | i::WRENCH
+        | i::ARROW_UP
+        | i::ARROW_DOWN
+        | i::POWER => c::GREY,
         i::TRASH | i::PROHIBIT | i::USER_MINUS | i::SIGN_OUT => c::RED,
         _ => c::ACCENT,
     }

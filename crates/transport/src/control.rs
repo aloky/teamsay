@@ -52,11 +52,31 @@ pub async fn faces(conn: &quinn::Connection, mine: Option<u32>) -> Option<Faces>
     Faces::decode(&question(conn, &Ask::Faces(mine)).await?).ok()
 }
 
-/// The lobbies everybody may see. For connections without the name of a lobby (ADR-0030).
-pub async fn lobbies(conn: &quinn::Connection) -> Option<Listing> {
-    let mut frame = Vec::new();
-    LobbyAsk::List.encode_frame(&mut frame);
-    Listing::decode(&exchange(conn, &frame).await?).ok()
+/// The lobbies everybody may see, as they change. For connections without the name of a lobby
+/// (ADR-0030).
+pub struct Lobbies {
+    recv: RecvStream,
+    buf: Vec<u8>,
+}
+
+impl Lobbies {
+    pub async fn ask(conn: &quinn::Connection) -> Result<Self, TransportError> {
+        let (mut send, recv) = conn.open_bi().await?;
+        let mut buf = Vec::new();
+        LobbyAsk::List.encode_frame(&mut buf);
+        write_frames(&mut send, &buf).await?;
+        let _ = send.finish();
+        Ok(Self { recv, buf })
+    }
+
+    /// The first one comes at once. `None`: the server tells of no more changes. Must not be
+    /// cancelled if it is to be called again.
+    pub async fn next(&mut self) -> Result<Option<Listing>, TransportError> {
+        if !read_frame(&mut self.recv, &mut self.buf).await? {
+            return Ok(None);
+        }
+        Ok(Some(Listing::decode(&self.buf)?))
+    }
 }
 
 pub async fn create_lobby(conn: &quinn::Connection, new: NewLobby) -> Option<Created> {

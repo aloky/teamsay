@@ -4040,15 +4040,35 @@ uk Поки нікого немає. Створіть лобі й покличт
 kk Әзірге ешкім жоқ. Лобби құрып, достарыңызды шақырыңыз.
 ky Азырынча эч ким жок. Лобби түзүп, досторуңузду чакырыңыз.
 
-= Show all: {n}
-de Alle anzeigen: {n}
-es Mostrar todos: {n}
-fr Tout afficher : {n}
-pt Mostrar todos: {n}
-tr Tümünü göster: {n}
-uk Показати всі: {n}
-kk Барлығын көрсету: {n}
-ky Баарын көрсөтүү: {n}
+= Find a lobby
+de Lobby finden
+es Buscar un lobby
+fr Trouver un salon
+pt Encontrar um lobby
+tr Lobi bul
+uk Знайти лобі
+kk Лобби табу
+ky Лобби табуу
+
+= Name of the lobby
+de Name der Lobby
+es Nombre del lobby
+fr Nom du salon
+pt Nome do lobby
+tr Lobinin adı
+uk Назва лобі
+kk Лобби атауы
+ky Лоббинин аталышы
+
+= No such lobby
+de Keine solche Lobby
+es No hay ningún lobby así
+fr Aucun salon de ce nom
+pt Nenhum lobby assim
+tr Böyle bir lobi yok
+uk Такого лобі немає
+kk Мұндай лобби жоқ
+ky Мындай лобби жок
 
 = Creating the lobby…
 de Lobby wird erstellt…
