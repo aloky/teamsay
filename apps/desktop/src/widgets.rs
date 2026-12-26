@@ -565,6 +565,95 @@ impl Wave {
     }
 }
 
+const EYES: u32 = 10;
+
+/// The kind of eyes; it has nothing to do with the shapes.
+fn eyes_of(face: u32) -> u32 {
+    (face.wrapping_mul(0x85EB_CA6B) >> 15) % EYES
+}
+
+/// Two eyes around `at` for a character of size `d`; `None`: closed.
+fn eyes(p: &egui::Painter, at: egui::Pos2, d: f32, look: Option<u32>) {
+    let white = |x: f32, y: f32, r: f32| {
+        p.circle_filled(at + vec2(x, y) * d, r * d, c::TEXT);
+    };
+    let pupil = |x: f32, y: f32, r: f32| {
+        p.circle_filled(at + vec2(x, y) * d, r * d, c::BG);
+    };
+    // A thick line with round ends.
+    let line = |points: &[Vec2], width: f32| {
+        let points: Vec<_> = points.iter().map(|v| at + *v * d).collect();
+        for end in [points[0], points[points.len() - 1]] {
+            p.circle_filled(end, width * d / 2.0, c::TEXT);
+        }
+        p.add(egui::Shape::line(points, Stroke::new(width * d, c::TEXT)));
+    };
+    for side in [-1.0f32, 1.0] {
+        let x = side * 0.09;
+        match look {
+            None => line(&[vec2(x - 0.055, 0.0), vec2(x + 0.055, 0.0)], 0.05),
+            // The logo's, tilted by 6°.
+            Some(0) => {
+                let y = side * 0.009;
+                line(
+                    &[vec2(x + 0.009, y - 0.075), vec2(x - 0.009, y + 0.075)],
+                    0.085,
+                );
+            }
+            // Round.
+            Some(1) => white(x, 0.0, 0.065),
+            // Looking aside.
+            Some(2) => {
+                white(x * 1.05, 0.0, 0.085);
+                pupil(x * 1.05 + 0.028, 0.01, 0.042);
+            }
+            // Laughing.
+            Some(3) => {
+                let arc: Vec<_> = (0..=10)
+                    .map(|i| {
+                        let a = std::f32::consts::PI * (1.0 + i as f32 / 10.0);
+                        vec2(x * 1.05, 0.03) + Vec2::angled(a) * vec2(0.062, 0.075)
+                    })
+                    .collect();
+                line(&arc, 0.042);
+            }
+            // One big and one small.
+            Some(4) => {
+                let r = if side < 0.0 { 0.09 } else { 0.055 };
+                white(x * 1.05, 0.0, r);
+                pupil(x * 1.05, 0.0, r * 0.45);
+            }
+            // A single one.
+            Some(5) => {
+                if side < 0.0 {
+                    white(0.0, 0.0, 0.125);
+                    pupil(0.02, 0.01, 0.062);
+                    white(0.045, -0.02, 0.02);
+                }
+            }
+            // Sparks.
+            Some(6) => {
+                line(&[vec2(x, -0.065), vec2(x, 0.065)], 0.045);
+                line(&[vec2(x - 0.05, 0.0), vec2(x + 0.05, 0.0)], 0.045);
+            }
+            // Brave: leaning towards each other.
+            Some(7) => line(&[vec2(x * 1.35, -0.045), vec2(x * 0.75, 0.035)], 0.07),
+            // Wide awake: tall, with a spark.
+            Some(8) => {
+                line(&[vec2(x, -0.045), vec2(x, 0.045)], 0.115);
+                pupil(x, 0.025, 0.04);
+            }
+            // Three small ones.
+            _ => {
+                white(x * 1.05, 0.03, 0.045);
+                if side < 0.0 {
+                    white(0.0, -0.065, 0.045);
+                }
+            }
+        }
+    }
+}
+
 /// A person as the logo's character: outline and colour are of their own.
 pub fn face(p: &egui::Painter, centre: egui::Pos2, d: f32, user: u32, mood: Mood) {
     let loud = mood.voice;
@@ -601,20 +690,8 @@ pub fn face(p: &egui::Painter, centre: egui::Pos2, d: f32, user: u32, mood: Mood
     };
     body(p, front, r, middle, c::BG, Wave::default());
     let front = front + vec2(0.0, inside(middle).0 * r);
-    for side in [-1.0, 1.0] {
-        // Tilted by 6°, as in the logo.
-        let eye = front + vec2(side * d * 0.09, side * d * 0.009);
-        let half = if mood.muted {
-            vec2(d * 0.055, 0.0)
-        } else {
-            vec2(-d * 0.009, d * 0.075)
-        };
-        let width = if mood.muted { d * 0.05 } else { d * 0.085 };
-        p.line_segment([eye - half, eye + half], Stroke::new(width, c::TEXT));
-        for end in [eye - half, eye + half] {
-            p.circle_filled(end, width / 2.0, c::TEXT);
-        }
-    }
+    let look = if mood.muted { None } else { Some(eyes_of(own)) };
+    eyes(p, front, d, look);
 }
 
 /// [`face`] as a part of a line. Another one of the same user takes its place smoothly.
