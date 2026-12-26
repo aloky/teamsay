@@ -10,8 +10,8 @@ Date: 2026-12-26. Status: accepted.
 - **macOS**: one universal application (Apple silicon and Intel, macOS 11 or newer) in a disk
   image. The identity key is in the login keychain.
 - **Linux server**: a static musl binary with a systemd unit, independent of the distribution.
-- Builds are **not signed** with paid certificates; macOS gets an ad hoc signature, without
-  which it does not run on Apple silicon. The user has to allow the first start.
+- **Signatures**: since 0.8.0 the Mac app is signed with a Developer ID and notarized by Apple, so
+  it opens like any other. Windows builds are not signed; the user has to allow the first start.
 
 ## Push-to-talk on macOS
 
@@ -28,6 +28,6 @@ the built-in font lacks (Chinese, Arabic) are left out: their fonts are larger t
 
 ## Consequences
 
-- An unsigned update may make macOS ask for the permission again.
+- The step from the ad hoc signature (before 0.8.0) makes macOS ask for the permissions once more.
 - Closing the window on macOS has not been measured, the 2.5 MB figure is for Windows only.
-- Signing (Apple Developer Program, a Windows certificate) can be added to the workflow later.
+- A Windows certificate can be added to the workflow later.

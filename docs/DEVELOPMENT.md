@@ -119,6 +119,19 @@ git tag v0.3.0 && git push origin v0.3.0
 The site and the README link to `releases/latest/download/…`, so keep the file names.
 A later correction of `CHANGELOG.md` on `main` also corrects the texts of published releases.
 
+### Apple's signature
+
+The Mac app is signed and notarized when the repository has these Actions secrets. Without them
+(a fork) the signature is ad hoc, and a tag does not publish.
+
+| Secret | What |
+|---|---|
+| `MAC_CERTIFICATE` | "Developer ID Application" certificate with its key, `.p12` in Base64 |
+| `MAC_CERTIFICATE_PASSWORD` | password of the `.p12` |
+| `MAC_NOTARY_KEY` | App Store Connect API key, text of the `.p8` (a team key, role Developer) |
+| `MAC_NOTARY_KEY_ID` | its Key ID |
+| `MAC_NOTARY_ISSUER` | the Issuer ID above the list of keys |
+
 ## Site
 
 `site/` is plain HTML, CSS and JavaScript without a build step. Cloudflare publishes it on

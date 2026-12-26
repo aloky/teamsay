@@ -55,7 +55,15 @@ jobs:
           text="${text//'%'/%25}"
           echo "::error::${text//$'\n'/%0A}"
         shell: bash
-      - run: bash packaging/macos/bundle.sh
+      - run: bash packaging/macos/build.sh
+      - name: Sign and pack
+        run: bash packaging/macos/bundle.sh
+        env:
+          MAC_CERTIFICATE: ${{ secrets.MAC_CERTIFICATE }}
+          MAC_CERTIFICATE_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+          MAC_NOTARY_KEY: ${{ secrets.MAC_NOTARY_KEY }}
+          MAC_NOTARY_KEY_ID: ${{ secrets.MAC_NOTARY_KEY_ID }}
+          MAC_NOTARY_ISSUER: ${{ secrets.MAC_NOTARY_ISSUER }}
       - name: The app opens a window
         run: bash packaging/macos/smoke.sh
       - uses: actions/upload-artifact@v4

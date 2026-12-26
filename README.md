@@ -54,11 +54,9 @@ conversation. Discord also does much more than voice. You can check them yoursel
 | Server, Linux ARM64 (Raspberry Pi and others) | [teamsay-server-linux-arm64.tar.gz](https://github.com/aloky/teamsay/releases/latest/download/teamsay-server-linux-arm64.tar.gz) |
 | Server, Windows x64 | [teamsay-server-windows-x64.zip](https://github.com/aloky/teamsay/releases/latest/download/teamsay-server-windows-x64.zip) |
 
-The files are not signed with a paid certificate, so the system warns on the first start.
-
-- **Windows:** "More info", then "Run anyway".
-- **macOS:** System Settings → Privacy & Security → "Open Anyway". For push-to-talk, also turn
-  on TeamSay under Accessibility there.
+- **Windows** warns on the first start, as the file is not signed: "More info", then "Run anyway".
+- **macOS:** the app is signed and checked by Apple. For push-to-talk, turn on TeamSay in
+  System Settings → Privacy & Security → Accessibility.
 
 Checksums are [next to each release](https://github.com/aloky/teamsay/releases). What is new: [CHANGELOG.md](CHANGELOG.md).
 

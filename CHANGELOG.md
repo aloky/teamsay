@@ -15,6 +15,7 @@ Another face, no echo, less to press. This version works with servers from 0.2.0
 
 ### Improved
 
+- **The Mac app opens without a fight.** It is signed and checked by Apple now, so macOS no longer blocks it. After this update macOS asks once more for the microphone, for Accessibility and for your key in the keychain.
 - **Settings work at once.** There is no "Save" any more: a switch, a device or an avatar takes effect as soon as you choose it. Only a new nickname has a button.
 - **An easier start.** The first screen asks for the invite link, a nickname and an avatar. Later only the link is left.
 - **A tidy server menu.** Channels, passwords, roles, bans and the audit log are together under "Manage the server".
