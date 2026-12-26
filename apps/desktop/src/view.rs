@@ -215,7 +215,7 @@ impl App {
         };
         bar(ui, |ui| {
             if self.chat_open {
-                if round_button(ui, icon::CARET_LEFT, HEADER_BUTTON, Tone::Bare)
+                if round_button(ui, icon::CARET_LEFT, HEADER_BUTTON, Tone::Soft)
                     .on_hover_text(tr("Back to channels", "К каналам"))
                     .clicked()
                     || (self.no_sheet() && ui.input(|i| i.key_pressed(Key::Escape)))
@@ -227,14 +227,14 @@ impl App {
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 self.own_button(ui, act);
-                let r = round_button(ui, icon::DOTS_THREE, HEADER_BUTTON, Tone::Bare);
+                let r = round_button(ui, icon::DOTS_THREE, HEADER_BUTTON, Tone::Soft);
                 if self.server_update_waits() {
                     widgets::news_dot(ui, r.rect.right_top() + vec2(-7.0, 9.0));
                 }
                 if r.on_hover_text(tr("Server", "Сервер")).clicked() {
                     act.push(Action::Open(Sheet::Main));
                 }
-                if round_button(ui, icon::SIGN_OUT, HEADER_BUTTON, Tone::Bare)
+                if round_button(ui, icon::SIGN_OUT, HEADER_BUTTON, Tone::Leave)
                     .on_hover_text(tr("Disconnect from the server", "Отключиться от сервера"))
                     .clicked()
                 {
@@ -262,7 +262,7 @@ impl App {
 
     /// The user and the app, connected or not.
     fn own_button(&self, ui: &mut Ui, act: &mut Vec<Action>) {
-        let r = round_button(ui, icon::GEAR_SIX, HEADER_BUTTON, Tone::Bare);
+        let r = round_button(ui, icon::GEAR_SIX, HEADER_BUTTON, Tone::Soft);
         if self.update_waits() {
             widgets::news_dot(ui, r.rect.right_top() + vec2(-7.0, 9.0));
         }
@@ -686,7 +686,7 @@ impl App {
         bar(ui, |ui| {
             if self.connect.open
                 && !self.cfg.bookmarks.is_empty()
-                && round_button(ui, icon::CARET_LEFT, HEADER_BUTTON, Tone::Bare)
+                && round_button(ui, icon::CARET_LEFT, HEADER_BUTTON, Tone::Soft)
                     .on_hover_text(tr("Back to the servers", "К списку серверов"))
                     .clicked()
             {

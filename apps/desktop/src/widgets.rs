@@ -107,6 +107,10 @@ fn raised(
 pub enum Tone {
     /// Only the glyph, a circle on hover.
     Bare,
+    /// Flat on a circle that hardly stands out: the header.
+    Soft,
+    /// The same in red: leaving.
+    Leave,
     Plain,
     /// Something is switched off: red and pressed in.
     Off,
@@ -124,7 +128,7 @@ pub fn round_depth(d: f32) -> f32 {
 /// `d`: width; all but the bare ones are [`round_depth`] taller.
 pub fn round_button(ui: &mut Ui, glyph: &str, d: f32, tone: Tone) -> Response {
     let paint = match tone {
-        Tone::Bare => return bare_button(ui, glyph, d),
+        Tone::Bare | Tone::Soft | Tone::Leave => return bare_button(ui, glyph, d, tone),
         Tone::Plain => DARK,
         Tone::Off => RED,
         Tone::Live | Tone::Main => ORANGE,
@@ -182,14 +186,20 @@ pub fn button_group(ui: &mut Ui, buttons: &[(&str, &str)], danger: usize) -> Opt
     clicked
 }
 
-fn bare_button(ui: &mut Ui, glyph: &str, d: f32) -> Response {
+fn bare_button(ui: &mut Ui, glyph: &str, d: f32, tone: Tone) -> Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(d), Sense::click());
-    let (fill, color, zoom) = if held(ui, &resp) {
-        (c::CONTROL, c::ACCENT, 0.88)
-    } else if resp.hovered() {
-        (c::RAISED, c::TEXT, 1.0)
-    } else {
-        (Color32::TRANSPARENT, c::TEXT_SECONDARY, 1.0)
+    let still = match tone {
+        Tone::Soft => c::SECTION,
+        Tone::Leave => c::RED_TINT,
+        _ => Color32::TRANSPARENT,
+    };
+    let (fill, color, zoom) = match (held(ui, &resp), resp.hovered(), tone) {
+        (true, _, Tone::Leave) => (c::RED_BUTTON_SIDE, c::TEXT, 0.88),
+        (true, _, _) => (c::CONTROL, c::ACCENT, 0.88),
+        (_, true, Tone::Leave) => (c::RED_BUTTON, c::TEXT, 1.0),
+        (_, true, _) => (c::RAISED, c::TEXT, 1.0),
+        (_, _, Tone::Leave) => (still, c::RED, 1.0),
+        _ => (still, c::TEXT_SECONDARY, 1.0),
     };
     let p = ui.painter();
     p.circle_filled(rect.center(), d / 2.0 * zoom, fill);
