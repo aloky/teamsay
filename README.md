@@ -50,6 +50,7 @@ conversation. Discord also does much more than voice. You can check them yoursel
 | Windows 10 and 11, x64 | [TeamSay.exe](https://github.com/aloky/teamsay/releases/latest/download/TeamSay.exe) |
 | macOS 11 or newer, Apple silicon and Intel | [TeamSay-macos.dmg](https://github.com/aloky/teamsay/releases/latest/download/TeamSay-macos.dmg) |
 | Server, Linux x64 | [teamsay-server-linux-x64.tar.gz](https://github.com/aloky/teamsay/releases/latest/download/teamsay-server-linux-x64.tar.gz) |
+| Server, Linux ARM64 (Raspberry Pi and others) | [teamsay-server-linux-arm64.tar.gz](https://github.com/aloky/teamsay/releases/latest/download/teamsay-server-linux-arm64.tar.gz) |
 | Server, Windows x64 | [teamsay-server-windows-x64.zip](https://github.com/aloky/teamsay/releases/latest/download/teamsay-server-windows-x64.zip) |
 
 The files are not signed with a paid certificate, so the system warns on the first start.
@@ -62,7 +63,7 @@ Checksums are [next to each release](https://github.com/aloky/teamsay/releases).
 
 ## Run a server
 
-On Linux (64-bit x86 with systemd) one command does everything:
+On Linux with systemd (64-bit x86 or ARM, a Raspberry Pi too) one command does everything:
 
 ```sh
 curl -fsSL https://teamsay.novo.kg/install.sh | bash

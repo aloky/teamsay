@@ -175,7 +175,7 @@
     </div>
 
     <div id="linux" role="tabpanel" aria-labelledby="tab-linux">
-      <p>Run this on the server: Ubuntu, Debian or another 64-bit x86 Linux with systemd.</p>
+      <p>Run this on the server: Ubuntu, Debian, Raspberry Pi OS or another Linux with systemd, 64-bit x86 or ARM.</p>
       <pre><code>curl -fsSL https://teamsay.novo.kg/install.sh | bash</code></pre>
       <p>It downloads the server, checks it, starts it together with the system, opens the port in ufw or firewalld and prints the address and a one-time owner token. Enter the token in the client under ⋯ → Become owner…</p>
       <p>Some hosting providers also need UDP&nbsp;7443 allowed in their control panel.</p>
@@ -203,6 +203,7 @@ curl -fsSL https://teamsay.novo.kg/install.sh | bash -s -- --restore teamsay.bac
 curl -fsSL https://teamsay.novo.kg/install.sh | bash -s -- --uninstall</code></pre>
       <details><summary>Install by hand</summary>
       <p>The script is short, <a href="install.sh">read it</a> first if you like. The same without it:</p>
+      <p>On 64-bit ARM write <code>arm64</code> instead of <code>x64</code>.</p>
       <pre><code>curl -LO https://github.com/aloky/teamsay/releases/latest/download/teamsay-server-linux-x64.tar.gz
 mkdir teamsay &amp;&amp; tar -xzf teamsay-server-linux-x64.tar.gz -C teamsay
 sudo install -m 755 teamsay/teamsay-server /usr/local/bin/
@@ -232,7 +233,7 @@ sudo -u teamsay teamsay-server owner-token --data-dir /var/lib/teamsay</code></p
     </div>
 
     <div id="docker" role="tabpanel" aria-labelledby="tab-docker">
-      <p>For 64-bit x86. Take <a href="https://github.com/aloky/teamsay/blob/main/packaging/docker/compose.yaml">compose.yaml</a> and start it:</p>
+      <p>For 64-bit x86 and ARM. Take <a href="https://github.com/aloky/teamsay/blob/main/packaging/docker/compose.yaml">compose.yaml</a> and start it:</p>
       <pre><code>curl -fsSLO https://raw.githubusercontent.com/aloky/teamsay/main/packaging/docker/compose.yaml
 docker compose up -d</code></pre>
       <p>Allow UDP&nbsp;7443 in the firewall. Then get the owner token and enter it in the client under ⋯ → Become owner…</p>

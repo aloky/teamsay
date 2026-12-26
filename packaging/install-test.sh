@@ -4,7 +4,7 @@
 set -euo pipefail
 shellcheck site/install.sh packaging/install-test.sh
 from=$(mktemp -d)
-cp dist/teamsay-server-linux-x64.tar.gz "$from"
+cp dist/teamsay-server-linux-*.tar.gz "$from"
 (cd "$from" && sha256sum -- * > SHA256SUMS.txt)
 export TEAMSAY_FROM="file://$from"
 staff() { sudo -u teamsay teamsay-server staff --data-dir /var/lib/teamsay; }
@@ -51,7 +51,7 @@ is_up
 rm server.backup
 
 echo "== a damaged download is refused"
-echo broken >> "$from/teamsay-server-linux-x64.tar.gz"
+for file in "$from"/*.tar.gz; do echo broken >> "$file"; done
 if bash < site/install.sh; then exit 1; fi
 is_up
 

@@ -10,7 +10,6 @@
 set -euo pipefail
 
 FROM=${TEAMSAY_FROM:-https://github.com/aloky/teamsay/releases/latest/download}
-FILE=teamsay-server-linux-x64.tar.gz
 BIN=/usr/local/bin/teamsay-server
 UNIT=/etc/systemd/system/teamsay.service
 DATA=/var/lib/teamsay
@@ -68,7 +67,7 @@ main() {
         command -v sudo > /dev/null || fail "Run this command as root."
         echo "Installing needs root rights."
         # The script came through a pipe, so root gets its text, not a file.
-        exec sudo bash -c "$(declare -p FROM FILE BIN UNIT DATA PORT)
+        exec sudo bash -c "$(declare -p FROM BIN UNIT DATA PORT)
 $(declare -f)
 set -euo pipefail
 main \"\$@\"" install.sh ${args[@]+"${args[@]}"}
@@ -78,9 +77,12 @@ main \"\$@\"" install.sh ${args[@]+"${args[@]}"}
         uninstall
         return
     fi
+    local FILE
     case $(uname -m) in
-        x86_64 | amd64) ;;
-        *) fail "There is no server build for $(uname -m) yet, only for x86_64." ;;
+        x86_64 | amd64) FILE=teamsay-server-linux-x64.tar.gz ;;
+        # Also a 32-bit system with a 64-bit kernel: the server needs nothing else.
+        aarch64 | arm64) FILE=teamsay-server-linux-arm64.tar.gz ;;
+        *) fail "There is no server for $(uname -m), only for 64-bit x86 and 64-bit ARM." ;;
     esac
     local tool
     for tool in curl tar sha256sum runuser useradd awk; do

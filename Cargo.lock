@@ -3196,7 +3196,7 @@ dependencies = [
 
 [[package]]
 name = "teamsay-audio"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "cpal",
  "opus",
@@ -3208,7 +3208,7 @@ dependencies = [
 
 [[package]]
 name = "teamsay-desktop"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "egui",
@@ -3232,14 +3232,14 @@ dependencies = [
 
 [[package]]
 name = "teamsay-protocol"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "teamsay-server"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "argon2",
@@ -3256,7 +3256,7 @@ dependencies = [
 
 [[package]]
 name = "teamsay-session"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "bytes",
@@ -3273,7 +3273,7 @@ dependencies = [
 
 [[package]]
 name = "teamsay-spike"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -3287,7 +3287,7 @@ dependencies = [
 
 [[package]]
 name = "teamsay-transport"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "aws-lc-rs",
  "bytes",

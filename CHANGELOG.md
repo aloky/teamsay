@@ -2,6 +2,18 @@
 
 What is new in every version, for the people who use it. The text of a version is also the text of its [release](https://github.com/aloky/teamsay/releases).
 
+## 0.4.1 - 2026-12-26
+
+A server for a Raspberry Pi. This version works with servers from 0.2.0 on.
+
+### New
+
+- **Server for 64-bit ARM**: a Raspberry Pi with a 64-bit system and cheap ARM servers. The install command and the Docker image are the same as before and pick the right one. We have not tried it on a real Raspberry Pi yet, so tell us how it works on yours.
+
+### Fixed
+
+- On Windows an update no longer leaves the old version behind as `TeamSay.old`.
+
 ## 0.4.0 - 2026-12-26
 
 The Mac app catches up, and a server is easy to move. This version works with 0.2.0 and 0.3.0 servers.

@@ -63,29 +63,52 @@ jobs:
         with: { name: macos, path: dist }
 
   linux:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x64, runner: ubuntu-latest, target: x86_64-unknown-linux-musl }
+          - { arch: arm64, runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
+    name: linux ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
       - name: The site shows the same changes as CHANGELOG.md
         run: python3 scripts/changes-page.py --check
-      - run: sudo apt-get update && sudo apt-get install -y musl-tools
-      - run: rustup target add x86_64-unknown-linux-musl
+      - run: sudo apt-get update && sudo apt-get install -y musl-tools sqlite3 shellcheck
+      - run: rustup target add ${{ matrix.target }}
       - run: cargo test --locked -p teamsay-protocol -p teamsay-transport -p teamsay-server
       - name: Release build, static
         run: |
-          cargo build --release --locked -p teamsay-server --target x86_64-unknown-linux-musl
+          cargo build --release --locked -p teamsay-server --target ${{ matrix.target }}
           mkdir -p dist pkg
-          cp target/x86_64-unknown-linux-musl/release/teamsay-server pkg/
+          cp target/${{ matrix.target }}/release/teamsay-server pkg/
           strip pkg/teamsay-server
           cp packaging/teamsay.service LICENSE-MIT LICENSE-APACHE pkg/
-          tar -czf dist/teamsay-server-linux-x64.tar.gz -C pkg .
+          tar -czf dist/teamsay-server-linux-${{ matrix.arch }}.tar.gz -C pkg .
           pkg/teamsay-server version
+      - name: Runs on a Raspberry Pi
+        if: matrix.arch == 'arm64'
+        run: bash packaging/pi-test.sh pkg/teamsay-server
       - name: The installer sets up a working server
         run: bash packaging/install-test.sh
       - name: The Docker image works
-        run: shellcheck packaging/docker/test.sh && bash packaging/docker/test.sh teamsay-server
+        run: shellcheck packaging/docker/*.sh && bash packaging/docker/test.sh teamsay-server
       - uses: actions/upload-artifact@v4
-        with: { name: linux, path: dist }
+        with: { name: "linux-${{ matrix.arch }}", path: dist }
+
+  # Built here for both kinds of computer, published by the release.
+  image:
+    needs: linux
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: dist, pattern: linux-*, merge-multiple: true }
+      - run: |
+          docker buildx create --use
+          bash packaging/docker/build.sh --platform linux/amd64,linux/arm64 -o type=oci,dest=image.tar
+          tar -xOf image.tar index.json
 
   # Before the builds are done: a release without a description is not published.
   notes:
@@ -99,7 +122,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [notes, windows, macos, linux]
+    needs: [notes, windows, macos, linux, image]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -123,8 +146,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           image="ghcr.io/$GITHUB_REPOSITORY_OWNER/teamsay-server"
-          bash packaging/docker/test.sh "$image:${GITHUB_REF_NAME#v}"
-          docker tag "$image:${GITHUB_REF_NAME#v}" "$image:latest"
           docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$GH_TOKEN"
-          docker push "$image:${GITHUB_REF_NAME#v}"
-          docker push "$image:latest"
+          docker buildx create --use
+          bash packaging/docker/build.sh --platform linux/amd64,linux/arm64 --push \
+            -t "$image:${GITHUB_REF_NAME#v}" -t "$image:latest"

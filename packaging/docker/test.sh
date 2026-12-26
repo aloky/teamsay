@@ -2,12 +2,8 @@
 # Builds the image with the server from dist/ as $1 and tries it.
 set -euo pipefail
 image=$1
-here=$(dirname "$0")
 work=$(mktemp -d)
-mkdir "$work/data"
-cp "$here/Dockerfile" "$work"
-tar -xzf dist/teamsay-server-linux-x64.tar.gz -C "$work" ./teamsay-server
-docker build -q -t "$image" "$work"
+bash "$(dirname "$0")/build.sh" --load -t "$image"
 
 clean() { docker rm -f teamsay-a teamsay-b > /dev/null 2>&1 || true; docker volume rm -f teamsay-a teamsay-b > /dev/null; }
 trap clean EXIT

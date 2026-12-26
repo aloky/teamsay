@@ -11,7 +11,7 @@ The app is one file that people download by hand. Few would do that again for ev
   turns it off. **Nothing is installed without a click.**
 - **Installing** (Windows): download `TeamSay.exe` of that version and `SHA256SUMS.txt`, compare, rename
   the running program to `TeamSay.old`, put the new one in its place, start it, connect again. If
-  anything fails, the old one stays.
+  anything fails, the old one stays. The new one removes `TeamSay.old` as soon as the old one has closed.
 - **`curl.exe` of the system** does the transfers; it is part of Windows 10 since 1803. An HTTPS
   client with its certificates would add to the size of the app. Only HTTPS, by its full path.
 - **macOS** (since 0.4.0): the same with `TeamSay-macos.dmg`. The app is copied out of the image,

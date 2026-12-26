@@ -257,7 +257,23 @@ pub fn clean_up() {
     if cfg!(windows)
         && let Ok(exe) = std::env::current_exe()
     {
-        let _ = std::fs::remove_file(exe.with_extension("old"));
+        let old = exe.with_extension("old");
+        if old.exists() {
+            std::thread::spawn(move || remove_when_free(&old));
+        }
+    }
+}
+
+/// Right after an update the old program is still closing, and Windows does not remove a
+/// program that runs.
+fn remove_when_free(file: &std::path::Path) {
+    for _ in 0..40 {
+        match std::fs::remove_file(file) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                std::thread::sleep(std::time::Duration::from_millis(250));
+            }
+            _ => return,
+        }
     }
 }
 
@@ -359,6 +375,28 @@ mod tests {
         assert!(!app.join("old").exists() && app.join("Contents/MacOS/teamsay").exists());
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_old_program_is_removed_once_it_has_closed() {
+        let old = std::env::temp_dir().join(format!("teamsay-old-{}.exe", std::process::id()));
+        let root = std::env::var("SystemRoot").unwrap();
+        std::fs::copy(format!(r"{root}\System32\ping.exe"), &old).unwrap();
+        let mut running = Command::new(&old)
+            .args(["-n", "30", "127.0.0.1"])
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        assert!(std::fs::remove_file(&old).is_err());
+        let file = old.clone();
+        let removing = std::thread::spawn(move || remove_when_free(&file));
+        std::thread::sleep(std::time::Duration::from_millis(600));
+        assert!(old.exists());
+        running.kill().unwrap();
+        running.wait().unwrap();
+        removing.join().unwrap();
+        assert!(!old.exists());
     }
 
     #[test]
