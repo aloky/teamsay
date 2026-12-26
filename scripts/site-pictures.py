@@ -63,6 +63,7 @@ def main():
         env = os.environ | {"TEAMSAY_PICTURES": folder}
         subprocess.run([*test, "--", "--ignored"], cwd=ROOT, env=env, check=True)
         folder = pathlib.Path(folder)
+        save(rounded(folder / "lobbies.ppm"), "lobbies")
         names = ["chat", "rooms", "avatar"]
         screens = [rounded(folder / f"{name}.ppm") for name in names]
         for name, screen in zip(names, screens):

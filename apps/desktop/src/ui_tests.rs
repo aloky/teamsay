@@ -1655,6 +1655,19 @@ fn pictures_of_the_site() {
         .push(Action::OpenSettings(SettingsPage::Profile));
     s.app.cfg.nickname = "Emma".into();
     s.picture("avatar");
+
+    let (lobbies, _links) = busy_lobbies();
+    let mut s = Screen::offline();
+    s.app.lobbies.server.clone_from(&lobbies.address);
+    s.app.cfg.nickname = "Emma".into();
+    s.app.cfg.face = Some(17);
+    s.app.cfg.bookmarks.push(Bookmark {
+        name: "Our team".into(),
+        address: "voice.example.org".into(),
+        fingerprint: String::new(),
+    });
+    s.wait("Night raid");
+    s.picture("lobbies");
 }
 
 /// A small server for lobbies; the real one is a program of its own.
@@ -1853,10 +1866,8 @@ fn five_lobbies_are_shown_as_they_change_and_all_can_be_searched() {
     assert!(!s.app.lobbies_watched());
 }
 
-/// Not a test: pictures of the first screen with lobbies.
-#[test]
-#[ignore = "writes pictures to the folder TEAMSAY_PICTURES"]
-fn pictures_of_the_lobbies() {
+/// Lobbies with people in them, for pictures.
+fn busy_lobbies() -> (LobbyServer, Vec<Link>) {
     let server = LobbyServer::start();
     let names = ["Night raid", "Friday chess", "Looking for two more", "Duo"];
     let mut links = Vec::new();
@@ -1878,6 +1889,14 @@ fn pictures_of_the_lobbies() {
             links.push(server.rt.block_on(link).unwrap());
         }
     }
+    (server, links)
+}
+
+/// Not a test: pictures of the first screen with lobbies.
+#[test]
+#[ignore = "writes pictures to the folder TEAMSAY_PICTURES"]
+fn pictures_of_the_lobbies() {
+    let (server, _links) = busy_lobbies();
     let mut s = Screen::offline();
     s.app.lobbies.server.clone_from(&server.address);
     for _ in 0..60 {
