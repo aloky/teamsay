@@ -227,7 +227,8 @@ section{margin-top:clamp(80px,6.3vw,98px)}
 .hero .button:active{transform:translateY(6px);box-shadow:none}
 .hero .button .os{width:1.25em;height:1.25em;margin-right:.55em}
 .hero .line{width:fit-content;max-width:100%;margin:clamp(24px,2.1vw,28px) auto 0;border:0;border-radius:22px;background:#242424;padding:clamp(18px,1.4vw,21px) clamp(70px,4.9vw,72.8px) clamp(18px,1.4vw,21px) clamp(20px,1.82vw,29.4px);font-size:clamp(0.95rem,1.19vw,1.12rem)}
-.hero .made{margin:28px 0 4px}
+.hero .made{margin:0 0 14px}
+.hero .note{margin-top:24px}
 .pal{position:absolute;height:auto;width:clamp(120px,11.55vw,203px);pointer-events:none;animation:bob 6s ease-in-out infinite alternate}
 .p1{left:calc(50% - 50vw - 3.4vw);top:12%}
 .p2{left:calc(50% - 50vw - 2.4vw);bottom:4%;animation-delay:-2s}
