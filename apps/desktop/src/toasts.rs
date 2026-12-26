@@ -19,7 +19,6 @@ const STAY_LONG: Duration = Duration::from_secs(7);
 const COME: f32 = 0.35;
 const GO: f32 = 0.2;
 
-const WIDTH: f32 = 250.0;
 const PICTURE: f32 = 20.0;
 const PAD: f32 = 4.0;
 const GAP: f32 = 3.0;
@@ -161,7 +160,7 @@ impl App {
         let ctx = ui.ctx();
         let screen = ctx.content_rect();
         let layer = LayerId::new(Order::Middle, Id::unique("toasts"));
-        let width = (screen.width() - 2.0 * f32::from(size::PAGE)).min(WIDTH);
+        let width = screen.width() - 2.0 * f32::from(size::PAGE);
         // Above the buttons or the message. The newest is the lowest.
         let mut above = if self.chat_open { 80.0 } else { 124.0 };
         for t in self.toasts.iter().rev().filter(shown) {
