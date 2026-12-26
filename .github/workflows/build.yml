@@ -92,7 +92,13 @@ jobs:
         if: matrix.arch == 'arm64'
         run: bash packaging/pi-test.sh pkg/teamsay-server
       - name: The installer sets up a working server
-        run: bash packaging/install-test.sh
+        shell: bash
+        run: |
+          bash packaging/install-test.sh 2>&1 | tee test.log && exit
+          text=$(tail -n 45 test.log)
+          text="${text//'%'/%25}"
+          echo "::error::${text//$'\n'/%0A}"
+          exit 1
       - name: The Docker image works
         run: shellcheck packaging/docker/*.sh && bash packaging/docker/test.sh teamsay-server
       - uses: actions/upload-artifact@v4

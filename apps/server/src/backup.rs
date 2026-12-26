@@ -6,7 +6,7 @@ use std::io::{ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, ensure};
-use rusqlite::{Connection, OpenFlags, params};
+use rusqlite::{Connection, ErrorCode, OpenFlags, params};
 use teamsay_transport::identity::{CERT_FILE, KEY_FILE};
 
 use crate::store::Store;
@@ -103,13 +103,18 @@ fn unpack(path: &Path) -> anyhow::Result<Vec<(&'static str, Vec<u8>)>> {
 }
 
 /// Leaving the WAL mode needs the database for oneself, so it fails beside a running server.
+/// A ruined database is no obstacle: it is what backups are for.
 fn ensure_stopped(database: &Path) -> anyhow::Result<()> {
     let db = Connection::open(database)?;
     let mode: Result<String, _> = db.query_row("PRAGMA journal_mode = DELETE", [], |r| r.get(0));
-    ensure!(
-        mode.is_ok_and(|m| m == "delete"),
-        "the server is running: stop it first"
-    );
+    let stopped = match mode {
+        Ok(mode) => mode == "delete",
+        Err(e) => matches!(
+            e.sqlite_error_code(),
+            Some(ErrorCode::NotADatabase | ErrorCode::DatabaseCorrupt)
+        ),
+    };
+    ensure!(stopped, "the server is running: stop it first");
     Ok(())
 }
 
@@ -212,6 +217,10 @@ mod tests {
         assert_eq!(name(&a).as_deref(), Some("Ours"));
         assert_eq!(name(&old).as_deref(), Some("Later"));
         assert_eq!(identity(&old), print);
+
+        fs::write(b.join(DATABASE), "ruined, and not a database any more").unwrap();
+        restore(&b, &backup, true).unwrap();
+        assert_eq!(name(&b).as_deref(), Some("Ours"));
         fs::remove_dir_all(&root).unwrap();
     }
 }

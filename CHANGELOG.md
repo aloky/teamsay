@@ -13,6 +13,7 @@ The server updates with one click too. This version works with servers from 0.2.
 ### Improved
 
 - The server also stops cleanly when a container is stopped with SIGTERM.
+- `teamsay-server restore --replace` also works when the database that is there is ruined.
 
 ## 0.5.0 - 2026-12-26
 

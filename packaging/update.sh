@@ -69,6 +69,7 @@ main() {
     (cd "$tmp" && grep " $file\$" sums | sha256sum --check --status) ||
         give_up "the download is damaged"
     tar -xzf "$tmp/$file" -C "$tmp/new" --no-same-owner
+    chmod 755 "$tmp/new"
 
     local old new
     old=$(version_of "$BIN")
