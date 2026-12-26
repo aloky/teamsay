@@ -2,6 +2,14 @@
 
 What is new in every version, for the people who use it. The text of a version is also the text of its [release](https://github.com/aloky/teamsay/releases).
 
+## 0.9.1 - 2026-12-26
+
+Softer edges. This version works with servers from 0.2.0 on.
+
+### Improved
+
+- **Round corners while you scroll.** Rooms, chat, menus and the first screen are no longer cut off straight where they go on beyond the edge: the corners there are round, like those of the cards.
+
 ## 0.9.0 - 2026-12-26
 
 Voices that hold together on a bad network, and a new look. This version works with servers from 0.2.0 on.
