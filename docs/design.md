@@ -45,7 +45,7 @@ people) shrink a little and get lighter instead. Every control reacts to the pre
 ## People
 
 A character made of the logo: a coloured body, a black front, two eyes. Colour, the shape
-of the body, that of the front (twenty each) and the eyes (ten kinds), in any mix, come from the server's permanent number of the user, so they survive a change of
+of the body, that of the front (twenty each) and the eyes (eight kinds), in any mix, come from the server's permanent number of the user, so they survive a change of
 nickname, or from the number of a random one the user has chosen. They are chosen in
 a row: the middle one is big, its neighbours smaller, the edges fade; it is swiped, clicked,
 turned with the wheel or the arrow keys, and a button sends it spinning. When it changes, the old one

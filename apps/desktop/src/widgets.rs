@@ -565,7 +565,7 @@ impl Wave {
     }
 }
 
-const EYES: u32 = 10;
+const EYES: u32 = 8;
 
 /// The kind of eyes; it has nothing to do with the shapes.
 fn eyes_of(face: u32) -> u32 {
@@ -623,32 +623,17 @@ fn eyes(p: &egui::Painter, at: egui::Pos2, d: f32, look: Option<u32>) {
                 white(x * 1.05, 0.0, r);
                 pupil(x * 1.05, 0.0, r * 0.45);
             }
-            // A single one.
-            Some(5) => {
-                if side < 0.0 {
-                    white(0.0, 0.0, 0.125);
-                    pupil(0.02, 0.01, 0.062);
-                    white(0.045, -0.02, 0.02);
-                }
-            }
             // Sparks.
-            Some(6) => {
+            Some(5) => {
                 line(&[vec2(x, -0.065), vec2(x, 0.065)], 0.045);
                 line(&[vec2(x - 0.05, 0.0), vec2(x + 0.05, 0.0)], 0.045);
             }
             // Brave: leaning towards each other.
-            Some(7) => line(&[vec2(x * 1.35, -0.045), vec2(x * 0.75, 0.035)], 0.07),
+            Some(6) => line(&[vec2(x * 1.35, -0.045), vec2(x * 0.75, 0.035)], 0.07),
             // Wide awake: tall, with a spark.
-            Some(8) => {
+            _ => {
                 line(&[vec2(x, -0.045), vec2(x, 0.045)], 0.115);
                 pupil(x, 0.025, 0.04);
-            }
-            // Three small ones.
-            _ => {
-                white(x * 1.05, 0.03, 0.045);
-                if side < 0.0 {
-                    white(0.0, -0.065, 0.045);
-                }
             }
         }
     }

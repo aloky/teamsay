@@ -19,7 +19,7 @@ Another face, no echo, less to press. This version works with servers from 0.2.0
 - **An easier start.** The first screen asks for the invite link, a nickname and an avatar. Later only the link is left.
 - **A tidy server menu.** Channels, passwords, roles, bans and the audit log are together under "Manage the server".
 - **Roles in one step.** Choose what a role is: member, moderator or administrator. The single permissions are there for those who want them.
-- **Many more avatars.** Ten new shapes, among them a heart, a star, a rabbit and a cloud, and the dark middle has a shape of its own now, with ten kinds of eyes: 4000 characters instead of 10, in all colours. Your usual avatar may look different after the update.
+- **Many more avatars.** Ten new shapes, among them a heart, a star, a rabbit and a cloud, and the dark middle has a shape of its own now, with eight kinds of eyes: 3200 characters instead of 10, in all colours. Your usual avatar may look different after the update.
 - A new avatar jumps out in place of the old one.
 - **Notices tell more and look better.** Each one shows who it is about, what happened and where: for example who came to you from which channel. They slide in, make room for each other and slide out. Errors stay longer.
 - **Voices are visible.** The outline of an avatar turns orange while its owner talks. It flows, and grows and shrinks with the voice.
