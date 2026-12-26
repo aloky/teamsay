@@ -199,7 +199,7 @@ impl App {
             "Серверы узнают вас по секретному ключу на этом компьютере. Перенесите его на другой, чтобы остаться собой и сохранить роль.",
         )));
         ui.add_space(6.0);
-        let copy = tr("Copy my key", "Скопировать мой ключ");
+        let copy = tr("Copy my key…", "Скопировать мой ключ…");
         if menu_row(ui, icon::KEY, copy, false).clicked() {
             act.push(Action::CopyKey);
         }
@@ -212,19 +212,43 @@ impl App {
         }
     }
 
-    pub(super) fn copy_key(&mut self) {
-        match self.load_identity().key.to_code() {
-            Ok(code) => {
-                self.clipboard = Some(code);
-                self.done(
-                    tr(
-                        "Key copied. Keep it secret: whoever has it can act as you",
-                        "Ключ скопирован. Никому его не показывайте: с ним можно войти от вашего имени",
-                    )
-                    .into(),
-                );
+    /// What the key is worth is said before it is copied, not after.
+    pub(super) fn copy_key_dialog(&mut self, ui: &Ui) {
+        if !self.copying_key {
+            return;
+        }
+        let heading = tr("Copy the key?", "Скопировать ключ?");
+        let yes = (tr("Copy", "Скопировать"), true);
+        let ((), chosen) = question(ui, "copy-key", heading, yes, |ui| {
+            ui.label(secondary(tr(
+                "Whoever has this key can act as you on every server, with your role. It is only for your own computers: never send it to anybody, whoever asks.",
+                "С этим ключом можно войти от вашего имени на любой сервер и с вашей ролью. Он только для ваших компьютеров: никому его не отправляйте, кто бы ни просил.",
+            )));
+        });
+        match chosen {
+            Some(Answer::Yes) => {
+                self.copying_key = false;
+                self.copy_key();
             }
-            Err(e) => self.error(e.to_string()),
+            Some(Answer::No) => self.copying_key = false,
+            None => {}
+        }
+    }
+
+    fn copy_key(&mut self) {
+        let copied = self.load_identity().key.to_code();
+        match copied
+            .map_err(|e| e.to_string())
+            .and_then(crate::identity::copy)
+        {
+            Ok(()) => self.done(
+                tr(
+                    "Key copied. In a minute it is gone from the clipboard",
+                    "Ключ скопирован. Через минуту он исчезнет из буфера обмена",
+                )
+                .into(),
+            ),
+            Err(e) => self.error(e),
         }
     }
 

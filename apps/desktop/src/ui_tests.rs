@@ -1149,7 +1149,12 @@ fn a_key_from_another_computer_replaces_this_one() {
     let mut s = Screen::online(&server, "Tester");
     s.own();
     s.click("My key…");
-    s.click("Copy my key");
+    s.click("Copy my key…");
+    // Only after it has said what the key is worth.
+    s.wait("Copy the key?");
+    s.click("Copy");
+    s.wait("Key copied. In a minute it is gone from the clipboard");
+    s.settle();
     let mine = s.app.identity.as_ref().unwrap().key.public_key();
     s.own();
     s.click("My key…");

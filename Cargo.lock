@@ -3357,6 +3357,7 @@ name = "teamsay-desktop"
 version = "0.8.0"
 dependencies = [
  "anyhow",
+ "arboard",
  "egui",
  "egui-winit",
  "keyring",

@@ -487,6 +487,8 @@ pub struct App {
     list_window: Option<ListWindow>,
     invite: Option<InviteDialog>,
     key_dialog: Option<KeyDialog>,
+    /// The question before the key is copied is open.
+    copying_key: bool,
     /// To be copied with the next frame.
     clipboard: Option<String>,
     update: Update,
@@ -561,6 +563,7 @@ impl App {
             list_window: None,
             invite: None,
             key_dialog: None,
+            copying_key: false,
             clipboard: None,
             update: Update::None,
             questions: 0,
@@ -1390,7 +1393,7 @@ impl App {
                     self.save_config();
                 }
                 Action::CopyInvite => self.copy_invite(),
-                Action::CopyKey => self.copy_key(),
+                Action::CopyKey => self.copying_key = true,
                 Action::EnterKey => self.key_dialog = Some(KeyDialog::default()),
                 Action::InstallUpdate => self.install_update(),
                 Action::UpdateServer => self.update_server(),

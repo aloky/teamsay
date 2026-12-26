@@ -30,6 +30,8 @@ teamsay-session = { path = "../../crates/session" }
 # Runtime for the network task (one worker) and the single-instance pipe.
 tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util"] }
 anyhow = "1"
+# The copied key stays out of the clipboard history; already in the tree through egui-winit.
+arboard = { version = "3.7", default-features = false }
 keyring = { version = "3.6.3", features = ["windows-native", "apple-native"] }
 
 [build-dependencies]

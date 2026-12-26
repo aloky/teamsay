@@ -3010,15 +3010,15 @@ uk Сервери впізнають вас за секретним ключем
 kk Серверлер сізді осы компьютердегі құпия кілт арқылы таниды. Басқа компьютерде де рөліңізбен сол адам болып қалу үшін оны көшіріңіз.
 ky Серверлер сизди ушул компьютердеги жашыруун ачкыч менен тааныйт. Башка компьютерде да ролуңуз менен ошол эле адам болуп калуу үчүн аны көчүрүңүз.
 
-= Copy my key
-de Meinen Schlüssel kopieren
-es Copiar mi clave
-fr Copier ma clé
-pt Copiar minha chave
-tr Anahtarımı kopyala
-uk Скопіювати мій ключ
-kk Кілтімді көшіру
-ky Ачкычымды көчүрүү
+= Copy my key…
+de Meinen Schlüssel kopieren…
+es Copiar mi clave…
+fr Copier ma clé…
+pt Copiar minha chave…
+tr Anahtarımı kopyala…
+uk Скопіювати мій ключ…
+kk Кілтімді көшіру…
+ky Ачкычымды көчүрүү…
 
 = Use a key from another computer…
 de Schlüssel eines anderen Computers verwenden…
@@ -3030,15 +3030,45 @@ uk Ввести ключ з іншого комп’ютера…
 kk Басқа компьютердің кілтін енгізу…
 ky Башка компьютердин ачкычын киргизүү…
 
-= Key copied. Keep it secret: whoever has it can act as you
-de Schlüssel kopiert. Halte ihn geheim: Wer ihn hat, kann als du auftreten
-es Clave copiada. Mantenla en secreto: quien la tenga puede actuar como tú
-fr Clé copiée. Gardez-la secrète : qui la possède peut agir à votre place
-pt Chave copiada. Mantenha-a em segredo: quem a tiver pode agir como você
-tr Anahtar kopyalandı. Gizli tutun: ona sahip olan sizin yerinize geçebilir
-uk Ключ скопійовано. Нікому його не показуйте: з ним можна увійти від вашого імені
-kk Кілт көшірілді. Оны ешкімге көрсетпеңіз: онымен сіздің атыңыздан кіруге болады
-ky Ачкыч көчүрүлдү. Аны эч кимге көрсөтпөңүз: аны менен сиздин атыңыздан кирүүгө болот
+= Copy
+de Kopieren
+es Copiar
+fr Copier
+pt Copiar
+tr Kopyala
+uk Скопіювати
+kk Көшіру
+ky Көчүрүү
+
+= Copy the key?
+de Schlüssel kopieren?
+es ¿Copiar la clave?
+fr Copier la clé ?
+pt Copiar a chave?
+tr Anahtar kopyalansın mı?
+uk Скопіювати ключ?
+kk Кілт көшірілсін бе?
+ky Ачкыч көчүрүлсүнбү?
+
+= Whoever has this key can act as you on every server, with your role. It is only for your own computers: never send it to anybody, whoever asks.
+de Wer diesen Schlüssel hat, kann auf jedem Server als du auftreten, mit deiner Rolle. Er ist nur für deine eigenen Computer: Schicke ihn niemandem, egal wer fragt.
+es Quien tenga esta clave puede actuar como tú en cualquier servidor, con tu rol. Es solo para tus propios ordenadores: no la envíes a nadie, lo pida quien lo pida.
+fr Qui possède cette clé peut agir à votre place sur tous les serveurs, avec votre rôle. Elle est réservée à vos propres ordinateurs : ne l’envoyez à personne, qui que ce soit qui la demande.
+pt Quem tiver esta chave pode agir como você em qualquer servidor, com o seu papel. Ela é só para os seus computadores: não a envie a ninguém, seja quem for que peça.
+tr Bu anahtara sahip olan, her sunucuda rolünüzle sizin yerinize geçebilir. Yalnızca kendi bilgisayarlarınız içindir: kim isterse istesin, kimseye göndermeyin.
+uk З цим ключем можна увійти від вашого імені на будь-який сервер і з вашою роллю. Він лише для ваших комп’ютерів: нікому його не надсилайте, хто б не просив.
+kk Бұл кілтпен кез келген серверге сіздің атыңыздан, рөліңізбен кіруге болады. Ол тек өз компьютерлеріңізге арналған: кім сұраса да, ешкімге жібермеңіз.
+ky Бул ачкыч менен каалаган серверге сиздин атыңыздан, ролуңуз менен кирүүгө болот. Ал өз компьютерлериңиз үчүн гана: ким сураса да, эч кимге жөнөтпөңүз.
+
+= Key copied. In a minute it is gone from the clipboard
+de Schlüssel kopiert. In einer Minute ist er aus der Zwischenablage verschwunden
+es Clave copiada. En un minuto desaparecerá del portapapeles
+fr Clé copiée. Dans une minute, elle disparaîtra du presse-papiers
+pt Chave copiada. Em um minuto ela sairá da área de transferência
+tr Anahtar kopyalandı. Bir dakika sonra panodan silinecek
+uk Ключ скопійовано. За хвилину він зникне з буфера обміну
+kk Кілт көшірілді. Бір минуттан кейін ол алмасу буферінен жойылады
+ky Ачкыч көчүрүлдү. Бир мүнөттөн кийин ал алмашуу буферинен өчөт
 
 = Key from another computer
 de Schlüssel eines anderen Computers

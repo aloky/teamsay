@@ -36,5 +36,8 @@ test "$(grep -c 'opened by a link' link.err)" = 2
 test "$(pgrep -x teamsay | wc -l)" -eq 1
 pkill -x teamsay
 
+echo "== a copied key leaves the clipboard"
+cargo test --locked -p teamsay-desktop -- --ignored a_copied_key
+
 echo "== an update replaces it"
 TEAMSAY_DMG="$PWD/dist/TeamSay-macos.dmg" cargo test --locked -p teamsay-desktop -- --ignored the_app_is_replaced

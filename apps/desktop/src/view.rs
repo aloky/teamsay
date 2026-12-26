@@ -57,6 +57,7 @@ impl App {
         self.admin_dialog(ui);
         self.invite_dialog(ui);
         self.key_dialog(ui);
+        self.copy_key_dialog(ui);
         self.run_actions();
         if let Some(text) = self.clipboard.take() {
             ui.ctx().copy_text(text);
@@ -861,6 +862,7 @@ impl App {
             && self.cert_changed.is_none()
             && self.invite.is_none()
             && self.key_dialog.is_none()
+            && !self.copying_key
     }
 
     fn sheet(&mut self, ui: &Ui, act: &mut Vec<Action>) {
