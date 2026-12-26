@@ -169,7 +169,7 @@ footer a{color:var(--dim);text-decoration:none}
 .us .app img{width:38px;height:38px}
 .us>*{background:#3a1c08}
 .level{display:inline-block;vertical-align:middle;height:34px;width:calc((100% - 125px)*var(--n,1));min-width:9px;margin-right:16px;border-radius:10px;background:#55555b}
-.us .level{--n:.011;background:#ff6a00}
+.us .level{--n:.013;background:#ff6a00}
 .ts .level{--n:.209}
 .us td b{color:var(--accent2)}
 .bench p{color:var(--dim);margin:0 0 10px;padding-inline:16px;max-width:none}

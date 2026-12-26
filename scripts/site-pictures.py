@@ -39,6 +39,16 @@ h1{{font-size:76px;margin:70px 0 0;text-align:left;width:540px}}
 """
 
 
+CHART = """<meta charset="utf-8"><link rel="stylesheet" href="{root}/site/style.css"><style>
+body{{width:1000px;background:none}}.bench{{width:1000px;max-width:none;padding:48px 40px 34px}}
+h2{{font-size:42px;text-align:center;margin:0 0 14px}}.sub{{text-align:center;margin:0 auto 34px!important;font-size:18px}}
+.foot{{display:flex;justify-content:space-between;margin:0!important}}
+</style><div class="bench"><h2>Leaves the memory to your game</h2>
+<p class="sub">Memory in use on Windows, connected, nobody talking. Less is better.</p>
+{table}<p class="foot"><span><strong>Preliminary:</strong> a few short measurements on one computer</span><span>December 2026</span></p></div>
+"""
+
+
 def rounded(path):
     """The window has round corners, the drawn picture has not."""
     big = Image.new("L", (SIZE[0] * 4, SIZE[1] * 4), 0)
@@ -76,6 +86,20 @@ def main():
             row.paste(screen, (i * (SIZE[0] + gap), 0))
         size = (1500, 1500 * SIZE[1] // width)
         save(row.resize(size, Image.Resampling.LANCZOS), "app")
+
+        site = (ROOT / "site" / "index.html").read_text(encoding="utf-8")
+        table = site[site.index("<table>") : site.index("</table>")] + "</table>"
+        table = table.replace('src="assets/', f'src="{ROOT.as_uri()}/site/assets/')
+        page = folder / "chart.html"
+        page.write_text(CHART.format(root=ROOT.as_uri(), table=table), encoding="utf-8")
+        shot = folder / "memory.png"
+        options = ["--headless=new", "--disable-gpu", "--hide-scrollbars", "--window-size=1000,900"]
+        options += ["--force-device-scale-factor=2", "--default-background-color=00000000"]
+        options += ["--allow-file-access-from-files", f"--user-data-dir={folder / 'chrome'}"]
+        command = [chrome, *options, f"--screenshot={shot}", page.as_uri()]
+        subprocess.run(command, check=True, timeout=60, capture_output=True)
+        chart = Image.open(shot).convert("RGBA")
+        chart.crop(chart.getbbox()).save(ASSETS / "memory.png", optimize=True)
 
         page = folder / "preview.html"
         page.write_text(PREVIEW.format(root=ROOT.as_uri()), encoding="utf-8")

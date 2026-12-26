@@ -32,7 +32,7 @@
 - **Push-to-talk in the background.** It works while a game is open. Or let the microphone open by voice.
 - **Noise suppression** on your own computer, against fans, hiss and keyboards, and **echo cancellation** for those with speakers.
 - **Everyone equally loud** by itself, a volume for each person, a microphone check, and an overlay with those who talk over the game (Windows, borderless window).
-- **Little memory.** 3 to 6 MB on Windows, 1.5 MB in the tray while you stay connected. See the [comparison](#memory-compared). One 12 MB file, no installer.
+- **Little memory.** 4 to 5 MB on Windows, also while you talk, and 2 MB in the tray while you stay connected. See the [comparison](#memory-compared). One 13 MB file, no installer.
 - **Updates with one click** on Windows. Once a day the app asks GitHub for a new version; a setting turns it off.
 - **Reconnects by itself** and returns to the same channel.
 - **Roles and moderation.** Make your own roles, choose what they allow and which channels they enter; server mute, kick, timed bans, audit log.
@@ -41,10 +41,10 @@
 
 ## Memory, compared
 
-![Memory in use on Windows, connected, nobody talking: TeamSay 0.2.0 3.4 MB, TeamSpeak 3.6.2 66 MB, Discord 1.0.9275 316 MB. On disk: 11, 237 and 484 MB](site/assets/memory.png)
+![Memory in use on Windows, connected, nobody talking: TeamSay 0.10.0 4.1 MB, TeamSpeak 3.6.2 66 MB, Discord 1.0.9275 316 MB. On disk: 13, 237 and 484 MB](site/assets/memory.png)
 
-**These numbers are preliminary**: a few short measurements on one computer, not yet during a
-conversation. Discord also does much more than voice. You can check them yourself in a minute with
+**These numbers are preliminary**: a few short measurements on one computer. In a conversation TeamSay
+takes 4.8 MB; the others have not been measured in one yet. Discord also does much more than voice. You can check them yourself in a minute with
 [a small script](scripts/measure.ps1). The method and the caveats: [docs/BENCHMARK.md](docs/BENCHMARK.md).
 
 ## Download
