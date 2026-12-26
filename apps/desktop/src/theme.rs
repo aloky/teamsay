@@ -95,7 +95,7 @@ pub mod size {
     pub const FIELD_RADIUS: u8 = 12;
     pub const SHEET_RADIUS: u8 = 24;
     pub const ROW_HEIGHT: f32 = 40.0;
-    pub const BUTTON_HEIGHT: f32 = 48.0;
+    pub const BUTTON_HEIGHT: f32 = 44.0;
 }
 
 const REGULAR: &str = "inter";

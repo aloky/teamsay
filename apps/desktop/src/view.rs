@@ -943,15 +943,15 @@ impl App {
                     group(ui, |ui| {
                         for u in o.users.values().filter(|u| u.channel == *id) {
                             widgets::divide(ui);
-                            let r = row(ui, 48.0, |ui| {
-                                avatar(ui, u.id, 28.0, self.mood(o, u));
+                            let r = row(ui, 40.0, |ui| {
+                                avatar(ui, u.id, 24.0, self.mood(o, u));
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                     ui.add_space(6.0);
                                     if let Some((glyph, color)) = role_icon(&o.roles, u.role) {
                                         ui.label(widgets::glyph(glyph, 16.0, color));
                                     }
                                     ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                                        let name = RichText::new(&u.nickname).font(regular(15.0));
+                                        let name = RichText::new(&u.nickname).font(regular(14.0));
                                         ui.add(egui::Label::new(name).truncate());
                                     });
                                 });
@@ -987,12 +987,15 @@ impl App {
             }
             (Sheet::User(id), Some(o)) => match o.users.get(id) {
                 Some(u) => {
-                    let head = Head::person(u.id, self.mood(o, u), &u.nickname).middle();
-                    let head = if u.id == o.me {
-                        head.note(tr("This is you", "Это вы"))
-                    } else {
-                        head
-                    };
+                    let mut about = format!(
+                        "{} · {}",
+                        role_name(&o.roles, u.role),
+                        o.channel_name(u.channel)
+                    );
+                    if u.id == o.me {
+                        about = format!("{} · {about}", tr("This is you", "Это вы"));
+                    }
+                    let head = Head::person(u.id, self.mood(o, u), &u.nickname).note(about);
                     sheet(ui, "user", &head, |ui| self.user_menu(ui, o, u, act)).1
                 }
                 None => true,
@@ -1056,8 +1059,6 @@ impl App {
                     }));
                 }
             }
-        });
-        group(ui, |ui| {
             let leave = tr("Disconnect from the server", "Отключиться от сервера");
             if menu_row(ui, icon::SIGN_OUT, leave, false).clicked() {
                 act.push(Action::Disconnect);
@@ -1161,8 +1162,6 @@ impl App {
             if menu_row(ui, icon::KEY, tr("My key…", "Мой ключ…"), false).clicked() {
                 act.push(Action::Open(Sheet::Key));
             }
-        });
-        group(ui, |ui| {
             let quit = tr("Quit TeamSay", "Закрыть TeamSay");
             if menu_row(ui, icon::POWER, quit, false).clicked() {
                 act.push(Action::Quit);
@@ -1216,14 +1215,8 @@ impl App {
 
     fn user_menu(&self, ui: &mut Ui, o: &Online, u: &User, act: &mut Vec<Action>) {
         ui.spacing_mut().item_spacing.y = 0.0;
-        let (glyph, color) = role_sign(&o.roles, u.role);
-        let place = o.channels.iter().find(|c| c.id == u.channel);
-        let place = place.map_or(icon::SPEAKER_HIGH, |c| channel_icon(c.settings.icon));
-        let mut facts = vec![
-            (glyph, role_name(&o.roles, u.role), color),
-            (place, o.channel_name(u.channel), c::GREY),
-        ];
-        // The same texts follow others in a line elsewhere.
+        let mut facts = Vec::new();
+        // Without the dot they begin with.
         let alone = |text: &'static str| text.trim_start_matches(" · ");
         if u.server_muted {
             let text = tr(" · muted by a moderator", " · заглушён модератором");
@@ -1236,8 +1229,10 @@ impl App {
             let text = tr(" · sound off", " · звук выключен");
             facts.push((icon::SPEAKER_SLASH, alone(text), c::RED));
         }
-        widgets::chips(ui, &facts);
-        ui.add_space(8.0);
+        if !facts.is_empty() {
+            widgets::chips(ui, &facts);
+            ui.add_space(2.0);
+        }
         group(ui, |ui| {
             if u.id == o.me {
                 if page_row(ui, icon::PENCIL_SIMPLE, profile_heading(), "").clicked() {

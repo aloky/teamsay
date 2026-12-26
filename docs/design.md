@@ -21,7 +21,7 @@ with the logo and the site. English, one word: **TeamSay**.
   from the server" leaves the one, "Quit TeamSay" the other; no button just says "Quit".
 - **Sheets**: menu, channel, person, settings, questions. A card that floats above the edge of
   the window, with a light in the colour of its emblem. The emblem and the heading stand at the
-  left; a person and a question are big and in the middle. Below, lines are gathered in raised
+  left; a question is bigger and in the middle. Below, lines are gathered in raised
   groups: a coloured sign, the text, how it is now, and an arrow if it leads to something else.
   The main action is an orange button, what does harm is a group of its own at the end. Sheets slide up from the bottom and
   close with the cross, a swipe down, a click outside or Esc. The buttons that answer a
@@ -109,8 +109,8 @@ Inter (SIL OFL): SemiBold for names, headings and buttons, Regular for the rest.
 17–22, names and buttons 13–15, text 14, secondary 12–13.
 
 Window 360×640, at least 300×440. Margin 12, below the lowest thing 18; cards 18, rows 14, fields 12, sheets 24 px radius,
-8 px from the window. Lines of a group 50 px high, their signs 32 px.
-Wide buttons 48 px high, the microphone 64 px wide. Scrolled content fades out at the edges.
+8 px from the window. Lines of a group 40 px high, their signs 26 px.
+Wide buttons 44 px high, the microphone 64 px wide. Scrolled content fades out at the edges.
 
 ## Icons
 

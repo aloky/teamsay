@@ -292,7 +292,7 @@ fn an_owner_moderates_from_the_window() {
     let guest = server.link("Guest", &guest_key).unwrap();
     s.wait("Guest");
     s.click("Guest");
-    s.wait("Member");
+    s.wait("Member · Lobby");
     assert!(!s.shows("Mute for everyone"));
     s.key(Key::Escape);
     s.settle();
@@ -366,7 +366,7 @@ fn an_owner_moderates_from_the_window() {
     s.hears("Guest: new role, Owner");
     // The new owner is out of reach.
     s.click("Guest");
-    s.wait("Owner");
+    s.wait("Owner · Lobby");
     assert!(!s.shows("Kick") && !s.shows("Mute for everyone"));
     drop(guest);
 }
