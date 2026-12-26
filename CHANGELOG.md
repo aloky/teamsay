@@ -2,6 +2,20 @@
 
 What is new in every version, for the people who use it. The text of a version is also the text of its [release](https://github.com/aloky/teamsay/releases).
 
+## 0.8.1 - 2026-12-26
+
+Sound that starts on a Mac and comes back by itself. This version works with servers from 0.2.0 on.
+
+### Improved
+
+- **Sound comes back by itself.** When a headset is switched off, unplugged or changes the way it works, TeamSay starts the sound again as soon as it can, on Windows and on the Mac. Before, you stayed connected but nobody heard you, without a word about it. If it does not work, TeamSay says so once and keeps trying.
+- On a Mac, TeamSay no longer changes the sample rate of your speakers or headphones for all other programs.
+
+### Fixed
+
+- **"Audio did not start: Sample rate update timed out" on a Mac.** The sound did not start with speakers and headphones that do not switch to 48 kHz, as Bluetooth headsets with their microphone on.
+- The microphone check says when its device was disconnected, instead of going silent.
+
 ## 0.8.0 - 2026-12-26
 
 Another face, no echo, less to press. This version works with servers from 0.2.0 on.
