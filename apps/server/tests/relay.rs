@@ -89,7 +89,8 @@ impl Client {
         self.write(ClientMsg::Request { id, request }).await;
         let mut before = Vec::new();
         loop {
-            match self.message().await.expect("no reply") {
+            // Not a silence to notice: a password takes a slow computer a while.
+            match self.within(10_000).await.expect("no reply") {
                 ServerMsg::Reply { id: got, result } if got == id => return (before, result),
                 m => before.push(m),
             }
@@ -117,9 +118,13 @@ impl Client {
 
     /// Next control message, or `None` after 300 ms of silence.
     async fn message(&mut self) -> Option<ServerMsg> {
+        self.within(300).await
+    }
+
+    async fn within(&mut self, ms: u64) -> Option<ServerMsg> {
         let mut body = Vec::new();
         let got = tokio::time::timeout(
-            Duration::from_millis(300),
+            Duration::from_millis(ms),
             read_frame(&mut self.recv, &mut body),
         )
         .await
