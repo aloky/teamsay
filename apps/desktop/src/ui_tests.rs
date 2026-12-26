@@ -1262,6 +1262,11 @@ fn a_new_version_is_offered() {
 impl Screen {
     /// Writes what is on the screen to `name`.ppm in the folder `TEAMSAY_PICTURES`.
     fn picture(&mut self, name: &str) {
+        self.scrolled(name, 0.0);
+    }
+
+    /// After turning the wheel `down` points.
+    fn scrolled(&mut self, name: &str, down: f32) {
         use crate::raster::{Painter, Target, pack};
         const SCALE: f32 = 2.0;
         let (w, h) = (720, 1280);
@@ -1277,6 +1282,20 @@ impl Screen {
             let input = RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(360.0, 640.0))),
                 time: Some(f64::from(i) * 0.1),
+                events: if i == 10 && down > 0.0 {
+                    vec![
+                        Input::PointerMoved(Pos2::new(180.0, 400.0)),
+                        Input::MouseWheel {
+                            unit: egui::MouseWheelUnit::Point,
+                            delta: vec2(0.0, -down),
+                            phase: egui::TouchPhase::Move,
+                            source: egui::MouseWheelSource::Unknown,
+                            modifiers: Modifiers::NONE,
+                        },
+                    ]
+                } else {
+                    vec![]
+                },
                 ..RawInput::default()
             };
             let app = &mut self.app;
@@ -1475,17 +1494,22 @@ fn crowded() -> Store {
     store
 }
 
-/// Not a test: pictures of many rooms behind the voice buttons.
+/// Not a test: pictures of many rooms above the voice buttons.
 #[test]
 #[ignore = "writes pictures to the folder TEAMSAY_PICTURES"]
 fn pictures_of_the_rooms() {
     let server = Server::start(crowded());
     let mut s = Screen::online(&server, "Tester");
     s.picture("30-rooms");
+    s.scrolled("31-rooms-scrolled", 100.0);
+    s.app
+        .actions
+        .push(Action::OpenSettings(SettingsPage::Voice));
+    s.scrolled("32-sheet-scrolled", 60.0);
 }
 
 #[test]
-fn rooms_behind_the_voice_buttons_are_reached_by_scrolling_only() {
+fn rooms_below_the_edge_are_reached_by_scrolling() {
     let server = Server::start(crowded());
     let mut s = Screen::online(&server, "Tester");
     s.settle();
@@ -1493,7 +1517,7 @@ fn rooms_behind_the_voice_buttons_are_reached_by_scrolling_only() {
         let found = s.texts.iter().find(|(t, _)| t == name);
         found.map(|(_, rect)| rect.center())
     };
-    // Where nothing of a room is to be seen a click does nothing.
+    // Next to the voice buttons there is no room to press.
     s.press_at(Pos2::new(40.0, 600.0), PointerButton::Primary);
     s.settle();
     assert_eq!(s.app.online().unwrap().my_channel(), 1);

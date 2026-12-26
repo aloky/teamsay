@@ -1676,13 +1676,14 @@ fn sheet_with<R>(
             );
             let cross = head.show(ui);
             ui.add_space(6.0);
-            let r = ScrollArea::vertical()
+            let area = ScrollArea::vertical()
                 .max_height(tallest)
                 // The area offers the height it had before; the content decides instead.
                 .min_scrolled_height(tallest)
                 .auto_shrink([false, true])
-                .show(ui, add)
-                .inner;
+                .show(ui, add);
+            round_ends(ui, &area, c::SECTION);
+            let r = area.inner;
             let answer = foot(ui);
             if foot_height > 0.0 {
                 ui.add_space(4.0);
@@ -2006,16 +2007,41 @@ pub fn enter_pressed(ui: &Ui) -> bool {
     ui.input(|i| i.key_pressed(Key::Enter))
 }
 
-/// What is drawn below `rect` so far is seen as through frosted glass: not at all at its upper
-/// edge and fully from `full` down, where it also fades into the background.
-pub fn frost(p: &egui::Painter, rect: Rect, full: f32) {
-    p.add(egui::Shape::Callback(egui::PaintCallback {
-        rect,
-        callback: std::sync::Arc::new(crate::raster::Frost {
-            ramp: (full - rect.top()) / rect.height(),
-            tint: c::BG,
-        }),
-    }));
+/// Rounds the corners of a scrolled area where its content goes on beyond the edge, like those of
+/// a card. `behind`: the colour around it.
+pub fn round_ends<R>(ui: &Ui, area: &egui::scroll_area::ScrollAreaOutput<R>, behind: Color32) {
+    const STEPS: u32 = 12;
+    let r = f32::from(size::CARD_RADIUS);
+    let rect = area.inner_rect;
+    let offset = area.state.clamped_offset().y;
+    let above = offset > 0.5;
+    let below = offset + rect.height() < area.content_size.y - 0.5;
+    let soft = 0.5 / ui.pixels_per_point();
+    let mut mesh = egui::Mesh::default();
+    for (cut, y, down) in [(above, rect.top(), 1.0), (below, rect.bottom(), -1.0)] {
+        if !cut {
+            continue;
+        }
+        for (x, right) in [(rect.left(), 1.0), (rect.right(), -1.0)] {
+            let corner = mesh.vertices.len() as u32;
+            // A little further out, so that nothing shines through at the edge.
+            mesh.colored_vertex(egui::pos2(x - right, y - down), behind);
+            let middle = egui::pos2(x + right * r, y + down * r);
+            for i in 0..=STEPS {
+                let a = std::f32::consts::FRAC_PI_2 * i as f32 / STEPS as f32;
+                let out = vec2(-right * a.cos(), -down * a.sin());
+                mesh.colored_vertex(middle + out * (r + soft), behind);
+                mesh.colored_vertex(middle + out * (r - soft), Color32::TRANSPARENT);
+                if i > 0 {
+                    let now = corner + 1 + 2 * i;
+                    mesh.add_triangle(corner, now - 2, now);
+                    mesh.add_triangle(now - 2, now - 1, now + 1);
+                    mesh.add_triangle(now - 2, now + 1, now);
+                }
+            }
+        }
+    }
+    ui.painter().add(mesh);
 }
 
 /// The logo's mark, at the exact size of its pixels.
