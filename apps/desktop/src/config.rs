@@ -122,6 +122,8 @@ pub struct Config {
     pub deafened: bool,
     /// Closing the window keeps TeamSay running in the tray.
     pub close_to_tray: bool,
+    /// The user has said which of the two they want.
+    pub close_asked: bool,
     /// Minimizing closes the window (and frees its memory), leaving the tray icon.
     pub minimize_to_tray: bool,
     pub overlay: OverlayMode,
@@ -146,7 +148,8 @@ impl Default for Config {
             muted: false,
             deafened: false,
             close_to_tray: true,
-            minimize_to_tray: true,
+            close_asked: false,
+            minimize_to_tray: false,
             overlay: OverlayMode::default(),
             overlay_corner: Corner::default(),
             updates: true,
@@ -236,7 +239,9 @@ impl Config {
                 (None, "muted") => c.muted = v == "true",
                 (None, "deafened") => c.deafened = v == "true",
                 (None, "close_to_tray") => c.close_to_tray = v == "true",
-                (None, "minimize_to_tray") => c.minimize_to_tray = v == "true",
+                (None, "close_asked") => c.close_asked = v == "true",
+                // Before 0.7.1 this was `minimize_to_tray`, on for everybody.
+                (None, "minimize_hides") => c.minimize_to_tray = v == "true",
                 (None, "overlay") => {
                     let found = OverlayMode::ALL.into_iter().find(|m| m.code() == v);
                     c.overlay = found.unwrap_or_default();
@@ -257,7 +262,7 @@ impl Config {
         let clean = |s: &str| s.replace(['\r', '\n'], " ");
         let mut out = format!(
             "language={}\nnickname={}\ninput={}\noutput={}\nptt={}\nmuted={}\ndeafened={}\n\
-             close_to_tray={}\nminimize_to_tray={}\noverlay={}\noverlay_corner={}\n\
+             close_to_tray={}\nclose_asked={}\nminimize_hides={}\noverlay={}\noverlay_corner={}\n\
              voice={}\nthreshold={}\ndenoise={}\nupdates={}\n",
             self.language.code(),
             clean(&self.nickname),
@@ -267,6 +272,7 @@ impl Config {
             self.muted,
             self.deafened,
             self.close_to_tray,
+            self.close_asked,
             self.minimize_to_tray,
             self.overlay.code(),
             self.overlay_corner.code(),
@@ -305,6 +311,7 @@ mod tests {
             muted: true,
             deafened: false,
             close_to_tray: false,
+            close_asked: true,
             minimize_to_tray: true,
             overlay: OverlayMode::Everyone,
             overlay_corner: Corner::BottomRight,

@@ -2,6 +2,7 @@
 //! updates, the microphone check and how loud single people are.
 
 use egui::Ui;
+use teamsay_protocol::control::upkeep::Renamed;
 use teamsay_session::audio::MicCheck;
 
 use super::view::{fault, nickname_rule};
@@ -32,6 +33,8 @@ pub(super) enum News {
     Failed(String),
     /// The answer to a question with this number.
     Server(u32, Option<teamsay_protocol::control::upkeep::About>),
+    /// What the server said to this nickname; `None`: it is too old to understand.
+    Renamed(String, Option<Renamed>),
 }
 
 /// Asks before joining: a link may come from anyone.
@@ -268,6 +271,57 @@ impl App {
         }
     }
 
+    // ----- the nickname -----
+
+    /// Online the server decides: the nickname must be free there.
+    pub(super) fn rename(&mut self, to: String) {
+        let Some(o) = self.online().filter(|o| o.reconnecting.is_none()) else {
+            self.cfg.nickname = to;
+            self.save_config();
+            return;
+        };
+        let conn = o.link.conn();
+        let (tx, wake) = (self.news.0.clone(), Arc::clone(&self.wake));
+        self.rt.spawn(async move {
+            let answer = teamsay_transport::control::rename(&conn, &to).await;
+            let _ = tx.send(News::Renamed(to, answer));
+            wake();
+        });
+    }
+
+    fn renamed(&mut self, to: String, answer: Option<Renamed>) {
+        match answer {
+            Some(Renamed::Taken) => {
+                return self.error(tf!(
+                    "Somebody here is called {to} already",
+                    "Ник {to} здесь уже занят"; to));
+            }
+            Some(Renamed::Refused) => {
+                return self.error(
+                    tr(
+                        "The nickname was not changed, try again",
+                        "Ник не изменён, попробуйте ещё раз",
+                    )
+                    .into(),
+                );
+            }
+            Some(Renamed::Done) => {}
+            None => self.info(
+                tr(
+                    "This server is older: it shows the new nickname when you connect again",
+                    "Сервер старой версии: он покажет новый ник после переподключения",
+                )
+                .into(),
+            ),
+        }
+        if let Some(o) = self.online() {
+            o.link.renamed(&to);
+        }
+        self.connect.nickname.clone_from(&to);
+        self.cfg.nickname = to;
+        self.save_config();
+    }
+
     // ----- updates -----
 
     /// Asks GitHub for the latest version, once a day at most.
@@ -300,6 +354,7 @@ impl App {
             match (n, &self.update) {
                 (News::Found(v), _) => self.update = Update::Found(v),
                 (News::Server(n, about), _) => self.server_answered(n, about),
+                (News::Renamed(to, answer), _) => self.renamed(to, answer),
                 (News::Installed, _) => {
                     let mut args = Vec::new();
                     if let Some(o) = self.online() {

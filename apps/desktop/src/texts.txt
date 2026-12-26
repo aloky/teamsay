@@ -423,16 +423,6 @@ uk  · звук вимкнено
 kk  · дыбыс өшірулі
 ky  · үн өчүк
 
-= Window closed, TeamSay keeps running in the tray
-de Fenster geschlossen, TeamSay läuft im Infobereich weiter
-es Ventana cerrada, TeamSay sigue en la bandeja
-fr Fenêtre fermée, TeamSay reste actif dans la zone de notification
-pt Janela fechada, o TeamSay continua na bandeja
-tr Pencere kapandı, TeamSay bildirim alanında çalışmaya devam ediyor
-uk Вікно закрито, TeamSay працює в треї
-kk Терезе жабылды, TeamSay трейде жұмыс істеп тұр
-ky Терезе жабылды, TeamSay трейде иштеп жатат
-
 = Could not join the channel
 de Kanalwechsel fehlgeschlagen
 es No se pudo entrar en el canal
@@ -893,16 +883,6 @@ uk Відкрити TeamSay
 kk TeamSay ашу
 ky TeamSay ачуу
 
-= Quit
-de Beenden
-es Salir
-fr Quitter
-pt Sair
-tr Çıkış
-uk Вийти
-kk Шығу
-ky Чыгуу
-
 = Unmute microphone
 de Mikrofon einschalten
 es Activar micrófono
@@ -963,16 +943,6 @@ uk Збільшити
 kk Үлкейту
 ky Чоңойтуу
 
-= Hide
-de Ausblenden
-es Ocultar
-fr Masquer
-pt Ocultar
-tr Gizle
-uk Сховати
-kk Жасыру
-ky Жашыруу
-
 = Close
 de Schließen
 es Cerrar
@@ -1012,26 +982,6 @@ tr Kanallara dön
 uk До каналів
 kk Арналарға оралу
 ky Каналдарга кайтуу
-
-= Menu
-de Menü
-es Menú
-fr Menu
-pt Menu
-tr Menü
-uk Меню
-kk Мәзір
-ky Меню
-
-= Disconnect
-de Trennen
-es Desconectar
-fr Se déconnecter
-pt Desconectar
-tr Bağlantıyı kes
-uk Відключитися
-kk Ажырату
-ky Ажыратуу
 
 = Nobody here
 de Niemand hier
@@ -1330,16 +1280,6 @@ tr Sahip ol…
 uk Стати власником…
 kk Иесі болу…
 ky Ээси болуу…
-
-= Settings
-de Einstellungen
-es Ajustes
-fr Réglages
-pt Configurações
-tr Ayarlar
-uk Налаштування
-kk Баптаулар
-ky Жөндөөлөр
 
 = This is you
 de Das bist du
@@ -1710,16 +1650,6 @@ tr Sunucunun yeni sertifikası kabul edildi ({})
 uk Новий сертифікат сервера прийнято ({})
 kk Сервердің жаңа сертификаты қабылданды ({})
 ky Сервердин жаңы сертификаты кабыл алынды ({})
-
-= Nickname, from the next connection
-de Spitzname, ab der nächsten Verbindung
-es Apodo, desde la próxima conexión
-fr Pseudo, dès la prochaine connexion
-pt Apelido, a partir da próxima conexão
-tr Takma ad, sonraki bağlantıdan itibaren
-uk Нік, з наступного підключення
-kk Лақап ат, келесі қосылудан бастап
-ky Ник, кийинки туташуудан баштап
 
 = Language
 de Sprache
@@ -3479,3 +3409,173 @@ tr yeni sürüm henüz yok
 uk нової версії ще немає
 kk жаңа нұсқа әлі жоқ
 ky жаңы версия азырынча жок
+
+= Profile and settings
+de Profil und Einstellungen
+es Perfil y ajustes
+fr Profil et réglages
+pt Perfil e definições
+tr Profil ve ayarlar
+uk Профіль і налаштування
+kk Профиль және баптаулар
+ky Профиль жана жөндөөлөр
+
+= App settings
+de App-Einstellungen
+es Ajustes de la aplicación
+fr Réglages de l’application
+pt Definições da aplicação
+tr Uygulama ayarları
+uk Налаштування застосунку
+kk Қолданба баптаулары
+ky Колдонмонун жөндөөлөрү
+
+= Nickname: {}
+de Nickname: {}
+es Apodo: {}
+fr Pseudo : {}
+pt Apelido: {}
+tr Takma ad: {}
+uk Нік: {}
+kk Ник: {}
+ky Ник: {}
+
+= Server
+de Server
+es Servidor
+fr Serveur
+pt Servidor
+tr Sunucu
+uk Сервер
+kk Сервер
+ky Сервер
+
+= Quit TeamSay
+de TeamSay beenden
+es Salir de TeamSay
+fr Quitter TeamSay
+pt Sair do TeamSay
+tr TeamSay’den çık
+uk Закрити TeamSay
+kk TeamSay қолданбасын жабу
+ky TeamSay колдонмосун жабуу
+
+= Disconnect from the server
+de Vom Server trennen
+es Desconectarse del servidor
+fr Se déconnecter du serveur
+pt Desligar do servidor
+tr Sunucudan ayrıl
+uk Відключитися від сервера
+kk Серверден ажырау
+ky Серверден ажыроо
+
+= Close the window, TeamSay keeps running
+de Fenster schließen, TeamSay läuft weiter
+es Cerrar la ventana, TeamSay sigue activo
+fr Fermer la fenêtre, TeamSay reste actif
+pt Fechar a janela, o TeamSay continua ativo
+tr Pencereyi kapat, TeamSay çalışmaya devam eder
+uk Закрити вікно, TeamSay працюватиме далі
+kk Терезені жабу, TeamSay жұмыс істей береді
+ky Терезени жабуу, TeamSay иштей берет
+
+= Hide to the tray
+de In den Infobereich ausblenden
+es Ocultar en la bandeja
+fr Masquer dans la zone de notification
+pt Ocultar na bandeja
+tr Sistem tepsisine gizle
+uk Сховати в трей
+kk Трейге жасыру
+ky Трейге жашыруу
+
+= Minimize
+de Minimieren
+es Minimizar
+fr Réduire
+pt Minimizar
+tr Küçült
+uk Згорнути
+kk Жию
+ky Жыюу
+
+= Keep TeamSay running?
+de TeamSay weiterlaufen lassen?
+es ¿Dejar TeamSay activo?
+fr Laisser TeamSay actif ?
+pt Manter o TeamSay ativo?
+tr TeamSay çalışmaya devam etsin mi?
+uk Залишити TeamSay працювати?
+kk TeamSay жұмысын жалғастырсын ба?
+ky TeamSay иштей берсинби?
+
+= Its icon stays next to the clock. While you are connected, you hear the others and they hear you. This can be changed in the app settings.
+de Das Symbol bleibt neben der Uhr. Solange Sie verbunden sind, hören Sie die anderen und die anderen hören Sie. Das lässt sich in den App-Einstellungen ändern.
+es Su icono queda junto al reloj. Mientras estés conectado, oyes a los demás y ellos te oyen. Se puede cambiar en los ajustes de la aplicación.
+fr Son icône reste près de l’horloge. Tant que vous êtes connecté, vous entendez les autres et ils vous entendent. Cela se change dans les réglages de l’application.
+pt O ícone fica junto ao relógio. Enquanto estiver ligado, ouve os outros e eles ouvem-no. Pode mudar isto nas definições da aplicação.
+tr Simgesi saatin yanında kalır. Bağlı olduğunuz sürece siz başkalarını duyarsınız, onlar da sizi. Bu, uygulama ayarlarından değiştirilebilir.
+uk Значок залишиться біля годинника. Поки ви підключені, ви чуєте інших, і вас чують. Це можна змінити в налаштуваннях застосунку.
+kk Белгішесі сағаттың жанында қалады. Қосылып тұрғанда басқаларды естисіз, олар да сізді естиді. Мұны қолданба баптауларында өзгертуге болады.
+ky Белгиси сааттын жанында калат. Туташып турганда башкаларды угасыз, алар да сизди угат. Муну колдонмонун жөндөөлөрүнөн өзгөртсө болот.
+
+= Keep running
+de Weiterlaufen lassen
+es Dejar activo
+fr Laisser actif
+pt Manter ativo
+tr Çalışmaya devam et
+uk Залишити
+kk Қалдыру
+ky Калтыруу
+
+= {} is now {}
+de {} heißt jetzt {}
+es {} ahora es {}
+fr {} s’appelle maintenant {}
+pt {} agora é {}
+tr {} artık {}
+uk {} тепер {}
+kk {} енді {}
+ky {} эми {}
+
+= Your nickname is now {}
+de Ihr Nickname ist jetzt {}
+es Tu apodo ahora es {}
+fr Votre pseudo est maintenant {}
+pt O seu apelido agora é {}
+tr Takma adınız artık {}
+uk Тепер ваш нік: {}
+kk Енді сіздің нигіңіз: {}
+ky Эми сиздин ник: {}
+
+= Somebody here is called {to} already
+de Hier heißt schon jemand {to}
+es Aquí ya hay alguien llamado {to}
+fr Quelqu’un s’appelle déjà {to} ici
+pt Já há aqui alguém chamado {to}
+tr Burada {to} adında biri zaten var
+uk Нік {to} тут уже зайнятий
+kk {to} нигі мұнда бос емес
+ky {to} ниги бул жерде бош эмес
+
+= The nickname was not changed, try again
+de Der Nickname wurde nicht geändert, versuchen Sie es noch einmal
+es El apodo no se ha cambiado, inténtalo de nuevo
+fr Le pseudo n’a pas été changé, réessayez
+pt O apelido não foi alterado, tente de novo
+tr Takma ad değiştirilmedi, yeniden deneyin
+uk Нік не змінено, спробуйте ще раз
+kk Ник өзгертілмеді, қайталап көріңіз
+ky Ник өзгөртүлгөн жок, кайра аракет кылыңыз
+
+= This server is older: it shows the new nickname when you connect again
+de Dieser Server ist älter: Er zeigt den neuen Nickname nach dem nächsten Verbinden
+es Este servidor es más antiguo: mostrará el nuevo apodo cuando vuelvas a conectarte
+fr Ce serveur est plus ancien : il affichera le nouveau pseudo à la prochaine connexion
+pt Este servidor é mais antigo: mostra o novo apelido quando voltar a ligar-se
+tr Bu sunucu daha eski: yeni takma adı yeniden bağlandığınızda gösterir
+uk Сервер старої версії: він покаже новий нік після перепідключення
+kk Сервер ескі нұсқада: жаңа никті қайта қосылғанда көрсетеді
+ky Сервер эски версияда: жаңы никти кайра туташканда көрсөтөт

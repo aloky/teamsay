@@ -2,7 +2,7 @@
 
 use quinn::{RecvStream, SendStream};
 use teamsay_protocol::channel::Password;
-use teamsay_protocol::control::upkeep::{About, Ask};
+use teamsay_protocol::control::upkeep::{About, Ask, Renamed};
 use teamsay_protocol::control::{FRAME_HEADER_LEN, frame_len};
 
 use crate::TransportError;
@@ -36,6 +36,16 @@ pub async fn write_frames(send: &mut SendStream, frames: &[u8]) -> Result<(), Tr
 /// Asks a server that has welcomed the user. `None`: it does not answer, because it is older
 /// than 0.6.0 or the user is not the owner.
 pub async fn upkeep(conn: &quinn::Connection, ask: Ask) -> Option<About> {
+    About::decode(&question(conn, &ask).await?).ok()
+}
+
+/// Changes the user's nickname at once. `None`: the server is older than 0.7.1.
+pub async fn rename(conn: &quinn::Connection, to: &str) -> Option<Renamed> {
+    let ask = Ask::Rename(to.to_owned());
+    Renamed::decode(&question(conn, &ask).await?).ok()
+}
+
+async fn question(conn: &quinn::Connection, ask: &Ask) -> Option<Vec<u8>> {
     let answer = async {
         let (mut send, mut recv) = conn.open_bi().await.ok()?;
         let mut buf = Vec::new();
@@ -43,7 +53,7 @@ pub async fn upkeep(conn: &quinn::Connection, ask: Ask) -> Option<About> {
         write_frames(&mut send, &buf).await.ok()?;
         let _ = send.finish();
         let got = read_frame(&mut recv, &mut buf).await.ok()?;
-        got.then(|| About::decode(&buf).ok()).flatten()
+        got.then_some(buf)
     };
     tokio::time::timeout(UPKEEP_TIMEOUT, answer).await.ok()?
 }

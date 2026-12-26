@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use teamsay_protocol::channel::{ChannelSettings, Password};
+use teamsay_protocol::control::upkeep::Renamed;
 use teamsay_protocol::control::{
     ChatTarget, ClientMsg, ErrorCode, LeaveCause, OwnerToken, RefuseReason, Request, ServerMsg,
     StateEvent,
@@ -16,7 +17,7 @@ use teamsay_server::relay::{Relay, RelayConfig};
 use teamsay_server::store::Store;
 use teamsay_transport::TransportError;
 use teamsay_transport::auth::ClientKey;
-use teamsay_transport::control::{Welcome, hello, hello_with, read_frame, write_frames};
+use teamsay_transport::control::{Welcome, hello, hello_with, read_frame, rename, write_frames};
 use teamsay_transport::quinn::{Connection, ConnectionError, RecvStream, SendStream};
 use teamsay_transport::{CLOSE_BANNED, CLOSE_KICKED, Fingerprint, ServerIdentity};
 
@@ -1176,4 +1177,27 @@ async fn only_the_owner_updates_the_server() {
     assert!(upkeep(&a.conn, Ask::Update).await.unwrap().busy);
     assert!(request.exists());
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[tokio::test]
+async fn a_nickname_changes_at_once_for_everybody() {
+    let s = start(config());
+    let key = ClientKey::ephemeral().unwrap();
+    let a = join_as(&s, "a", &key).await;
+    let mut b = join(&s, "Bob").await;
+    assert_eq!(rename(&a.conn, " Anna ").await, Some(Renamed::Done));
+    let Some(StateEvent::UserJoined(u)) = b.state().await else {
+        panic!("expected the user with the new nickname");
+    };
+    assert_eq!((u.id, &*u.nickname), (a.id(), "Anna"));
+
+    // Not too often.
+    assert_eq!(rename(&a.conn, "c").await, Some(Renamed::Refused));
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    assert_eq!(rename(&a.conn, "BOB").await, Some(Renamed::Taken));
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    assert_eq!(rename(&a.conn, "  ").await, Some(Renamed::Refused));
+    // Whoever comes later sees it too, and the old one is free.
+    let c = join(&s, "a").await;
+    assert!(c.welcome.users.iter().any(|u| u.nickname == "Anna"));
 }

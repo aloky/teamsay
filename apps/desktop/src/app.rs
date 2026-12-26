@@ -42,7 +42,10 @@ const MAX_TOASTS: usize = 3;
 /// What a menu at the bottom of the window is about.
 #[derive(Clone, PartialEq, Eq)]
 enum Sheet {
+    /// The server.
     Main,
+    /// The user and this app.
+    Own,
     Channel(u32),
     User(u32),
     /// Another role for a user.
@@ -89,6 +92,8 @@ struct Toast {
     error: bool,
     text: String,
     since: Instant,
+    /// Who went to another room.
+    mover: Option<u32>,
 }
 
 struct Online {
@@ -219,12 +224,19 @@ impl CertChanged {
     }
 }
 
+/// What belongs to the user and this app; the server has a menu of its own.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SettingsPage {
+    Profile,
+    Voice,
+    App,
+}
+
 struct SettingsForm {
     draft: Config,
     inputs: Vec<String>,
     outputs: Vec<String>,
-    /// Microphone and sound, nothing else.
-    voice_only: bool,
+    page: SettingsPage,
     check: Option<Check>,
 }
 
@@ -370,8 +382,7 @@ enum Action {
     Forget(String),
     ToggleMute,
     ToggleDeafen,
-    /// Only microphone and sound?
-    OpenSettings(bool),
+    OpenSettings(SettingsPage),
     CopyInvite,
     CopyKey,
     EnterKey,
@@ -426,8 +437,12 @@ pub struct App {
     pub window_requests: Vec<WindowRequest>,
     /// The window fills the screen; set by the shell.
     pub enlarged: bool,
-    /// Set when the user chose "Выход".
+    /// Set when the user chose to quit.
     pub quit: bool,
+    /// The first closing of the window: what it is to do.
+    closing: bool,
+    /// The server that the messages are from.
+    log_of: String,
     cfg: Config,
     shared: Shared,
     conn: Conn,
@@ -501,6 +516,8 @@ impl App {
             window_requests: Vec::new(),
             enlarged: false,
             quit: false,
+            closing: false,
+            log_of: String::new(),
             cfg,
             shared,
             conn: Conn::Idle,
@@ -594,6 +611,7 @@ impl App {
                 error: kind == Kind::Error,
                 text: text.clone(),
                 since: Instant::now(),
+                mover: None,
             });
         }
         self.log.push(Line {
@@ -688,6 +706,14 @@ impl App {
             password,
         };
         let address = b.address.trim().to_owned();
+        // What was said on one server is not for the next one.
+        let server = server_key(&address);
+        if self.log_of != server {
+            self.log.clear();
+            self.chat_input.clear();
+            self.unread = [false; 2];
+            self.log_of = server;
+        }
         let addr = address.clone();
         self.rt.spawn(async move {
             let r = Link::connect(&addr, trust, who, stats, input_idle, wake).await;
@@ -1039,6 +1065,7 @@ impl App {
     }
 
     fn apply(&mut self, e: StateEvent) {
+        let mut mover = None;
         let Conn::Online(o) = &mut self.conn else {
             return;
         };
@@ -1144,6 +1171,16 @@ impl App {
                     }
                 }
             }
+            // One who is here already has another nickname (ADR-0025).
+            StateEvent::UserJoined(u) if o.users.contains_key(&u.id) => {
+                let t = if u.id == o.me {
+                    tf!("Your nickname is now {}", "Теперь ваш ник: {}", u.nickname)
+                } else {
+                    tf!("{} is now {}", "{} теперь {}", o.nick(u.id), u.nickname)
+                };
+                o.users.insert(u.id, u);
+                t
+            }
             StateEvent::UserJoined(u) => {
                 let t = tf!("{} connected", "{} подключился", u.nickname);
                 o.users.insert(u.id, u);
@@ -1152,7 +1189,7 @@ impl App {
             StateEvent::UserLeft { user, cause } => {
                 let what = match cause {
                     LeaveCause::Left => tr("disconnected", "отключился"),
-                    LeaveCause::Kicked => tr("was kicked by a moderator", "отключён модератором"),
+                    LeaveCause::Kicked => tr("was kicked by a moderator", "выгнан модератором"),
                     LeaveCause::Banned => tr("was banned", "забанен"),
                 };
                 let t = format!("{} {what}", o.nick(user));
@@ -1167,6 +1204,7 @@ impl App {
                     u.channel = channel;
                 }
                 let ch = o.channel_name(channel).to_owned();
+                mover = Some(user);
                 if user == o.me {
                     tf!("You joined “{ch}”", "Вы перешли в «{ch}»"; ch)
                 } else {
@@ -1186,7 +1224,15 @@ impl App {
             }
         };
         self.sync_gate();
+        if mover.is_some() {
+            // Only where they are in the end.
+            self.toasts.retain(|t| t.mover != mover);
+        }
+        let shown = self.toasts.last().map(|t| t.since);
         self.info(text);
+        if let Some(t) = self.toasts.last_mut().filter(|t| Some(t.since) != shown) {
+            t.mover = mover;
+        }
     }
 
     fn run_actions(&mut self) {
@@ -1235,7 +1281,7 @@ impl App {
                     percent,
                     done,
                 } => self.set_volume(user, percent, done),
-                Action::OpenSettings(voice_only) => {
+                Action::OpenSettings(page) => {
                     let names = |v: Vec<teamsay_audio::devices::DeviceInfo>| {
                         v.into_iter().map(|d| d.name).collect()
                     };
@@ -1243,7 +1289,7 @@ impl App {
                         draft: self.cfg.clone(),
                         inputs: names(teamsay_audio::devices::list_inputs()),
                         outputs: names(teamsay_audio::devices::list_outputs()),
-                        voice_only,
+                        page,
                         check: None,
                     });
                 }
@@ -1409,6 +1455,13 @@ impl App {
         s
     }
 
+    /// The window is to be closed for the first time: the user is asked what that means.
+    /// False when it is known.
+    pub fn ask_about_closing(&mut self) -> bool {
+        self.closing = !self.cfg.close_asked;
+        self.closing
+    }
+
     pub fn note_hidden(&mut self) {
         self.hidden = true;
         // Nobody would know that the microphone is still being listened to.
@@ -1416,13 +1469,6 @@ impl App {
             s.check = None;
         }
         self.sync_gate();
-        self.info(
-            tr(
-                "Window closed, TeamSay keeps running in the tray",
-                "Окно закрыто, TeamSay работает в трее",
-            )
-            .into(),
-        );
     }
 
     fn speaking(&self, o: &Online, u: &User) -> bool {
@@ -1555,7 +1601,7 @@ fn connect_error(e: &anyhow::Error) -> String {
         let what = if r.banned {
             tr("you were banned", "вас забанили")
         } else {
-            tr("a moderator kicked you", "вас отключил модератор")
+            tr("a moderator kicked you", "вас выгнал модератор")
         };
         return if r.reason.is_empty() {
             what.into()

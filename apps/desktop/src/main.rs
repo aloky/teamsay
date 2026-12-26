@@ -210,7 +210,12 @@ impl Shell {
     }
 
     fn close_requested(&mut self, event_loop: &ActiveEventLoop) {
-        if self.app.close_to_tray() && self.tray.is_some() {
+        let seen = self
+            .window()
+            .is_some_and(|w| !w.is_minimized().unwrap_or(false));
+        if seen && self.tray.is_some() && self.app.ask_about_closing() {
+            self.request_redraw();
+        } else if self.app.close_to_tray() && self.tray.is_some() {
             self.close_window();
         } else {
             self.app.quit = true;

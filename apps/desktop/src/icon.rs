@@ -34,6 +34,7 @@ pub const PUZZLE_PIECE: &str = "\u{E596}";
 pub const ROCKET: &str = "\u{E3FC}";
 pub const SHIELD: &str = "\u{E40A}";
 pub const SHIELD_STAR: &str = "\u{EC34}";
+pub const SIGN_IN: &str = "\u{E428}";
 pub const SIGN_OUT: &str = "\u{E42A}";
 pub const SKULL: &str = "\u{E916}";
 pub const SPEAKER_HIGH: &str = "\u{E44A}";

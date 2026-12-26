@@ -113,7 +113,7 @@ fn open_text() -> &'static str {
 }
 
 fn quit_text() -> &'static str {
-    tr("Quit", "Выход")
+    tr("Quit TeamSay", "Закрыть TeamSay")
 }
 
 fn mute_text(muted: bool) -> &'static str {

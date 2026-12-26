@@ -2,6 +2,25 @@
 
 What is new in every version, for the people who use it. The text of a version is also the text of its [release](https://github.com/aloky/teamsay/releases).
 
+## 0.7.1 - 2026-12-26
+
+Buttons say what they do. This version works with servers from 0.2.0 on.
+
+### New
+
+- **Change your nickname while you are connected.** Everybody sees the new one at once. The server has to be 0.7.1 too; an older one shows it when you connect again.
+
+### Improved
+
+- **The server and your own settings are apart.** The three dots are about the server: invite, channels, roles, bans, disconnect. The gear is about you and the app: nickname, microphone and sound, language, your key.
+- **Leaving is not quitting.** "Disconnect from the server" stays in the app, "Quit TeamSay" closes it. The first time you close the window, TeamSay asks whether to keep running next to the clock.
+- Minimizing puts the window on the taskbar, like everywhere else. Hiding it in the tray is a setting.
+- When somebody walks through several rooms, you see one notice, not a pile of them.
+
+### Fixed
+
+- Messages of one server were still in the chat after connecting to another one.
+
 ## 0.7.0 - 2026-12-26
 
 Things move instead of jumping. This version works with servers from 0.2.0 on.

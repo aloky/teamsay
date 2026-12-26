@@ -31,7 +31,7 @@ use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use teamsay_protocol::channel::Password;
-use teamsay_protocol::control::upkeep::Ask;
+use teamsay_protocol::control::upkeep::{Ask, Renamed};
 use teamsay_protocol::control::{
     CONTROL_VERSION, Channel, ChatTarget, ClientMsg, ErrorCode, LeaveCause, PublicKey,
     RefuseReason, Request, ServerMsg, Snapshot, StateEvent, User, hello_version, validate_chat,
@@ -55,6 +55,8 @@ const CONTROL_QUEUE: usize = 256;
 /// of requests cannot make the server look dead. The rest are ignored.
 const MAX_PINGS_PER_SEC: u32 = 5;
 const MAX_UPKEEP_PER_SEC: u32 = 3;
+/// Nicknames taken per user per second; everybody is told about each.
+const MAX_NAMES_PER_SEC: u32 = 1;
 /// Passwords tried per user per second: checking one is slow on purpose.
 const MAX_PASSWORDS_PER_SEC: u32 = 1;
 /// Before the answer to a wrong server password.
@@ -189,6 +191,13 @@ impl Members {
             | StateEvent::UserState { .. } => unreachable!("not administrative"),
         }
         self.announce(event);
+    }
+
+    /// Somebody but `me` is called so, whatever the case.
+    fn has_name(&self, nickname: &str, me: u32) -> bool {
+        let lower = nickname.to_lowercase();
+        let mut others = self.by_id.iter().filter(|(id, _)| **id != me);
+        others.any(|(_, m)| m.user.nickname.to_lowercase() == lower)
     }
 
     fn channel(&self, id: u32) -> Option<&Channel> {
@@ -558,12 +567,7 @@ impl Relay {
         nickname: &str,
     ) -> Result<(u32, tokio::sync::mpsc::Receiver<Bytes>), RefuseReason> {
         let mut members = self.members.write().expect("members lock");
-        let lower = nickname.to_lowercase();
-        if members
-            .by_id
-            .iter()
-            .any(|(&other, m)| other != id && m.user.nickname.to_lowercase() == lower)
-        {
+        if members.has_name(nickname, id) {
             return Err(RefuseReason::NicknameTaken);
         }
         if !members.by_id.contains_key(&id) && members.by_id.len() >= self.cfg.max_peers {
@@ -620,10 +624,11 @@ impl Relay {
         }
     }
 
-    /// Answers the owner's questions about the server itself, one at a time; returns why it
-    /// ended.
+    /// Answers questions beside the control stream, one at a time: the owner's about the
+    /// server itself and anybody's wish for another nickname. Returns why it ended.
     async fn upkeep_loop(&self, id: u32, session: u64, conn: &Connection) -> String {
         let mut limiter = RateLimiter::new(MAX_UPKEEP_PER_SEC);
+        let mut names = RateLimiter::new(MAX_NAMES_PER_SEC);
         loop {
             let (mut send, mut recv) = match conn.accept_bi().await {
                 Ok(s) => s,
@@ -634,7 +639,7 @@ impl Relay {
                 let me = members.by_id.get(&id).filter(|m| m.session == session);
                 me.is_some_and(|m| m.user.role == RoleId::OWNER)
             };
-            if !limiter.allow(Instant::now()) || !owner() {
+            if !limiter.allow(Instant::now()) {
                 continue;
             }
             let answer = async {
@@ -642,20 +647,60 @@ impl Relay {
                 if !read_frame(&mut recv, &mut buf).await.ok()? {
                     return None;
                 }
-                let about = match Ask::decode(&buf).ok()? {
-                    Ask::About => self.cfg.upkeep.about(),
+                let ask = Ask::decode(&buf).ok()?;
+                buf.clear();
+                match ask {
+                    Ask::Rename(to) => {
+                        let answer = if names.allow(Instant::now()) {
+                            self.rename(id, session, &to).await
+                        } else {
+                            Renamed::Refused
+                        };
+                        answer.encode_frame(&mut buf);
+                    }
+                    _ if !owner() => return None,
+                    Ask::About => self.cfg.upkeep.about().encode_frame(&mut buf),
                     Ask::Update => {
                         tracing::info!(user = id, "the owner asks for an update");
-                        self.cfg.upkeep.update()
+                        self.cfg.upkeep.update().encode_frame(&mut buf);
                     }
-                };
-                buf.clear();
-                about.encode_frame(&mut buf);
+                }
                 write_frames(&mut send, &buf).await.ok()?;
                 send.finish().ok()
             };
             let _ = tokio::time::timeout(HELLO_TIMEOUT, answer).await;
         }
+    }
+
+    /// Another nickname without connecting again (ADR-0025).
+    async fn rename(&self, id: u32, session: u64, to: &str) -> Renamed {
+        let Some(to) = validate_nickname(to) else {
+            return Renamed::Refused;
+        };
+        // Nobody enters with the same one meanwhile.
+        let _one_at_a_time = self.admin.lock().await;
+        if self.members.read().expect("members lock").has_name(&to, id) {
+            return Renamed::Taken;
+        }
+        let (store, name) = (Arc::clone(&self.store), to.clone());
+        let saved = tokio::task::spawn_blocking(move || {
+            store.lock().expect("store lock").rename(id, &name)
+        })
+        .await;
+        if !matches!(saved, Ok(Ok(()))) {
+            tracing::error!(user = id, ?saved, "nickname not saved");
+            return Renamed::Refused;
+        }
+        let mut members = self.members.write().expect("members lock");
+        let Some(m) = members.by_id.get_mut(&id).filter(|m| m.session == session) else {
+            return Renamed::Refused;
+        };
+        tracing::info!(user = id, from = %m.user.nickname, %to, "renamed");
+        m.user.nickname = to;
+        // Clients of any version replace the user they know by this number.
+        let user = m.user.clone();
+        members.announce(StateEvent::UserJoined(user));
+        Renamed::Done
     }
 
     /// Handles control messages until the stream ends; returns why.

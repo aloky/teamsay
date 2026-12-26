@@ -226,6 +226,11 @@ impl Screen {
         self.press_at(pos, PointerButton::Primary);
     }
 
+    /// The menu of the user and the app.
+    fn own(&mut self) {
+        self.click(icon::GEAR_SIX);
+    }
+
     /// Types into the field showing `hint`.
     fn fill(&mut self, hint: &str, text: &str) {
         self.click(hint);
@@ -590,16 +595,76 @@ fn roles_are_made_and_decide_who_enters() {
 fn the_language_is_chosen_in_the_settings() {
     let server = Server::start(Store::open_in_memory().unwrap());
     let mut s = Screen::online(&server, "Tester");
-    s.menu();
-    s.click("Settings");
+    s.own();
+    s.click("App settings");
     s.settle();
     s.click("English");
     s.click("Русский");
     s.click("Save");
-    s.menu();
-    s.wait("Настройки");
+    s.own();
+    s.wait("Настройки приложения");
     s.settle();
-    assert!(s.shows("Выход") && !s.shows("Settings"));
+    assert!(s.shows("Закрыть TeamSay") && !s.shows("App settings"));
+}
+
+#[test]
+fn a_new_nickname_is_shown_at_once() {
+    let server = Server::start(Store::open_in_memory().unwrap());
+    let mut s = Screen::online(&server, "Tester");
+    s.app.cfg.nickname = "Tester".into();
+    let _guest = server.link("Guest", &key()).unwrap();
+    s.wait("Guest");
+    let change = |s: &mut Screen, to: &str| {
+        s.own();
+        s.click(&format!("Nickname: {}", s.app.cfg.nickname.clone()));
+        s.app.settings.as_mut().unwrap().draft.nickname = to.into();
+        s.click("Save");
+    };
+    change(&mut s, "guest");
+    s.wait("Somebody here is called guest already");
+    assert_eq!(s.app.cfg.nickname, "Tester");
+    // The server takes one in a second.
+    std::thread::sleep(Duration::from_millis(1100));
+    change(&mut s, "Anna");
+    s.wait("Your nickname is now Anna");
+    s.settle();
+    assert!(s.shows("Anna") && !s.shows("Tester"));
+    assert_eq!(s.app.cfg.nickname, "Anna");
+}
+
+#[test]
+fn leaving_the_server_closing_and_quitting_are_three_things() {
+    let server = Server::start(Store::open_in_memory().unwrap());
+    let mut s = Screen::online(&server, "Tester");
+    // The window is closed for the first time.
+    assert!(s.app.ask_about_closing());
+    s.click("Keep running");
+    assert_eq!(
+        std::mem::take(&mut s.app.window_requests),
+        [WindowRequest::Close]
+    );
+    assert!(s.app.close_to_tray() && !s.app.ask_about_closing());
+    assert!(!s.app.quit && s.app.online().is_some());
+
+    s.app
+        .push(Tab::Server, Kind::Chat, None, "only for this server".into());
+    s.menu();
+    s.click("Disconnect from the server");
+    assert!(!s.app.quit && s.app.online().is_none());
+    // What was said there does not go along to another one.
+    assert!(!s.app.log.is_empty());
+    s.app.actions.push(Action::Connect(Bookmark {
+        address: "127.0.0.1:1".into(),
+        ..Bookmark::default()
+    }));
+    s.app.cfg.nickname = "Tester".into();
+    s.frame(vec![]);
+    assert!(s.app.log.iter().all(|l| l.kind != Kind::Chat));
+    s.app.disconnect(false);
+
+    s.own();
+    s.click("Quit TeamSay");
+    assert!(s.app.quit);
 }
 
 #[test]
@@ -763,9 +828,13 @@ fn a_sheet_is_swiped_away() {
     let mut s = Screen::online(&server, "Tester");
     let swipe = |s: &mut Screen, by: f32| {
         s.menu();
-        s.wait("Settings");
+        s.wait("Disconnect from the server");
         s.settle();
-        let (_, rect) = s.texts.iter().rfind(|(t, _)| t == "Settings").unwrap();
+        let (_, rect) = s
+            .texts
+            .iter()
+            .rfind(|(t, _)| t == "Disconnect from the server")
+            .unwrap();
         let from = rect.center();
         let button = |pos, pressed| Input::PointerButton {
             pos,
@@ -786,7 +855,7 @@ fn a_sheet_is_swiped_away() {
     };
     // A short pull springs back, and is not a click on the line under the finger.
     swipe(&mut s, 20.0);
-    assert!(s.app.sheet == Some(Sheet::Main) && s.app.settings.is_none());
+    assert!(s.app.sheet == Some(Sheet::Main) && s.app.online().is_some());
     s.close_sheet();
     swipe(&mut s, 160.0);
     assert!(s.app.no_sheet());
@@ -888,11 +957,11 @@ fn the_volume_of_one_person_is_kept() {
 fn a_key_from_another_computer_replaces_this_one() {
     let server = Server::start(Store::open_in_memory().unwrap());
     let mut s = Screen::online(&server, "Tester");
-    s.menu();
+    s.own();
     s.click("My key…");
     s.click("Copy my key");
     let mine = s.app.identity.as_ref().unwrap().key.public_key();
-    s.menu();
+    s.own();
     s.click("My key…");
     s.click("Use a key from another computer…");
     s.fill("teamsay-key-…", "teamsay-key-123");
@@ -913,8 +982,8 @@ fn a_key_from_another_computer_replaces_this_one() {
 #[test]
 fn the_way_the_microphone_opens_is_chosen_in_the_settings() {
     let mut s = Screen::offline();
-    s.menu();
-    s.click("Settings");
+    s.own();
+    s.click("Microphone and sound");
     s.click("Push-to-talk");
     s.click("When I talk");
     s.scroll(200.0);

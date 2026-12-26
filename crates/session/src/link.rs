@@ -130,6 +130,7 @@ pub struct Link {
     pub incoming: Option<Receiver<Incoming>>,
     pub events: Receiver<Event>,
     task: tokio::task::JoinHandle<()>,
+    nickname: Arc<Mutex<String>>,
 }
 
 /// As whom to connect.
@@ -145,6 +146,8 @@ struct Target {
     address: String,
     trust: Trust,
     who: Who,
+    /// The current one: it may change while connected.
+    nickname: Arc<Mutex<String>>,
 }
 
 /// A connection past `Welcome`.
@@ -172,9 +175,10 @@ impl Target {
             .map_or(self.address.as_str(), |(h, _)| h);
         let (conn, fingerprint) =
             teamsay_transport::connect_trusting(&endpoint, addr, host, self.trust).await?;
+        let nickname = self.nickname.lock().expect("nickname lock").clone();
         let (send, recv, welcome) = teamsay_transport::control::hello_with(
             &conn,
-            &self.who.nickname,
+            &nickname,
             &self.who.key,
             &self.who.password,
         )
@@ -202,8 +206,10 @@ impl Link {
         input_idle: InputIdle,
         wake: Wake,
     ) -> anyhow::Result<Self> {
+        let nickname = Arc::new(Mutex::new(who.nickname.clone()));
         let mut target = Target {
             address: address.to_owned(),
+            nickname: Arc::clone(&nickname),
             trust,
             who,
         };
@@ -245,12 +251,18 @@ impl Link {
             incoming: Some(in_rx),
             events,
             task: tokio::spawn(driver.run(first)),
+            nickname,
         })
     }
 
     /// The current connection, or the last one while reconnecting.
     pub fn conn(&self) -> Connection {
         self.conn.lock().expect("connection lock").clone()
+    }
+
+    /// The server knows the user by this nickname now; so do later connections.
+    pub fn renamed(&self, to: &str) {
+        to.clone_into(&mut self.nickname.lock().expect("nickname lock"));
     }
 
     pub fn send(&self, request: Request) {

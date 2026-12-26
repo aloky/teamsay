@@ -17,6 +17,8 @@ with the logo and the site. English, one word: **TeamSay**.
   the character and the coloured name; several in a row from one person stay together. Events
   are small and centred, only the last two of a row until asked. The microphone stands beside
   the message field.
+- **Two menus**: the dots are about the server, the gear is about the user and the app. "Disconnect
+  from the server" leaves the one, "Quit TeamSay" the other; no button just says "Quit".
 - **Sheets**: menu, channel, person, settings, questions. They slide up from the bottom and
   close with the cross, a swipe down, a click outside or Esc. The buttons that answer a
   question stay visible however long the rest is.

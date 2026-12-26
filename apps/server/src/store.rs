@@ -182,6 +182,15 @@ impl Store {
         self.login_with(public_key, nickname, &Password::default())
     }
 
+    /// The nickname that is shown where the user is not online.
+    pub fn rename(&mut self, id: u32, nickname: &str) -> Result<(), StoreError> {
+        self.db.execute(
+            "UPDATE users SET display_name = ?2 WHERE id = ?1",
+            params![id, nickname],
+        )?;
+        Ok(())
+    }
+
     /// Finds or creates the user behind `public_key` and records the visit. A banned
     /// user gets [`StoreError::Banned`]; one who does not know the server's password, and
     /// is neither the owner nor remembered to have known it, [`StoreError::PasswordNeeded`].
