@@ -50,7 +50,7 @@
       <a class="button ghost" data-os="mac" href="https://github.com/aloky/teamsay/releases/latest/download/TeamSay-macos.dmg"><svg class="os" viewBox="0 0 24 24" aria-hidden="true"><path d="M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701"/></svg>Download for macOS</a>
     </div>
     <pre class="line"><code>curl -fsSL https://teamsay.novo.kg/install.sh | bash</code></pre>
-    <p class="note">The app: Windows 10 and 11 (x64), macOS 11 or newer. Early version 0.9.1, <a href="/changes">see what’s new</a>.</p>
+    <p class="note">The app: Windows 10 and 11 (x64), macOS 11 or newer. Early version 0.10.0, <a href="/changes">see what’s new</a>.</p>
   </section>
 
   <div class="wrap">
@@ -130,7 +130,7 @@
         <ol>
           <li>Download <a href="https://github.com/aloky/teamsay/releases/latest/download/TeamSay.exe">TeamSay.exe</a> and put it in any folder. There is no installer.</li>
           <li>Start it. The app is not signed yet, so Windows may show a blue screen: click “More info”, then “Run anyway”.</li>
-          <li>Enter a nickname and the invite link or the server address, then click “Connect”.</li>
+          <li>Enter a nickname and the invite link or the server address, then click “Connect”. No server yet? Create a public lobby on the same screen.</li>
           <li>Hold CapsLock to talk. You can pick another key and a microphone in the settings.</li>
         </ol>
       </div>
@@ -251,6 +251,7 @@ docker compose up -d</code></pre>
   <section class="wrap" id="questions" aria-labelledby="q-h">
     <h2 class="mid" id="q-h">FAQ</h2>
     <details><summary>Is it free?</summary><p>Yes. The code is open on <a href="https://github.com/aloky/teamsay">GitHub</a> under the MIT and Apache&nbsp;2.0 licenses.</p></details>
+    <details><summary>Can I try it without a server?</summary><p>Yes. Create a public lobby on the first screen of the app, with or without a password, and send the invite link to your friends. The lobby disappears when everybody has left. It is on a server that we run; for a place that stays, run your own.</p></details>
     <details><summary>Who can hear the conversations?</summary><p>People in your channel. The connection to the server is encrypted, but there is no end-to-end encryption, so whoever runs the server could technically access the voice. The server does not record it.</p></details>
     <details><summary>The key does not work in a game</summary><p>On Windows this happens when the game runs as administrator: start TeamSay the same way. On a Mac, check Accessibility in the privacy settings.</p></details>
     <details><summary>How do I stay the same person on a new computer?</summary><p>Servers know you by a key on your computer. Copy it under the gear → My key… and enter it on the new computer in the same place. Keep it secret: whoever has the key can act as you.</p></details>

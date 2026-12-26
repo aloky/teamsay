@@ -2,13 +2,23 @@
 
 What is new in every version, for the people who use it. The text of a version is also the text of its [release](https://github.com/aloky/teamsay/releases).
 
-## 0.9.1 - 2026-12-26
+## 0.10.0 - 2026-12-26
 
-Softer edges. This version works with servers from 0.2.0 on.
+Play with friends without a server of your own. This version works with servers from 0.2.0 on.
+
+### New
+
+- **Public lobbies.** Click “Create a lobby” on the first screen, give it a name and, if you like, a password. You are its owner at once: rooms, roles and moderation work as on any server. Friends join from the list or with your invite link. When everybody has left, the lobby disappears.
+- **Who is talking now.** The first screen shows the five newest lobbies and how many people are in each, live. “Find a lobby” shows all of them and searches by name.
+- **Only for your friends.** Switch off “Show it to everybody” and only those who get the link from you find the lobby.
 
 ### Improved
 
 - **Round corners while you scroll.** Rooms, chat, menus and the first screen are no longer cut off straight where they go on beyond the edge: the corners there are round, like those of the cards.
+
+### Good to know
+
+- The lobbies are on a server that we run, saypublic.novo.kg. The app asks it for the list while you look at the first screen; your nickname and your own servers are not part of that. As on any server, the connection is encrypted, but whoever runs the server could technically hear the voice. For private talks, run your own.
 
 ## 0.9.0 - 2026-12-26
 
