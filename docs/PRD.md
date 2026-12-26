@@ -15,7 +15,7 @@ Target audience: gaming clans, friends, small communities, game server administr
 
 ## 3. MVP scope
 Included: connection by address, local identity, channel tree, voice, push-to-talk, voice activation, mute/deafen, per-user volume, device settings, favourite servers, basic roles, kick/ban, server and channel passwords, connection diagnostics.
-Not included: mobile and web clients, video, screen sharing, file transfer, global directory, cloud accounts, payments, compatibility with the TeamSpeak protocol.
+Not included: mobile and web clients, video, screen sharing, file transfer, a directory of people's own servers (temporary public lobbies are listed, ADR-0030), cloud accounts, payments, compatibility with the TeamSpeak protocol.
 
 ## 4. Platforms
 Windows 11 x64 is the MVP priority; macOS ARM64/x64 and Linux x64 are later desktop builds. Server: Linux x64/ARM64, binary and Docker. Other platforms after checking demand.

@@ -722,15 +722,29 @@ impl App {
                 return;
             }
             if let Some(e) = &self.connect.error {
-                ui.label(RichText::new(e).font(regular(13.0)).color(c::RED));
+                let r = ui.label(RichText::new(e).font(regular(13.0)).color(c::RED));
+                if std::mem::take(&mut self.connect.look) {
+                    r.scroll_to_me(Some(Align::Center));
+                }
                 ui.add_space(8.0);
             }
             if form {
                 group(ui, |ui| self.update_row(ui, act));
+                let newcomer = validate_nickname(&self.cfg.nickname).is_none();
                 self.connect_form(ui, act);
+                ui.add_space(6.0);
+                self.lobby_list(ui, act);
+                let check = tr("Check the microphone", "Проверить микрофон");
+                if (newcomer || self.connect.reel.is_some())
+                    && secondary_button(ui, check).clicked()
+                {
+                    act.push(Action::OpenSettings(SettingsPage::Voice));
+                }
             } else {
                 group(ui, |ui| self.update_row(ui, act));
                 self.saved_servers(ui, act);
+                ui.add_space(6.0);
+                self.lobby_list(ui, act);
                 ui.add_space(6.0);
                 ui.spacing_mut().item_spacing.y = 0.0;
                 widgets::caption(ui, own_heading());
@@ -810,10 +824,6 @@ impl App {
         }
         ui.add_space(8.0);
         let go = primary_button(ui, tr("Connect", "Подключиться")).clicked();
-        let check = tr("Check the microphone", "Проверить микрофон");
-        if (first || f.reel.is_some()) && secondary_button(ui, check).clicked() {
-            act.push(Action::OpenSettings(SettingsPage::Voice));
-        }
         if !(go || (enter_pressed(ui) && self.no_sheet())) {
             return;
         }
@@ -863,7 +873,7 @@ impl App {
     }
 
     /// What was typed and chosen on the first screen stays.
-    fn introduce(&mut self, nick: String) {
+    pub(super) fn introduce(&mut self, nick: String) {
         self.cfg.nickname = nick;
         if let Some(reel) = &self.connect.reel {
             self.cfg.face = Some(reel.face());
@@ -1070,7 +1080,9 @@ impl App {
                     act.push(Action::Open(Sheet::Manage));
                 }
             }
-            if o.reconnecting.is_none() && o.role() != RoleId::OWNER {
+            // Nobody has a token for a lobby.
+            let claims = !is_lobby(&o.address) && o.role() != RoleId::OWNER;
+            if o.reconnecting.is_none() && claims {
                 let owner = tr("Become owner…", "Стать владельцем…");
                 if menu_row(ui, icon::CROWN_SIMPLE, owner, false).clicked() {
                     act.push(Action::OpenAdmin(AdminDialog::Claim {
@@ -1289,6 +1301,11 @@ impl App {
                 tr("Server password", "Пароль сервера"),
                 tr("Save", "Сохранить"),
             ),
+            AdminDialog::Lobby { .. } => (tr("New lobby", "Новое лобби"), tr("Create", "Создать")),
+            AdminDialog::Connect { bookmark, .. } if is_lobby(&bookmark.address) => (
+                tr("Password of the lobby", "Пароль лобби"),
+                tr("Join", "Войти"),
+            ),
             AdminDialog::Connect { .. } => (
                 tr("Server password", "Пароль сервера"),
                 tr("Connect", "Подключиться"),
@@ -1349,6 +1366,7 @@ impl App {
             AdminDialog::ServerPassword(_)
             | AdminDialog::Connect { .. }
             | AdminDialog::Enter { .. } => (icon::LOCK_SIMPLE, c::BLUE),
+            AdminDialog::Lobby { .. } => (icon::USERS_THREE, c::VIOLET),
             AdminDialog::Delete { .. } | AdminDialog::DeleteRole { .. } => (icon::TRASH, c::RED),
             AdminDialog::Claim { .. } | AdminDialog::Transfer { .. } => {
                 (icon::CROWN_SIMPLE, c::YELLOW)
@@ -1364,8 +1382,13 @@ impl App {
         let head = Head::colored(glyph, color, heading);
         let head = match &*d {
             // Much to fill in.
-            AdminDialog::Channel { .. } | AdminDialog::Role { .. } => head,
+            AdminDialog::Channel { .. } | AdminDialog::Role { .. } | AdminDialog::Lobby { .. } => {
+                head
+            }
             AdminDialog::Enter { name, .. } => head.note(&**name).middle(),
+            AdminDialog::Connect { bookmark, .. } if is_lobby(&bookmark.address) => {
+                head.note(&*bookmark.name).middle()
+            }
             AdminDialog::Connect { bookmark, .. } => head.note(&*bookmark.address).middle(),
             _ => head.middle(),
         };
@@ -1382,6 +1405,38 @@ impl App {
                     "Delete role “{name}”? Its people get the role of newcomers.",
                     "Удалить роль «{name}»? Её участники получат роль новичков."; name)))
                 });
+            }
+            AdminDialog::Lobby {
+                name,
+                password,
+                listed,
+            } => {
+                field(ui, tr("Name", "Название"), name, "");
+                field(
+                    ui,
+                    tr("Password (optional)", "Пароль (необязательно)"),
+                    password,
+                    tr("without it anybody can join", "без него войдёт любой"),
+                );
+                ui.add_space(4.0);
+                group(ui, |ui| {
+                    let text = tr("Show it to everybody", "Показывать всем");
+                    widgets::switch(ui, listed, text);
+                });
+                hint(
+                    ui,
+                    if *listed {
+                        tr(
+                            "It is in the list on everybody's first screen. You become the owner. When everybody has left, the lobby disappears.",
+                            "Лобби видно всем на главной. Вы станете владельцем. Когда все выйдут, лобби исчезнет.",
+                        )
+                    } else {
+                        tr(
+                            "Only those who get the link from you find it. You become the owner. When everybody has left, the lobby disappears.",
+                            "Лобби найдёт только тот, кому вы дадите ссылку. Вы станете владельцем. Когда все выйдут, лобби исчезнет.",
+                        )
+                    },
+                );
             }
             AdminDialog::Enter { password, .. } => {
                 password_field(ui, password);
@@ -1514,8 +1569,20 @@ impl App {
             }
             return;
         }
+        if let AdminDialog::Lobby {
+            name,
+            password,
+            listed,
+        } = d
+        {
+            if let Some(make) = Self::lobby_wanted(name, password, *listed) {
+                self.actions.push(make);
+                self.admin_dialog = None;
+            }
+            return;
+        }
         let request = match d.clone() {
-            AdminDialog::Connect { .. } => return,
+            AdminDialog::Connect { .. } | AdminDialog::Lobby { .. } => return,
             AdminDialog::ServerPassword(lock) => match lock.change() {
                 Ok(Some(password)) => Some(Request::SetServerPassword { password }),
                 Ok(None) => {
@@ -1674,7 +1741,7 @@ impl App {
         );
         if chosen == Some(Answer::Yes) {
             let ch = self.cert_changed.take().expect("shown above");
-            let key = server_key(&ch.bookmark.address);
+            let key = certificate_key(&ch.bookmark.address);
             if let Err(e) = self.known.remember(&key, ch.presented) {
                 self.error(tf!(
                     "Could not save the server's fingerprint: {e}",

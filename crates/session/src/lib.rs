@@ -4,12 +4,14 @@
 //! - [`audio`]: a running pipeline on chosen devices, restartable while connected.
 //! - [`link`]: QUIC connection, control stream and voice datagrams.
 //! - [`control`]: request ids, revisions and ping on the control stream, without I/O.
+//! - [`lobby`]: the list of public lobbies and making one.
 //! - [`net`]: bare voice pump over given connections (latency test).
 //! - [`ptt`]: push-to-talk by polling key state.
 
 pub mod audio;
 pub mod control;
 pub mod link;
+pub mod lobby;
 pub mod net;
 pub mod pipeline;
 pub mod ptt;

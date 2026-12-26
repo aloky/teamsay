@@ -17,7 +17,9 @@ use teamsay_protocol::moderation::{
     Roles, validate_reason,
 };
 use teamsay_session::audio::{Audio, AudioSettings, Shared};
-use teamsay_session::link::{Event, Link, Removed, Replaced, RequestError, Wake, Who, server_key};
+use teamsay_session::link::{
+    Event, Link, NoLobby, Removed, Replaced, RequestError, Wake, Who, certificate_key, server_key,
+};
 use teamsay_session::pipeline::Sound;
 use teamsay_session::ptt::PttKey;
 use teamsay_transport::{Fingerprint, Trust};
@@ -38,6 +40,9 @@ use start::{Check, InviteDialog, KeyDialog, News, Update};
 #[path = "server_update.rs"]
 mod server_update;
 
+#[path = "lobbies.rs"]
+mod lobbies;
+use lobbies::{Lobbies, is_lobby};
 #[path = "looks.rs"]
 mod looks;
 
@@ -207,6 +212,8 @@ struct ConnectForm {
     fingerprint: String,
     nickname: String,
     error: Option<String>,
+    /// The error is new and may be out of sight.
+    look: bool,
     /// The first avatar is chosen here.
     reel: Option<Reel>,
 }
@@ -297,6 +304,13 @@ enum AdminDialog {
         bookmark: Bookmark,
         password: String,
         wrong: bool,
+    },
+    /// A new public lobby.
+    Lobby {
+        name: String,
+        /// Empty: none.
+        password: String,
+        listed: bool,
     },
     /// The password of a channel, to enter it.
     Enter {
@@ -391,6 +405,14 @@ enum Action {
     Connect(Bookmark),
     /// With the server's password.
     ConnectWith(Bookmark, Password),
+    EnterLobby(Bookmark),
+    /// Asks what it is to be like.
+    NewLobby,
+    MakeLobby {
+        name: String,
+        password: Password,
+        listed: bool,
+    },
     Disconnect,
     Quit,
     Forget(String),
@@ -493,6 +515,7 @@ pub struct App {
     copying_key: bool,
     /// To be copied with the next frame.
     clipboard: Option<String>,
+    lobbies: Lobbies,
     update: Update,
     /// How often a server was asked about its version.
     questions: u32,
@@ -567,6 +590,7 @@ impl App {
             key_dialog: None,
             copying_key: false,
             clipboard: None,
+            lobbies: Lobbies::default(),
             update: Update::None,
             questions: 0,
             update_looked: None,
@@ -689,7 +713,7 @@ impl App {
         let asked = !password.0.is_empty();
         // A fingerprint given by hand pins; otherwise the one remembered from the
         // first connection; otherwise this is the first connection (ADR-0010).
-        let key = server_key(&b.address);
+        let key = certificate_key(&b.address);
         let trust = if b.fingerprint.trim().is_empty() {
             self.known.get(&key).map_or(Trust::FirstUse, Trust::Pinned)
         } else {
@@ -802,7 +826,8 @@ impl App {
         self.info(tf!("Connected to “{}”", "Подключено к «{}»", w.server_name));
         self.title = format!("{} — TeamSay", w.server_name);
         self.connect.open = false;
-        if !self.cfg.bookmarks.iter().any(|b| b.address == address) {
+        // A lobby will soon be gone.
+        if !is_lobby(&address) && !self.cfg.bookmarks.iter().any(|b| b.address == address) {
             self.cfg.bookmarks.push(Bookmark {
                 name: w.server_name.clone(),
                 address: address.clone(),
@@ -843,6 +868,11 @@ impl App {
                 a.stop();
             }
             o.link.disconnect();
+            if is_lobby(&o.address) {
+                // Nobody will have these numbers again.
+                self.cfg.volumes.retain(|v| !is_lobby(&v.server));
+                self.lobbies_changed();
+            }
             self.shared
                 .stats
                 .transmitting
@@ -972,7 +1002,7 @@ impl App {
                 Ok(Ok(link)) => {
                     let (address, first_use) = (address.clone(), *first_use);
                     let bookmark = bookmark.clone();
-                    let key = server_key(&address);
+                    let key = certificate_key(&address);
                     if self.known.get(&key) != Some(link.fingerprint)
                         && let Err(e) = self.known.remember(&key, link.fingerprint)
                     {
@@ -1002,6 +1032,12 @@ impl App {
                         return;
                     }
                     let msg = connect_error(&e);
+                    if is_lobby(&bookmark.address) {
+                        self.conn = Conn::Idle;
+                        self.connect.error = Some(msg);
+                        self.lobbies_changed();
+                        return;
+                    }
                     if self.connect.address.trim() != bookmark.address.trim() {
                         self.connect.address.clone_from(&bookmark.address);
                         self.connect.fingerprint.clone_from(&bookmark.fingerprint);
@@ -1422,6 +1458,17 @@ impl App {
                 }
                 Action::Connect(b) => self.start_connect(b, Password::default()),
                 Action::ConnectWith(b, password) => self.start_connect(b, password),
+                Action::EnterLobby(b) => {
+                    if self.introduced() {
+                        self.start_connect(b, Password::default());
+                    }
+                }
+                Action::NewLobby => self.new_lobby(),
+                Action::MakeLobby {
+                    name,
+                    password,
+                    listed,
+                } => self.make_lobby(name, password, listed),
                 Action::Disconnect => self.disconnect(true),
                 Action::Quit => self.quit = true,
                 Action::Forget(address) => {
@@ -1791,6 +1838,9 @@ fn connect_error(e: &anyhow::Error) -> String {
             "вы подключились к этому серверу с другого клиента",
         )
         .into();
+    }
+    if e.is::<NoLobby>() {
+        return tr("this lobby is closed", "это лобби закрыто").into();
     }
     if let Some(r) = e.downcast_ref::<Removed>() {
         let what = if r.banned {

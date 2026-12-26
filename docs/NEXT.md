@@ -30,7 +30,9 @@ Work status as of 2026-12-26. P0 is done (see ADR-0008 for measurements); the pl
 
 ## Next
 
-1. Rooms without a server of one's own: see the question in issue #2.
+1. Public lobbies (ADR-0030): the app and the server are written; the server has to be put on
+   `teamsay.global` before a version with them is released. Then: measure how many people it holds, and
+   consider shipping the fingerprint of its certificate with the app.
 
 ## Waiting on manual tests
 

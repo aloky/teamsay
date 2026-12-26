@@ -49,7 +49,7 @@ impl Invite {
 
     /// The address means nothing outside the inviter's own network.
     pub fn is_local(&self) -> bool {
-        let key = teamsay_session::link::server_key(&self.address);
+        let key = teamsay_session::link::certificate_key(&self.address);
         let host = key.rsplit_once(':').map_or("", |(h, _)| h);
         match host.trim_matches(['[', ']']).parse() {
             Ok(std::net::IpAddr::V4(ip)) => {
@@ -74,7 +74,12 @@ mod tests {
 
     #[test]
     fn links_are_read_back() {
-        for address in ["example.org", "example.org:7443", "[2001:db8::1]:7443"] {
+        for address in [
+            "example.org",
+            "example.org:7443",
+            "[2001:db8::1]:7443",
+            "teamsay.global:k7f3q2",
+        ] {
             let i = invite(address);
             assert_eq!(Invite::parse(&format!(" {}\n", i.link())), Some(i.clone()));
             let app = i.link().replace(PAGE, "teamsay://join/");
@@ -110,10 +115,16 @@ mod tests {
             "localhost",
             "[::1]:7443",
             "nas.local",
+            "192.168.0.5:7443:k7f3q2",
         ] {
             assert!(invite(a).is_local(), "{a}");
         }
-        for a in ["example.org", "8.8.8.8:7443", "[2001:db8::1]:7443"] {
+        for a in [
+            "example.org",
+            "teamsay.global:k7f3q2",
+            "8.8.8.8:7443",
+            "[2001:db8::1]:7443",
+        ] {
             assert!(!invite(a).is_local(), "{a}");
         }
     }

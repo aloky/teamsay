@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use teamsay_protocol::channel::Password;
+use teamsay_protocol::control::lobby;
 use teamsay_protocol::control::{
     ChatTarget, ClientMsg, ErrorCode, RefuseReason, Request, ServerMsg, Snapshot, StateEvent,
 };
@@ -20,9 +21,9 @@ use teamsay_protocol::moderation::{AuditEntry, Ban, MAX_REASON_CHARS};
 use teamsay_protocol::voice::{ClientVoice, SERVER_HEADER_LEN, ServerVoice};
 use teamsay_transport::auth::ClientKey;
 use teamsay_transport::control::{Welcome, read_frame, write_frames};
-use teamsay_transport::quinn::{Connection, ConnectionError, RecvStream, SendStream};
+use teamsay_transport::quinn::{Connection, ConnectionError, Endpoint, RecvStream, SendStream};
 use teamsay_transport::{
-    CLOSE_BANNED, CLOSE_KICKED, CLOSE_REPLACED, Fingerprint, TransportError, Trust,
+    CLOSE_BANNED, CLOSE_KICKED, CLOSE_NO_LOBBY, CLOSE_REPLACED, Fingerprint, TransportError, Trust,
 };
 
 use crate::control::{ControlState, PING_INTERVAL};
@@ -67,7 +68,7 @@ pub enum Event {
     /// Connected again. Replaces everything known from the previous `Welcome`.
     Reconnected(Welcome),
     /// The session is over and will not be made again; no more events follow.
-    /// May be a [`TransportError`], [`Replaced`] or [`Removed`].
+    /// May be a [`TransportError`], [`Replaced`], [`Removed`] or [`NoLobby`].
     Closed(anyhow::Error),
 }
 
@@ -106,6 +107,18 @@ impl std::fmt::Display for Removed {
 }
 
 impl std::error::Error for Removed {}
+
+/// The lobby does not exist, or no longer.
+#[derive(Debug)]
+pub struct NoLobby;
+
+impl std::fmt::Display for NoLobby {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("there is no such lobby")
+    }
+}
+
+impl std::error::Error for NoLobby {}
 
 /// Called after each event is queued, e.g. to repaint the window.
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
@@ -161,28 +174,23 @@ struct Dialed {
 
 impl Target {
     async fn dial(&self) -> anyhow::Result<Dialed> {
-        let addr = resolve(&self.address).await?;
-        let bind: SocketAddr = if addr.is_ipv6() {
-            "[::]:0".parse()?
-        } else {
-            "0.0.0.0:0".parse()?
-        };
-        // A new socket each time: the network interface may have changed.
-        let endpoint = teamsay_transport::client_endpoint(bind)?;
-        let host = self
-            .address
-            .rsplit_once(':')
-            .map_or(self.address.as_str(), |(h, _)| h);
-        let (conn, fingerprint) =
-            teamsay_transport::connect_trusting(&endpoint, addr, host, self.trust).await?;
+        let (_, conn, fingerprint) = reach(&self.address, self.trust).await?;
         let nickname = self.nickname.lock().expect("nickname lock").clone();
-        let (send, recv, welcome) = teamsay_transport::control::hello_with(
+        let welcome = teamsay_transport::control::hello_with(
             &conn,
             &nickname,
             &self.who.key,
             &self.who.password,
         )
-        .await?;
+        .await;
+        let (send, recv, welcome) = match welcome {
+            Ok(v) => v,
+            // The server closes at once, whatever was being said.
+            Err(e) => match conn.close_reason().as_ref().and_then(deliberate) {
+                Some(why) if why.is::<NoLobby>() => return Err(why),
+                _ => return Err(e.into()),
+            },
+        };
         Ok(Dialed {
             conn,
             fingerprint,
@@ -284,10 +292,40 @@ impl Link {
     }
 }
 
-/// `address` with the default port added if it has none, host in lower case: the key
-/// under which a server's certificate fingerprint is remembered.
+/// Connects to the server at `address`; with the id of a lobby after it, to that lobby.
+pub(crate) async fn reach(
+    address: &str,
+    trust: Trust,
+) -> anyhow::Result<(Endpoint, Connection, Fingerprint)> {
+    let addr = resolve(address).await?;
+    let bind: SocketAddr = if addr.is_ipv6() {
+        "[::]:0".parse()?
+    } else {
+        "0.0.0.0:0".parse()?
+    };
+    // A new socket each time: the network interface may have changed.
+    let endpoint = teamsay_transport::client_endpoint(bind)?;
+    let (server, id) = lobby::split_address(address);
+    let host = server.rsplit_once(':').map_or(server, |(h, _)| h);
+    let name = id.map_or_else(|| host.to_owned(), |id| lobby::server_name(&id));
+    let (conn, fingerprint) =
+        teamsay_transport::connect_trusting(&endpoint, addr, &name, trust).await?;
+    Ok((endpoint, conn, fingerprint))
+}
+
+/// `address` in the one form it is remembered in: with the default port if it has none, in
+/// lower case, and with the id of the lobby if it is one.
 pub fn server_key(address: &str) -> String {
-    let address = address.trim();
+    match lobby::split_address(address) {
+        (_, None) => certificate_key(address),
+        (_, Some(id)) => format!("{}:{id}", certificate_key(address)),
+    }
+}
+
+/// The key under which the certificate of the server is remembered; the lobbies of one server
+/// share it.
+pub fn certificate_key(address: &str) -> String {
+    let (address, _) = lobby::split_address(address);
     let with_port = if address.parse::<SocketAddr>().is_ok() || has_port(address) {
         address.to_owned()
     } else if address.contains(':') && !address.starts_with('[') {
@@ -300,7 +338,7 @@ pub fn server_key(address: &str) -> String {
 }
 
 async fn resolve(address: &str) -> anyhow::Result<SocketAddr> {
-    let with_port = server_key(address);
+    let with_port = certificate_key(address);
     tokio::net::lookup_host(&with_port)
         .await?
         .next()
@@ -612,6 +650,7 @@ fn deliberate(e: &ConnectionError) -> Option<anyhow::Error> {
             };
             Some(removed.into())
         }
+        CLOSE_NO_LOBBY => Some(NoLobby.into()),
         _ => None,
     }
 }
@@ -625,6 +664,9 @@ fn own_channel(w: &Welcome) -> Option<u32> {
 
 /// Failures that trying again cannot fix, or must not (a changed certificate).
 fn is_final(e: &anyhow::Error) -> bool {
+    if e.is::<NoLobby>() {
+        return true;
+    }
     match e.downcast_ref::<TransportError>() {
         Some(TransportError::CertificateChanged { .. }) => true,
         Some(TransportError::Refused(r)) => !matches!(
@@ -678,6 +720,11 @@ mod tests {
         assert_eq!(server_key("10.0.0.1:9000"), "10.0.0.1:9000");
         assert_eq!(server_key("::1"), "[::1]:7443");
         assert_eq!(server_key("[::1]:7443"), "[::1]:7443");
+        // The lobbies of a server have one certificate.
+        let lobby = " Teamsay.Global:K7F3Q2";
+        assert_eq!(server_key(lobby), "teamsay.global:7443:k7f3q2");
+        assert_eq!(certificate_key(lobby), "teamsay.global:7443");
+        assert_eq!(certificate_key("10.0.0.1:9000:k7f3q2"), "10.0.0.1:9000");
     }
 
     #[test]

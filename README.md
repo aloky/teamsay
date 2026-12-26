@@ -27,6 +27,8 @@
 
 - **Channels and chat.** Only people in the same channel hear you. Write to the channel or to the whole server. Icons, limits, passwords and an AFK channel for those who are away.
 - **Invite with a link.** Friends open it, press one button and talk.
+- **No server yet?** Create a public lobby on the first screen, with or without a password. It disappears
+  when everybody has left.
 - **Push-to-talk in the background.** It works while a game is open. Or let the microphone open by voice.
 - **Noise suppression** on your own computer, against fans, hiss and keyboards, and **echo cancellation** for those with speakers.
 - **Everyone equally loud** by itself, a volume for each person, a microphone check, and an overlay with those who talk over the game (Windows, borderless window).

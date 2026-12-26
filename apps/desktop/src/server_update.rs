@@ -50,7 +50,10 @@ impl App {
     }
 
     pub(super) fn ask_server_once(&mut self) {
-        let due = |o: &Online| o.upkeep.question == 0 && o.role() == RoleId::OWNER;
+        // The owner of a lobby has no server to update.
+        let due = |o: &Online| {
+            o.upkeep.question == 0 && o.role() == RoleId::OWNER && !is_lobby(&o.address)
+        };
         if self.online().is_some_and(due) {
             self.ask_server(Ask::About, Duration::ZERO);
         }

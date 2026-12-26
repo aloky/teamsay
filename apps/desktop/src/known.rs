@@ -29,7 +29,7 @@ impl KnownServers {
             .map_or_else(Self::default, |s| Self::parse(&s))
     }
 
-    /// `key` as made by `teamsay_session::link::server_key`.
+    /// `key` as made by `teamsay_session::link::certificate_key`.
     pub fn get(&self, key: &str) -> Option<Fingerprint> {
         self.servers.get(key).copied()
     }

@@ -3879,3 +3879,193 @@ tr Sunucularınız
 uk Ваші сервери
 kk Сіздің серверлеріңіз
 ky Сиздин серверлериңиз
+
+= New lobby
+de Neue Lobby
+es Nuevo lobby
+fr Nouveau salon
+pt Novo lobby
+tr Yeni lobi
+uk Нове лобі
+kk Жаңа лобби
+ky Жаңы лобби
+
+= Password of the lobby
+de Passwort der Lobby
+es Contraseña del lobby
+fr Mot de passe du salon
+pt Senha do lobby
+tr Lobinin parolası
+uk Пароль лобі
+kk Лобби құпиясөзі
+ky Лоббинин сырсөзү
+
+= Password (optional)
+de Passwort (optional)
+es Contraseña (opcional)
+fr Mot de passe (facultatif)
+pt Senha (opcional)
+tr Parola (isteğe bağlı)
+uk Пароль (необов'язково)
+kk Құпиясөз (міндетті емес)
+ky Сырсөз (милдеттүү эмес)
+
+= without it anybody can join
+de ohne kommt jeder hinein
+es sin ella puede entrar cualquiera
+fr sans lui, tout le monde peut entrer
+pt sem ela qualquer um pode entrar
+tr olmazsa herkes girebilir
+uk без нього увійде будь-хто
+kk онсыз кез келген адам кіреді
+ky ансыз каалаган киши кирет
+
+= Show it to everybody
+de Allen anzeigen
+es Mostrar a todos
+fr Montrer à tout le monde
+pt Mostrar a todos
+tr Herkese göster
+uk Показувати всім
+kk Барлығына көрсету
+ky Баарына көрсөтүү
+
+= It is in the list on everybody's first screen. You become the owner. When everybody has left, the lobby disappears.
+de Sie steht bei allen auf der Startseite. Du wirst Besitzer. Wenn alle gegangen sind, verschwindet die Lobby.
+es Aparece en la pantalla inicial de todos. Tú serás el propietario. Cuando todos salgan, el lobby desaparece.
+fr Il figure sur l'écran d'accueil de tous. Vous en devenez propriétaire. Quand tout le monde est parti, le salon disparaît.
+pt Aparece na tela inicial de todos. Você será o dono. Quando todos saírem, o lobby desaparece.
+tr Herkesin ilk ekranındaki listede görünür. Sahibi siz olursunuz. Herkes çıkınca lobi kaybolur.
+uk Лобі видно всім на головній. Ви станете власником. Коли всі вийдуть, лобі зникне.
+kk Лобби барлығының басты бетінде көрінеді. Сіз иесі боласыз. Барлығы шыққанда лобби жоғалады.
+ky Лобби баарынын башкы бетинде көрүнөт. Сиз ээси болосуз. Баары чыкканда лобби жоголот.
+
+= Only those who get the link from you find it. You become the owner. When everybody has left, the lobby disappears.
+de Nur wer den Link von dir bekommt, findet sie. Du wirst Besitzer. Wenn alle gegangen sind, verschwindet die Lobby.
+es Solo lo encuentra quien reciba tu enlace. Tú serás el propietario. Cuando todos salgan, el lobby desaparece.
+fr Seuls ceux à qui vous donnez le lien le trouvent. Vous en devenez propriétaire. Quand tout le monde est parti, le salon disparaît.
+pt Só encontra quem receber o seu link. Você será o dono. Quando todos saírem, o lobby desaparece.
+tr Yalnızca bağlantıyı verdiğiniz kişiler bulur. Sahibi siz olursunuz. Herkes çıkınca lobi kaybolur.
+uk Лобі знайде лише той, кому ви дасте посилання. Ви станете власником. Коли всі вийдуть, лобі зникне.
+kk Лоббиді тек сіз сілтеме берген адам табады. Сіз иесі боласыз. Барлығы шыққанда лобби жоғалады.
+ky Лоббини сиз шилтеме берген киши гана табат. Сиз ээси болосуз. Баары чыкканда лобби жоголот.
+
+= this lobby is closed
+de diese Lobby ist geschlossen
+es este lobby está cerrado
+fr ce salon est fermé
+pt este lobby está fechado
+tr bu lobi kapandı
+uk це лобі закрито
+kk бұл лобби жабық
+ky бул лобби жабык
+
+= the name or the password is not allowed
+de Name oder Passwort ist nicht erlaubt
+es el nombre o la contraseña no son válidos
+fr le nom ou le mot de passe n'est pas autorisé
+pt o nome ou a senha não são permitidos
+tr ada veya parolaya izin verilmiyor
+uk така назва або пароль не підходить
+kk мұндай атау не құпиясөз жарамайды
+ky мындай аталыш же сырсөз жарабайт
+
+= too many from your network, try again later
+de zu viele aus deinem Netzwerk, versuche es später
+es demasiados desde tu red, inténtalo más tarde
+fr trop depuis votre réseau, réessayez plus tard
+pt muitos na sua rede, tente mais tarde
+tr ağınızdan çok fazla var, daha sonra deneyin
+uk з вашої мережі їх уже забагато, спробуйте пізніше
+kk желіңізден тым көп, кейінірек көріңіз
+ky тармагыңыздан өтө көп, кийинчерээк аракет кылыңыз
+
+= there is no room for another one now, try again later
+de gerade ist kein Platz für eine weitere, versuche es später
+es ahora no hay sitio para otro, inténtalo más tarde
+fr il n'y a plus de place pour l'instant, réessayez plus tard
+pt não há lugar para mais um agora, tente mais tarde
+tr şu an bir tane daha için yer yok, daha sonra deneyin
+uk зараз немає місця для ще одного, спробуйте пізніше
+kk қазір тағы біреуіне орын жоқ, кейінірек көріңіз
+ky азыр дагы бирөөнө орун жок, кийинчерээк аракет кылыңыз
+
+= Lobby not created: {why}
+de Lobby nicht erstellt: {why}
+es Lobby no creado: {why}
+fr Salon non créé : {why}
+pt Lobby não criado: {why}
+tr Lobi oluşturulmadı: {why}
+uk Лобі не створено: {why}
+kk Лобби құрылмады: {why}
+ky Лобби түзүлгөн жок: {why}
+
+= {nick}’s lobby
+de Lobby von {nick}
+es Lobby de {nick}
+fr Salon de {nick}
+pt Lobby de {nick}
+tr Lobi: {nick}
+uk Лобі: {nick}
+kk Лобби: {nick}
+ky Лобби: {nick}
+
+= Public lobbies
+de Öffentliche Lobbys
+es Lobbies públicos
+fr Salons publics
+pt Lobbies públicos
+tr Herkese açık lobiler
+uk Публічні лобі
+kk Ашық лоббилер
+ky Ачык лоббилер
+
+= Not available right now
+de Gerade nicht verfügbar
+es No disponibles ahora
+fr Indisponibles pour le moment
+pt Indisponíveis no momento
+tr Şu anda kullanılamıyor
+uk Зараз недоступні
+kk Қазір қолжетімсіз
+ky Азыр жеткиликсиз
+
+= Nobody is here yet. Create a lobby and invite your friends.
+de Noch ist niemand da. Erstelle eine Lobby und lade deine Freunde ein.
+es Todavía no hay nadie. Crea un lobby e invita a tus amigos.
+fr Personne pour l'instant. Créez un salon et invitez vos amis.
+pt Ainda não há ninguém. Crie um lobby e convide seus amigos.
+tr Henüz kimse yok. Bir lobi oluşturun ve arkadaşlarınızı çağırın.
+uk Поки нікого немає. Створіть лобі й покличте друзів.
+kk Әзірге ешкім жоқ. Лобби құрып, достарыңызды шақырыңыз.
+ky Азырынча эч ким жок. Лобби түзүп, досторуңузду чакырыңыз.
+
+= Show all: {n}
+de Alle anzeigen: {n}
+es Mostrar todos: {n}
+fr Tout afficher : {n}
+pt Mostrar todos: {n}
+tr Tümünü göster: {n}
+uk Показати всі: {n}
+kk Барлығын көрсету: {n}
+ky Баарын көрсөтүү: {n}
+
+= Creating the lobby…
+de Lobby wird erstellt…
+es Creando el lobby…
+fr Création du salon…
+pt Criando o lobby…
+tr Lobi oluşturuluyor…
+uk Створюємо лобі…
+kk Лобби құрылуда…
+ky Лобби түзүлүүдө…
+
+= Create a lobby
+de Lobby erstellen
+es Crear un lobby
+fr Créer un salon
+pt Criar um lobby
+tr Lobi oluştur
+uk Створити лобі
+kk Лобби құру
+ky Лобби түзүү

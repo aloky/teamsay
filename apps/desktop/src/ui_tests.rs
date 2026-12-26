@@ -1656,3 +1656,220 @@ fn pictures_of_the_site() {
     s.app.cfg.nickname = "Emma".into();
     s.picture("avatar");
 }
+
+/// A small server for lobbies; the real one is a program of its own.
+struct LobbyServer {
+    rt: tokio::runtime::Runtime,
+    address: String,
+    places: Arc<std::sync::Mutex<Places>>,
+}
+
+/// Id, name and the lobby itself.
+type Places = Vec<(String, String, Arc<Relay>)>;
+
+impl LobbyServer {
+    fn start() -> Self {
+        use teamsay_protocol::control::lobby::{
+            Created, Listing, Lobby, LobbyAsk, from_server_name,
+        };
+        use teamsay_transport::control::{read_frame, write_frames};
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let id = ServerIdentity::generate(vec!["localhost".into()]).unwrap();
+        let ep = {
+            let _in_runtime = rt.enter();
+            teamsay_transport::server_endpoint("127.0.0.1:0".parse().unwrap(), &id).unwrap()
+        };
+        let address = ep.local_addr().unwrap().to_string();
+        let places = Arc::<std::sync::Mutex<Places>>::default();
+        let all = Arc::clone(&places);
+        let serve = async move |incoming, all: Arc<std::sync::Mutex<Places>>| {
+            let conn = teamsay_transport::accept(incoming).await.ok()?;
+            let asked = teamsay_transport::asked_name(&conn);
+            if let Some(id) = asked.and_then(|n| from_server_name(&n)) {
+                let find = |p: &Places| Some(p.iter().find(|p| p.0 == id)?.2.clone());
+                let relay = find(&all.lock().unwrap());
+                match relay {
+                    Some(relay) => relay.attend(conn).await,
+                    None => conn.close(teamsay_transport::CLOSE_NO_LOBBY.into(), b""),
+                }
+                return Some(());
+            }
+            let (mut send, mut recv) = conn.accept_bi().await.ok()?;
+            let mut buf = Vec::new();
+            read_frame(&mut recv, &mut buf).await.ok()?;
+            let ask = LobbyAsk::decode(&buf).ok()?;
+            buf.clear();
+            match ask {
+                LobbyAsk::List => {
+                    let all = all.lock().unwrap();
+                    let shown = all.iter().map(|(id, name, relay)| Lobby {
+                        id: id.clone(),
+                        name: name.clone(),
+                        people: relay.peer_count() as u16,
+                        limit: 50,
+                        locked: relay.locked(),
+                    });
+                    Listing(shown.collect()).encode_frame(&mut buf);
+                }
+                LobbyAsk::Create(new) => {
+                    let mut store = Store::open_in_memory().unwrap();
+                    store.found(&new.owner, &new.password).unwrap();
+                    let id = Self::add(&all, &new.name, store);
+                    Created::Done(id).encode_frame(&mut buf);
+                }
+            }
+            write_frames(&mut send, &buf).await.ok()?;
+            send.finish().ok()?;
+            conn.closed().await;
+            Some(())
+        };
+        rt.spawn(async move {
+            while let Some(incoming) = ep.accept().await {
+                tokio::spawn(serve(incoming, Arc::clone(&all)));
+            }
+        });
+        Self {
+            rt,
+            address,
+            places,
+        }
+    }
+
+    fn add(places: &std::sync::Mutex<Places>, name: &str, store: Store) -> String {
+        let cfg = RelayConfig {
+            server_name: name.into(),
+            channels: vec!["Main room".into()],
+            ..RelayConfig::default()
+        };
+        let mut all = places.lock().unwrap();
+        let id = format!("k7f3q{}", all.len() + 2);
+        all.push((id.clone(), name.into(), Relay::new(cfg, store).unwrap()));
+        id
+    }
+}
+
+#[test]
+fn a_lobby_is_made_found_and_entered_from_the_first_screen() {
+    let server = LobbyServer::start();
+    let mut s = Screen::offline();
+    s.app.lobbies.server.clone_from(&server.address);
+    // It is seen without scrolling.
+    s.wait("Public lobbies");
+    s.scroll(900.0);
+    s.wait("Nobody is here yet. Create a lobby and invite your friends.");
+    // Nobody has a nickname yet; that is said at the top.
+    s.click("Create a lobby");
+    s.wait("Nickname: 1 to 32 characters, no control characters");
+    s.app.connect.nickname = "Anna".into();
+    s.scroll(900.0);
+    s.click("Create a lobby");
+    s.wait("New lobby");
+    s.fill("without it anybody can join", "secret");
+    s.click("Create");
+    s.wait("Main room");
+    let address = format!("{}:k7f3q2", server.address);
+    let o = s.app.online().unwrap();
+    assert_eq!((&*o.server_name, &*o.address), ("Anna’s lobby", &*address));
+    assert_eq!(o.role(), RoleId::OWNER);
+    // It will be gone, so it is not one of the user's servers.
+    assert!(s.app.cfg.bookmarks.is_empty());
+    assert!(s.app.known.get(&certificate_key(&address)).is_some());
+    s.app.copy_invite();
+    assert!(s.app.clipboard.take().unwrap().contains(":k7f3q2/"));
+
+    let mut other = Screen::offline();
+    other.app.lobbies.server.clone_from(&server.address);
+    other.app.cfg.nickname = "Boris".into();
+    other.wait("Public lobbies");
+    other.wait("1/50");
+    other.click("Anna’s lobby");
+    other.wait("Password of the lobby");
+    other.frame(vec![Input::Text("secret".into())]);
+    other.click("Join");
+    s.wait("Boris");
+    other.wait("Main room");
+    assert_ne!(other.app.online().unwrap().role(), RoleId::OWNER);
+    other.menu();
+    other.wait("Invite friends");
+    assert!(!other.shows("Become owner"));
+
+    // Closed: said once, without the form for an address.
+    let relay = Arc::clone(&server.places.lock().unwrap()[0].2);
+    server.places.lock().unwrap().clear();
+    relay.close(teamsay_transport::CLOSE_NO_LOBBY);
+    other.wait("Connection closed: this lobby is closed");
+    s.wait("Connection closed: this lobby is closed");
+    let gone = s.app.lobby_place("k7f3q2", "Gone".into());
+    s.app.actions.push(Action::EnterLobby(gone));
+    s.wait("this lobby is closed");
+    assert!(s.app.connect.address.is_empty());
+    drop(server.rt);
+}
+
+#[test]
+fn a_long_list_of_lobbies_is_shown_on_request() {
+    let server = LobbyServer::start();
+    for i in 0..9 {
+        let store = Store::open_in_memory().unwrap();
+        // Ids of six letters: one digit is left for the number.
+        LobbyServer::add(&server.places, &format!("Lobby {i}"), store);
+        server.places.lock().unwrap()[i].0 = format!("k7f3{}{}", 2 + i / 5, 2 + i % 5);
+    }
+    let mut s = Screen::offline();
+    s.app.lobbies.server.clone_from(&server.address);
+    s.wait("Lobby 0");
+    s.scroll(900.0);
+    s.click("Show all: 9");
+    s.scroll(900.0);
+    s.wait("Lobby 8");
+}
+
+/// Not a test: pictures of the first screen with lobbies.
+#[test]
+#[ignore = "writes pictures to the folder TEAMSAY_PICTURES"]
+fn pictures_of_the_lobbies() {
+    let server = LobbyServer::start();
+    let names = ["Night raid", "Friday chess", "Looking for two more", "Duo"];
+    let mut links = Vec::new();
+    for (i, name) in names.iter().enumerate() {
+        let mut store = Store::open_in_memory().unwrap();
+        let password = if i == 1 { "x" } else { "" };
+        store.found(&[1; 32], &Password(password.into())).unwrap();
+        let id = LobbyServer::add(&server.places, name, store);
+        for n in 0..(4 - i) {
+            let who = Who {
+                nickname: format!("P{n}"),
+                key: key(),
+                password: Password(password.into()),
+            };
+            let address = format!("{}:{id}", server.address);
+            let stats = Arc::new(Stats::default());
+            let wake: Wake = Arc::new(|| {});
+            let link = Link::connect(&address, Trust::FirstUse, who, stats, || None, wake);
+            links.push(server.rt.block_on(link).unwrap());
+        }
+    }
+    let mut s = Screen::offline();
+    s.app.lobbies.server.clone_from(&server.address);
+    for _ in 0..60 {
+        std::thread::sleep(Duration::from_millis(10));
+        s.frame(vec![]);
+    }
+    s.picture("40-lobbies-first");
+    s.scrolled("41-lobbies-first-scrolled", 500.0);
+    s.app.cfg.nickname = "Emma".into();
+    s.app.cfg.face = Some(17);
+    s.app.cfg.bookmarks.push(Bookmark {
+        name: "Friends".into(),
+        address: "voice.test:1".into(),
+        fingerprint: String::new(),
+    });
+    s.app.connect.open = false;
+    s.picture("42-lobbies");
+    s.app.actions.push(Action::NewLobby);
+    s.picture("43-new-lobby");
+}

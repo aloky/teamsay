@@ -35,6 +35,7 @@ pub(super) enum News {
     Server(u32, Option<teamsay_protocol::control::upkeep::About>),
     /// What the server said to this nickname; `None`: it is too old to understand.
     Renamed(String, Option<Renamed>),
+    Lobby(super::lobbies::LobbyNews),
     /// The connection and who has chosen which character.
     Faces(usize, Option<Faces>),
 }
@@ -100,7 +101,7 @@ impl App {
 
     /// What to connect to; a certificate seen before counts more than a link.
     pub(super) fn invited(&self, invite: &Invite) -> Bookmark {
-        let known = self.known.get(&server_key(&invite.address)).is_some();
+        let known = self.known.get(&certificate_key(&invite.address)).is_some();
         let fingerprint = invite.fingerprint.filter(|_| !known);
         Bookmark {
             name: invite.address.clone(),
@@ -188,7 +189,7 @@ impl App {
 
     // ----- the key -----
 
-    fn load_identity(&mut self) -> &crate::identity::Identity {
+    pub(super) fn load_identity(&mut self) -> &crate::identity::Identity {
         self.identity
             .get_or_insert_with(crate::identity::load_or_create)
     }
@@ -399,6 +400,7 @@ impl App {
                 (News::Found(v), _) => self.update = Update::Found(v),
                 (News::Server(n, about), _) => self.server_answered(n, about),
                 (News::Renamed(to, answer), _) => self.renamed(to, answer),
+                (News::Lobby(news), _) => self.lobby_news(news),
                 (News::Faces(conn, faces), _) => self.faces_came(conn, faces),
                 (News::Installed, _) => {
                     let mut args = Vec::new();
