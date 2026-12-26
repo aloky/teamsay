@@ -37,6 +37,21 @@ pub struct Target<'a> {
     pub height: usize,
 }
 
+/// Put into an [`egui::PaintCallback`]: blurs what its rectangle shows so far.
+pub struct Frost {
+    /// The part of the height, from above, in which it grows from nothing to all.
+    pub ramp: f32,
+    /// Mixed into it, so that text on it can be read.
+    pub tint: Color32,
+}
+
+/// Points that become one square of the small picture that is blurred.
+const GRAIN: f32 = 3.0;
+/// How far the blur reaches, in these squares.
+const REACH: usize = 6;
+/// The most of the tint.
+const TINT: f32 = 0.45;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Clip {
     x0: i64,
@@ -94,7 +109,23 @@ impl Painter {
                 y1: size.1 as i64,
             }]
         } else {
-            changed(&self.tiles, &tiles, size)
+            let mut parts = changed(&self.tiles, &tiles, size);
+            // A blur needs everything below it drawn anew.
+            for (blur, _) in frosts(size, pixels_per_point, primitives) {
+                let mut whole = blur;
+                let before = parts.len();
+                parts.retain(|p| {
+                    let apart = !p.meets(blur);
+                    if !apart {
+                        whole = whole.with(*p);
+                    }
+                    apart
+                });
+                if parts.len() < before {
+                    parts.push(whole);
+                }
+            }
+            parts
         };
         (self.tiles, self.size, self.repainted) = (tiles, size, false);
         for part in parts {
@@ -114,8 +145,14 @@ impl Painter {
         pixels_per_point: f32,
         primitives: &[ClippedPrimitive],
     ) {
+        let size = (target.width, target.height);
         for p in primitives {
             let Primitive::Mesh(mesh) = &p.primitive else {
+                for (blur, f) in frosts(size, pixels_per_point, std::slice::from_ref(p)) {
+                    if part.meets(blur) {
+                        frost(target, blur, pixels_per_point, f);
+                    }
+                }
                 continue;
             };
             let Some(texture) = self.textures.get(&mesh.texture_id) else {
@@ -129,6 +166,20 @@ impl Painter {
 }
 
 impl Clip {
+    fn meets(self, other: Self) -> bool {
+        self.x0 < other.x1 && other.x0 < self.x1 && self.y0 < other.y1 && other.y0 < self.y1
+    }
+
+    /// The smallest one with both in it.
+    fn with(self, other: Self) -> Self {
+        Self {
+            x0: self.x0.min(other.x0),
+            y0: self.y0.min(other.y0),
+            x1: self.x1.max(other.x1),
+            y1: self.y1.max(other.y1),
+        }
+    }
+
     /// The part of it inside of `r`, if there is any.
     fn within(self, r: egui::Rect) -> Option<Self> {
         let clip = Self {
@@ -138,6 +189,110 @@ impl Clip {
             y1: (r.max.y.round() as i64).min(self.y1),
         };
         (clip.x0 < clip.x1 && clip.y0 < clip.y1).then_some(clip)
+    }
+}
+
+/// All blurs of a frame and where they are.
+fn frosts(
+    (width, height): (usize, usize),
+    ppp: f32,
+    primitives: &[ClippedPrimitive],
+) -> impl Iterator<Item = (Clip, &Frost)> {
+    primitives.iter().filter_map(move |p| {
+        let Primitive::Callback(c) = &p.primitive else {
+            return None;
+        };
+        let whole = Clip {
+            x0: 0,
+            y0: 0,
+            x1: width as i64,
+            y1: height as i64,
+        };
+        let clip = whole.within(p.clip_rect.intersect(c.rect) * ppp)?;
+        Some((clip, c.callback.downcast_ref::<Frost>()?))
+    })
+}
+
+/// Blurs one part of the picture: makes it small, blurs that and draws it large again.
+fn frost(target: &mut Target<'_>, at: Clip, ppp: f32, f: &Frost) {
+    type Rgb = [f32; 3];
+    let grain = ((GRAIN * ppp).round() as usize).max(1);
+    let (left, top) = (at.x0 as usize, at.y0 as usize);
+    let (width, height) = ((at.x1 - at.x0) as usize, (at.y1 - at.y0) as usize);
+    let (w, h) = (width.div_ceil(grain), height.div_ceil(grain));
+    let rgb = |p: u32| -> Rgb {
+        let [_, r, g, b] = p.to_be_bytes();
+        [r, g, b].map(f32::from)
+    };
+    let mut small = vec![[0.0f32; 3]; w * h];
+    let mut count = vec![0.0f32; w * h];
+    for y in 0..height {
+        let row = (top + y) * target.width + left;
+        for (x, p) in target.pixels[row..row + width].iter().enumerate() {
+            let i = y / grain * w + x / grain;
+            for (sum, c) in small[i].iter_mut().zip(rgb(*p)) {
+                *sum += c;
+            }
+            count[i] += 1.0;
+        }
+    }
+    for (s, n) in small.iter_mut().zip(count) {
+        *s = s.map(|c| c / n);
+    }
+    // First along the rows, then along the columns. The edges go on outside.
+    let bell: Vec<f32> = (0..=2 * REACH)
+        .map(|i| {
+            let far = (i as f32 - REACH as f32) / (REACH as f32 / 2.2);
+            (-0.5 * far * far).exp()
+        })
+        .collect();
+    let all: f32 = bell.iter().sum();
+    let blur = |from: &[Rgb], n: usize, place: &dyn Fn(usize, usize) -> usize, lines: usize| {
+        let mut to = vec![[0.0f32; 3]; from.len()];
+        for line in 0..lines {
+            for i in 0..n {
+                let mut sum = [0.0f32; 3];
+                for (k, weight) in bell.iter().enumerate() {
+                    let near = (i + k).saturating_sub(REACH).min(n - 1);
+                    for (s, c) in sum.iter_mut().zip(from[place(line, near)]) {
+                        *s += weight * c;
+                    }
+                }
+                to[place(line, i)] = sum.map(|c| c / all);
+            }
+        }
+        to
+    };
+    let small = blur(&small, w, &|line, i| line * w + i, h);
+    let small = blur(&small, h, &|line, i| i * w + line, w);
+
+    // Between which two squares a pixel is, and how far from the first.
+    let between = |i: usize, n: usize| {
+        let at = ((i as f32 + 0.5) / grain as f32 - 0.5).clamp(0.0, (n - 1) as f32);
+        let first = at as usize;
+        (first, (first + 1).min(n - 1), at.fract())
+    };
+    let columns: Vec<_> = (0..width).map(|x| between(x, w)).collect();
+    let tint = [f.tint.r(), f.tint.g(), f.tint.b()].map(f32::from);
+    for y in 0..height {
+        let (above, below, down) = between(y, h);
+        let done = (y as f32 / (f.ramp * height as f32).max(1.0)).min(1.0);
+        let much = done * done * (3.0 - 2.0 * done);
+        let row = (top + y) * target.width + left;
+        for (p, &(a, b, right)) in target.pixels[row..row + width].iter_mut().zip(&columns) {
+            let old = rgb(*p);
+            let new: [u8; 3] = std::array::from_fn(|i| {
+                let line = |y: usize| {
+                    let (a, b) = (small[y * w + a][i], small[y * w + b][i]);
+                    a + (b - a) * right
+                };
+                let (a, b) = (line(above), line(below));
+                let soft = a + (b - a) * down;
+                let soft = soft + (tint[i] - soft) * TINT;
+                (old[i] + (soft - old[i]) * much + 0.5) as u8
+            });
+            *p = u32::from_be_bytes([0, new[0], new[1], new[2]]);
+        }
     }
 }
 
@@ -159,6 +314,17 @@ fn tiles((width, height): (usize, usize), ppp: f32, primitives: &[ClippedPrimiti
     let mut vertices = Vec::new();
     for p in primitives {
         let Primitive::Mesh(mesh) = &p.primitive else {
+            for (at, f) in frosts((width, height), ppp, std::slice::from_ref(p)) {
+                let corners = [at.x0, at.y0, at.x1, at.y1].map(|c| c as u64);
+                let what = corners.into_iter().fold(f.ramp.to_bits().into(), stir);
+                for y in at.y0 as usize / TILE..=(at.y1 - 1) as usize / TILE {
+                    let row = y * across;
+                    let (from, to) = (at.x0 as usize / TILE, (at.x1 - 1) as usize / TILE);
+                    for tile in &mut tiles[row + from..=row + to] {
+                        *tile = stir(*tile, what);
+                    }
+                }
+            }
             continue;
         };
         let Some(clip) = whole.within(p.clip_rect * ppp) else {
@@ -573,6 +739,15 @@ mod tests {
                 Color32::BLUE
             };
             p.circle_filled(pos2(150.0, 170.0), 9.0, color);
+            // Below a blur, and something still above it.
+            p.add(egui::Shape::Callback(egui::PaintCallback {
+                rect: Rect::from_min_max(pos2(0.0, 140.0), pos2(200.0, 200.0)),
+                callback: Arc::new(Frost {
+                    ramp: 0.3,
+                    tint: Color32::BLACK,
+                }),
+            }));
+            p.circle_filled(pos2(40.0, 175.0), 8.0, Color32::WHITE);
         });
         let delta = std::mem::take(&mut out.textures_delta);
         (ctx.tessellate(out.shapes, 1.0), delta)
@@ -622,5 +797,35 @@ mod tests {
         assert!(parts[0].y1 <= 64 && parts[0].x1 <= 96, "{parts:?}");
         // The other one has changed as well.
         assert_eq!(changed(&frames[2], &frames[3], SIZE).len(), 2);
+    }
+
+    #[test]
+    fn a_blur_is_soft_and_grows_from_above() {
+        const SIDE: usize = 90;
+        // Black on the left, white on the right.
+        let mut pixels: Vec<u32> = (0..SIDE * SIDE)
+            .map(|i| if i % SIDE < SIDE / 2 { 0 } else { 0x00FF_FFFF })
+            .collect();
+        let mut target = Target {
+            pixels: &mut pixels,
+            width: SIDE,
+            height: SIDE,
+        };
+        let at = Clip {
+            x0: 0,
+            y0: 0,
+            x1: SIDE as i64,
+            y1: SIDE as i64,
+        };
+        let f = Frost {
+            ramp: 0.5,
+            tint: Color32::BLACK,
+        };
+        frost(&mut target, at, 1.0, &f);
+        let row = |y: usize| &pixels[y * SIDE..(y + 1) * SIDE];
+        assert!(row(0).iter().all(|p| [0, 0x00FF_FFFF].contains(p)));
+        let last: Vec<_> = row(SIDE - 1).iter().map(|p| p & 0xFF).collect();
+        assert!(last.windows(2).all(|w| w[0] <= w[1] && w[1] - w[0] < 20));
+        assert!(last[SIDE / 2 - 6] > 10 && last[0] < 5, "{last:?}");
     }
 }

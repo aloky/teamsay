@@ -2006,18 +2006,16 @@ pub fn enter_pressed(ui: &Ui) -> bool {
     ui.input(|i| i.key_pressed(Key::Enter))
 }
 
-/// `rect` in one colour from `solid` down, and above it more and more transparent.
-pub fn fade_down(p: &egui::Painter, rect: Rect, solid: f32, color: Color32) {
-    let mut mesh = egui::Mesh::default();
-    for (y, color) in [(rect.top(), Color32::TRANSPARENT), (solid, color)] {
-        for x in [rect.left(), rect.right()] {
-            mesh.colored_vertex(egui::pos2(x, y), color);
-        }
-    }
-    mesh.add_triangle(0, 1, 2);
-    mesh.add_triangle(1, 2, 3);
-    p.add(mesh);
-    p.rect_filled(rect.with_min_y(solid), 0, color);
+/// What is drawn below `rect` so far is seen as through frosted glass: not at all at its upper
+/// edge and fully from `full` down.
+pub fn frost(p: &egui::Painter, rect: Rect, full: f32) {
+    p.add(egui::Shape::Callback(egui::PaintCallback {
+        rect,
+        callback: std::sync::Arc::new(crate::raster::Frost {
+            ramp: (full - rect.top()) / rect.height(),
+            tint: c::BG,
+        }),
+    }));
 }
 
 /// The logo's mark, at the exact size of its pixels.

@@ -498,11 +498,11 @@ impl App {
                 ),
             )
         };
-        // The list goes on behind the buttons and is gone at their middle.
+        // The list goes on behind the buttons, out of focus.
         let all = screen.with_min_y(screen.bottom() - VOICE_BAR);
         let middle = all.top() + 42.0;
-        widgets::fade_down(ui.painter(), all.with_min_y(middle - 58.0), middle, c::BG);
-        // What cannot be seen there cannot be pressed.
+        widgets::frost(ui.painter(), all, middle);
+        // What cannot be read there cannot be pressed.
         ui.interact(
             all.with_min_y(middle),
             egui::Id::unique("voice bar"),
