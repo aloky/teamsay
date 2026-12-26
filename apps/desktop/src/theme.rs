@@ -23,8 +23,8 @@ pub mod c {
     pub const SECTION: Color32 = hex(0x1A1919);
     pub const NAV: Color32 = hex(0x242323);
     pub const ROW: Color32 = hex(0x242323);
-    /// The side of a group of lines.
-    pub const GROUP_SIDE: Color32 = hex(0x100F0F);
+    /// What a slider runs in.
+    pub const GROOVE: Color32 = hex(0x100F0F);
     pub const PILL: Color32 = hex(0x2B2A2A);
     pub const RAISED: Color32 = hex(0x302F2F);
     pub const CONTROL: Color32 = hex(0x3F3E3E);
@@ -189,9 +189,7 @@ pub fn install(ctx: &egui::Context) {
         s.window_margin = Margin::same(12);
         // Thin bars that appear on hover, like iOS.
         s.scroll = egui::style::ScrollStyle::floating();
-        // What scrolls away melts into the background instead of being cut.
-        s.scroll.fade.strength = 1.0;
-        s.scroll.fade.size = 36.0;
+        s.scroll.fade.strength = 0.0;
 
         let v = &mut style.visuals;
         v.dark_mode = true;

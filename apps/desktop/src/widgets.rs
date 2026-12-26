@@ -309,7 +309,7 @@ fn hue(face: u32) -> f32 {
 
 /// A filled shape with a soft edge. Unlike egui's own it may bend inwards, as long as all of its
 /// edge is seen from its middle.
-fn smooth(points: &[egui::Pos2], color: Color32, pixels_per_point: f32) -> egui::Mesh {
+pub fn smooth(points: &[egui::Pos2], color: Color32, pixels_per_point: f32) -> egui::Mesh {
     let n = points.len();
     let sum = points.iter().fold(Vec2::ZERO, |sum, p| sum + p.to_vec2());
     let mut mesh = egui::Mesh::default();
@@ -545,15 +545,15 @@ fn body(p: &egui::Painter, centre: egui::Pos2, r: f32, shape: u32, color: Color3
 
 /// How the outline of somebody who talks flows: never twice the same.
 #[derive(Clone, Copy, Default)]
-struct Wave {
-    time: f32,
+pub struct Wave {
+    pub time: f32,
     /// 0: the outline stands still.
-    strength: f32,
+    pub strength: f32,
 }
 
 impl Wave {
     /// Where a point of the still outline is now; both are seen from the centre.
-    fn moved(self, at: Vec2) -> Vec2 {
+    pub fn moved(self, at: Vec2) -> Vec2 {
         if self.strength == 0.0 {
             return at;
         }
@@ -910,10 +910,9 @@ pub fn row(ui: &mut Ui, height: f32, add: impl FnOnce(&mut Ui)) -> Response {
     clickable(resp)
 }
 
-/// Lines that belong together, on a raised card. Nothing is drawn if `add` adds nothing.
+/// Lines that belong together, on a flat card. Nothing is drawn if `add` adds nothing.
 pub fn group<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
-    const DEPTH: f32 = 3.0;
-    let below = [(); 2].map(|()| ui.painter().add(egui::Shape::Noop));
+    let below = ui.painter().add(egui::Shape::Noop);
     let tag = egui::UiStackInfo::default().with_tag(GROUP);
     let r = ui.scope_builder(UiBuilder::new().ui_stack_info(tag), |ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
@@ -922,11 +921,9 @@ pub fn group<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     });
     let card = r.response.rect;
     if card.height() > 1.0 {
-        let shape = |rect, fill| egui::epaint::RectShape::filled(rect, size::CARD_RADIUS, fill);
-        let side = card.with_max_y(card.bottom() + DEPTH);
-        ui.painter().set(below[0], shape(side, c::GROUP_SIDE));
-        ui.painter().set(below[1], shape(card, c::ROW));
-        ui.add_space(DEPTH + 6.0);
+        let shape = egui::epaint::RectShape::filled(card, size::CARD_RADIUS, c::ROW);
+        ui.painter().set(below, shape);
+        ui.add_space(9.0);
     }
     r.inner
 }
@@ -999,17 +996,12 @@ fn tint(glyph: &str) -> Color32 {
     }
 }
 
-/// A sign on a rounded square of its colour, with the thickness of a button.
+/// A sign on a flat rounded square of its colour.
 fn sign(p: &egui::Painter, centre: egui::Pos2, d: f32, glyph: &str, color: Color32) {
     let rect = Rect::from_center_size(centre, Vec2::splat(d));
-    let radius = d * 0.3;
-    let depth = (d * 0.07).round().max(2.0);
-    let on = |t: f32| c::SECTION.lerp_to_gamma(color, t);
-    p.rect_filled(rect, radius, on(0.12));
-    let face = rect.with_max_y(rect.bottom() - depth);
-    p.rect_filled(face, radius, on(0.27));
+    p.rect_filled(rect, d * 0.3, c::SECTION.lerp_to_gamma(color, 0.27));
     p.text(
-        face.center(),
+        rect.center(),
         Align2::CENTER_CENTER,
         glyph,
         icon(glyph, (d * 0.54).round()),
@@ -1036,6 +1028,12 @@ fn emblem(p: &egui::Painter, rect: Rect, glyph: &str, color: Color32) {
         icon(glyph, (rect.width() * 0.52).round()),
         on,
     );
+}
+
+/// An [`emblem`] as a part of a line.
+pub fn badge(ui: &mut Ui, glyph: &str, d: f32, color: Color32) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(d), Sense::hover());
+    emblem(ui.painter(), rect, glyph, color);
 }
 
 /// What stands in a line of a [`group`].
@@ -1530,22 +1528,6 @@ impl<'a> Head<'a> {
         }
     }
 
-    fn color(&self) -> Color32 {
-        match self.art {
-            Art::Sign(_, color) => color,
-            Art::Person(user, mood) => backdrop(mood.face.unwrap_or(user)),
-        }
-    }
-
-    /// Where the middle of the picture is, from the top left corner of the sheet.
-    fn centre(&self, width: f32) -> Vec2 {
-        if self.middle {
-            vec2(width / 2.0, 48.0)
-        } else {
-            vec2(EDGE + 18.0, 40.0)
-        }
-    }
-
     /// True if the cross was clicked.
     fn show(&self, ui: &mut Ui) -> bool {
         let top = ui.cursor().min;
@@ -1595,52 +1577,6 @@ impl<'a> Head<'a> {
             .on_hover_text(tr("Close", "Закрыть"))
             .clicked()
     }
-}
-
-/// A light on the rounded card `rect`, brightest at `centre` and gone at `reach`.
-fn glow(p: &egui::Painter, rect: Rect, centre: egui::Pos2, reach: f32, color: Color32) {
-    const RAYS: u32 = 72;
-    const RINGS: u32 = 6;
-    let radius = f32::from(size::SHEET_RADIUS);
-    let inner = rect.shrink(radius);
-    let holds = |at: egui::Pos2| inner.distance_to_pos(at) <= radius;
-    let mut mesh = egui::Mesh::default();
-    mesh.colored_vertex(centre, color.gamma_multiply(0.26));
-    for ray in 0..RAYS {
-        let angle = std::f32::consts::TAU * ray as f32 / RAYS as f32;
-        let along = Vec2::angled(angle);
-        // How far it is to the edge of the card.
-        let (mut near, mut far) = (0.0, reach);
-        if holds(centre + along * reach) {
-            near = reach;
-        } else {
-            for _ in 0..10 {
-                let half = f32::midpoint(near, far);
-                if holds(centre + along * half) {
-                    near = half;
-                } else {
-                    far = half;
-                }
-            }
-        }
-        for ring in 1..=RINGS {
-            let r = near.min(reach * ring as f32 / RINGS as f32);
-            let left = 1.0 - r / reach;
-            let color = color.gamma_multiply(0.26 * left * left);
-            mesh.colored_vertex(centre + along * r, color);
-        }
-    }
-    let at = |ray: u32, ring: u32| 1 + (ray % RAYS) * RINGS + ring;
-    for ray in 0..RAYS {
-        mesh.add_triangle(0, at(ray, 0), at(ray + 1, 0));
-        for ring in 1..RINGS {
-            let (a, b) = (at(ray, ring - 1), at(ray + 1, ring - 1));
-            let (c, d) = (at(ray, ring), at(ray + 1, ring));
-            mesh.add_triangle(a, c, d);
-            mesh.add_triangle(a, d, b);
-        }
-    }
-    p.add(egui::Shape::mesh(mesh));
 }
 
 /// A sheet slides up from the bottom. Returns what `add` does and whether the sheet has
@@ -1731,8 +1667,6 @@ fn sheet_with<R>(
                 vec2(width, slide.height),
             );
             let swipe = ui.interact(whole, id.with("swipe"), Sense::drag());
-            let at = whole.min + head.centre(width);
-            glow(ui.painter(), whole.shrink(1.0), at, 170.0, head.color());
             let (handle, _) =
                 ui.allocate_exact_size(vec2(ui.available_width(), 6.0), Sense::hover());
             ui.painter().rect_filled(
@@ -2025,7 +1959,7 @@ const TRACK: f32 = 12.0;
 fn track(ui: &Ui, rect: Rect, at: f32, fill: Color32) {
     let bar = Rect::from_center_size(rect.center(), vec2(rect.width(), TRACK));
     let p = ui.painter();
-    p.rect_filled(bar, TRACK / 2.0, c::GROUP_SIDE);
+    p.rect_filled(bar, TRACK / 2.0, c::GROOVE);
     let full = bar.with_max_x(egui::lerp(bar.x_range(), at));
     if full.width() >= TRACK {
         p.rect_filled(full, TRACK / 2.0, fill);

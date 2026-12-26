@@ -6,8 +6,9 @@ with the logo and the site. English, one word: **TeamSay**.
 
 ## Screens
 
-- **Start**: saved servers as raised cards, or the form for a new one (address and nickname;
-  the certificate fingerprint only on request).
+- **Start**: the logo, alive, among four characters, one of them the user's, and a greeting. Below,
+  saved servers as raised cards and the pages of the settings, or the form for a new server
+  (address and nickname; the certificate fingerprint only on request).
 - **Channels**: the channel we are in is an open card with its people, four in a row. The
   others are raised "doors": icon, name, who is inside, their characters; a small lock or shield
   before the name if there is a password or only some roles may enter. Below, always in the same
@@ -19,9 +20,9 @@ with the logo and the site. English, one word: **TeamSay**.
   the message field.
 - **Two menus**: the dots are about the server, the gear is about the user and the app. "Disconnect
   from the server" leaves the one, "Quit TeamSay" the other; no button just says "Quit".
-- **Sheets**: menu, channel, person, settings, questions. A card that floats above the edge of
-  the window, with a light in the colour of its emblem. The emblem and the heading stand at the
-  left; a question is bigger and in the middle. Below, lines are gathered in raised
+- **Sheets**: menu, channel, person, settings, questions. A plain card that floats above the edge of
+  the window, without lights or gradients. The emblem and the heading stand at the
+  left; a question is bigger and in the middle. Below, lines are gathered in flat
   groups: a coloured sign, the text, how it is now, and an arrow if it leads to something else.
   The main action is an orange button, what does harm is a group of its own at the end. Sheets slide up from the bottom and
   close with the cross, a swipe down, a click outside or Esc. The buttons that answer a
@@ -72,14 +73,18 @@ the last one in place. They cannot be pressed (`src/toasts.rs`).
 
 ## Motion
 
-What changes its place moves there, so that the eye can follow; nothing moves for its own sake.
+What changes its place moves there, so that the eye can follow; nothing moves for its own sake,
+except the logo on the start screen.
 
 - A room one enters opens, the one left closes, the people glide between them and to their new
   places when somebody comes or goes. Somebody new grows out of nothing.
 - The channels, the chat and the start come from the side with a fade, sheets from below.
+- The logo on the start screen (`src/hero.rs`): its outline flows, it blinks and looks at the pointer,
+  and hops when clicked; the characters around it talk in turn. 30 frames a second, none while the
+  window is in the background.
 - The chosen tab changes its colour. Notices come from below, move up for the next one and sink.
 - Fast at first, slower at the end, over after about a third of a second (`src/motion.rs`).
-  Then no more frames are drawn.
+  Then no more frames are drawn, except for the logo and voices.
 - Off when the system is asked for less movement (Windows: Animation effects, macOS: Reduce
   motion).
 
@@ -110,7 +115,7 @@ Inter (SIL OFL): SemiBold for names, headings and buttons, Regular for the rest.
 
 Window 360×640, at least 300×440. Margin 12, below the lowest thing 18; cards 18, rows 14, fields 12, sheets 24 px radius,
 8 px from the window. Lines of a group 40 px high, their signs 26 px.
-Wide buttons 44 px high, the microphone 64 px wide. Scrolled content fades out at the edges.
+Wide buttons 44 px high, the microphone 64 px wide. Scrolled content is cut at the edges, it does not fade.
 
 ## Icons
 

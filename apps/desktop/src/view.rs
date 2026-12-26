@@ -674,30 +674,39 @@ impl App {
 
     fn start_screen(&mut self, ui: &mut Ui, enter: (f32, f32), act: &mut Vec<Action>) {
         let form = self.connect.open || self.cfg.bookmarks.is_empty();
-        bar(ui, |ui| {
+        page(ui, enter, |ui| {
+            // The form has more below.
+            let height = if form { 108.0 } else { 126.0 };
+            let busy = matches!(self.conn, Conn::Connecting { .. });
+            let top = crate::hero::hero(ui, height, self.cfg.face, busy);
+            // Beside the logo instead of a line of their own above it.
+            let mut corners = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(top.with_max_y(top.top() + HEADER_BUTTON))
+                    .layout(Layout::left_to_right(Align::Center)),
+            );
             if self.connect.open
                 && !self.cfg.bookmarks.is_empty()
-                && round_button(ui, icon::CARET_LEFT, HEADER_BUTTON, Tone::Soft)
+                && round_button(&mut corners, icon::CARET_LEFT, HEADER_BUTTON, Tone::Soft)
                     .on_hover_text(tr("Back to the servers", "К списку серверов"))
                     .clicked()
             {
                 self.connect.open = false;
                 self.connect.error = None;
             }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            corners.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 self.own_button(ui, act);
             });
-        });
-        page(ui, enter, |ui| {
             ui.vertical_centered(|ui| {
-                ui.add_space(8.0);
-                // The first time there is more below.
-                let first = validate_nickname(&self.cfg.nickname).is_none();
-                widgets::logo(ui, if first { 52.0 } else { 76.0 });
-                ui.add_space(4.0);
+                ui.spacing_mut().item_spacing.y = 2.0;
                 ui.label(RichText::new("TeamSay").font(semibold(22.0)));
+                let words = match validate_nickname(&self.cfg.nickname) {
+                    Some(nick) => tf!("Hello, {nick}!", "Привет, {nick}!"; nick),
+                    None => tr("Voice chat for your people", "Голосовой чат для своих").into(),
+                };
+                ui.add(egui::Label::new(secondary(&words)).truncate());
             });
-            ui.add_space(14.0);
+            ui.add_space(6.0);
             if let Conn::Connecting { address, .. } = &self.conn {
                 ui.vertical_centered(|ui| {
                     ui.label(secondary(&tf!(
@@ -715,20 +724,28 @@ impl App {
                 ui.add_space(8.0);
             }
             if form {
-                self.update_row(ui, act);
+                group(ui, |ui| self.update_row(ui, act));
                 self.connect_form(ui, act);
             } else {
+                group(ui, |ui| self.update_row(ui, act));
                 self.saved_servers(ui, act);
-                self.update_row(ui, act);
+                ui.add_space(6.0);
+                ui.spacing_mut().item_spacing.y = 0.0;
+                widgets::caption(ui, own_heading());
+                group(ui, |ui| self.page_rows(ui, act));
             }
         });
     }
 
     fn saved_servers(&self, ui: &mut Ui, act: &mut Vec<Action>) {
+        ui.scope(|ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            widgets::caption(ui, tr("Your servers", "Ваши серверы"));
+        });
         for b in &self.cfg.bookmarks {
             let mut dots = false;
             let r = widgets::plate(ui, |ui| {
-                widgets::tile(ui, icon::HARD_DRIVES, 34.0, true);
+                widgets::badge(ui, icon::HARD_DRIVES, 36.0, c::ACCENT);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     dots = round_button(ui, icon::DOTS_THREE, 28.0, Tone::Bare).clicked();
                     ui.with_layout(Layout::top_down(Align::Min), |ui| {
@@ -1129,6 +1146,25 @@ impl App {
     fn own_menu(&self, ui: &mut Ui, act: &mut Vec<Action>) {
         ui.spacing_mut().item_spacing.y = 0.0;
         group(ui, |ui| self.update_row(ui, act));
+        group(ui, |ui| {
+            self.page_rows(ui, act);
+            if menu_row(ui, icon::KEY, tr("My key…", "Мой ключ…"), false).clicked() {
+                act.push(Action::Open(Sheet::Key));
+            }
+            let quit = tr("Quit TeamSay", "Закрыть TeamSay");
+            if menu_row(ui, icon::POWER, quit, false).clicked() {
+                act.push(Action::Quit);
+            }
+        });
+        ui.vertical_centered(|ui| {
+            let version = env!("CARGO_PKG_VERSION");
+            let text = format!("TeamSay {version} · © 2026 novo.kg");
+            ui.label(secondary(&text).font(regular(12.0)));
+        });
+    }
+
+    /// The pages of the settings, each with how it is now.
+    fn page_rows(&self, ui: &mut Ui, act: &mut Vec<Action>) {
         let microphone = match &*self.cfg.input {
             "" => tr("Default", "По умолчанию"),
             name => name,
@@ -1153,25 +1189,11 @@ impl App {
                 SettingsPage::App,
             ),
         ];
-        group(ui, |ui| {
-            for (glyph, text, value, page) in pages {
-                if page_row(ui, glyph, text, value).clicked() {
-                    act.push(Action::OpenSettings(page));
-                }
+        for (glyph, text, value, page) in pages {
+            if page_row(ui, glyph, text, value).clicked() {
+                act.push(Action::OpenSettings(page));
             }
-            if menu_row(ui, icon::KEY, tr("My key…", "Мой ключ…"), false).clicked() {
-                act.push(Action::Open(Sheet::Key));
-            }
-            let quit = tr("Quit TeamSay", "Закрыть TeamSay");
-            if menu_row(ui, icon::POWER, quit, false).clicked() {
-                act.push(Action::Quit);
-            }
-        });
-        ui.vertical_centered(|ui| {
-            let version = env!("CARGO_PKG_VERSION");
-            let text = format!("TeamSay {version} · © 2026 novo.kg");
-            ui.label(secondary(&text).font(regular(12.0)));
-        });
+        }
     }
 
     /// Asked once: closing the window and quitting are not the same.

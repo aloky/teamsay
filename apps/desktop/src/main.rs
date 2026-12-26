@@ -15,6 +15,7 @@
 
 mod app;
 mod config;
+mod hero;
 mod icon;
 mod identity;
 mod invite;

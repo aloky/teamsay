@@ -1391,3 +1391,21 @@ fn pictures_of_the_sheets() {
     s.app.copying_key = true;
     s.picture("20-copy-key");
 }
+
+/// Not a test: pictures of the start screen, the first time and later.
+#[test]
+#[ignore = "writes pictures to the folder TEAMSAY_PICTURES"]
+fn pictures_of_the_start() {
+    let mut s = Screen::offline();
+    s.picture("21-first");
+    s.app.cfg.nickname = "Tester".into();
+    s.app.cfg.face = Some(17);
+    for (name, address) in [("Friends", "voice.test:1"), ("Work", "work.test:1")] {
+        s.app.cfg.bookmarks.push(Bookmark {
+            name: name.into(),
+            address: address.into(),
+            fingerprint: String::new(),
+        });
+    }
+    s.picture("22-start");
+}

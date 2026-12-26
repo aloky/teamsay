@@ -3859,3 +3859,33 @@ tr Giriş ve çıkış sesleri
 uk Звуки входу й виходу
 kk Кіру және шығу дыбыстары
 ky Кирүү жана чыгуу үндөрү
+
+= Hello, {nick}!
+de Hallo, {nick}!
+es ¡Hola, {nick}!
+fr Bonjour, {nick} !
+pt Olá, {nick}!
+tr Merhaba, {nick}!
+uk Привіт, {nick}!
+kk Сәлем, {nick}!
+ky Салам, {nick}!
+
+= Voice chat for your people
+de Sprachchat für deine Leute
+es Chat de voz para tu gente
+fr Le chat vocal entre vous
+pt Chat de voz para a sua turma
+tr Ekibiniz için sesli sohbet
+uk Голосовий чат для своїх
+kk Өз адамдарыңызға арналған дауыстық чат
+ky Өз адамдарыңыз үчүн үн чаты
+
+= Your servers
+de Deine Server
+es Tus servidores
+fr Vos serveurs
+pt Seus servidores
+tr Sunucularınız
+uk Ваші сервери
+kk Сіздің серверлеріңіз
+ky Сиздин серверлериңиз
