@@ -496,6 +496,27 @@ impl Store {
         Ok(token)
     }
 
+    /// Lets `token`, chosen by whoever set the server up, make the first owner. It works until
+    /// there is one. Returns false if there is already.
+    pub fn offer_owner_token(&mut self, token: &str) -> Result<bool, StoreError> {
+        let tx = self.db.transaction()?;
+        let owned: bool = tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM users WHERE is_owner = 1)",
+            [],
+            |r| r.get(0),
+        )?;
+        if owned {
+            return Ok(false);
+        }
+        tx.execute("DELETE FROM owner_tokens", [])?;
+        tx.execute(
+            "INSERT INTO owner_tokens (hash, expires_at) VALUES (?1, ?2)",
+            params![auth::token_hash(token).as_slice(), i64::MAX],
+        )?;
+        tx.commit()?;
+        Ok(true)
+    }
+
     /// Uses up `token` and makes `user` the owner. The events are what changed.
     pub fn claim_owner(&mut self, user: u32, token: &str) -> Result<Vec<StateEvent>, StoreError> {
         let tx = self.db.transaction()?;
@@ -1419,6 +1440,23 @@ mod tests {
         let token = s.new_owner_token(Duration::from_secs(60)).unwrap();
         s.claim_owner(b.id, &token).unwrap();
         assert_eq!(roles(&s), [(b.id, RoleId::OWNER), (a.id, RoleId::ADMIN)]);
+    }
+
+    #[test]
+    fn a_chosen_owner_token_makes_only_the_first_owner() {
+        let mut s = Store::open_in_memory().unwrap();
+        let a = s.login(&[1; 32], "a").unwrap();
+        let b = s.login(&[2; 32], "b").unwrap();
+        // Every start offers it again.
+        assert!(s.offer_owner_token("chosen").unwrap());
+        assert!(s.offer_owner_token("chosen").unwrap());
+        s.claim_owner(a.id, "chosen").unwrap();
+        assert!(!s.offer_owner_token("chosen").unwrap());
+        assert_eq!(
+            refused(s.claim_owner(b.id, "chosen")),
+            ErrorCode::InvalidToken
+        );
+        assert_eq!(roles(&s), [(a.id, RoleId::OWNER)]);
     }
 
     #[test]

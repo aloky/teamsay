@@ -18,6 +18,9 @@ use teamsay_transport::ServerIdentity;
 
 /// With more users a full snapshot might not fit one control frame.
 const MAX_PEERS: usize = 200;
+/// Environment variable for control panels, which make up a secret and show it to their user.
+const OWNER_TOKEN: &str = "TEAMSAY_OWNER_TOKEN";
+const MIN_OWNER_TOKEN: usize = 24;
 
 #[derive(Parser)]
 #[command(name = "teamsay-server", version, about = "TeamSay voice server")]
@@ -28,7 +31,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Run the voice server.
+    /// Run the voice server. While it has no owner, the token in the environment variable
+    /// TEAMSAY_OWNER_TOKEN makes one, as a token from `owner-token` does.
     Serve {
         /// UDP address to listen on.
         #[arg(long, default_value_t = SocketAddr::from(([0, 0, 0, 0], teamsay_transport::DEFAULT_PORT)))]
@@ -343,6 +347,7 @@ async fn main() -> anyhow::Result<()> {
             let server_name = store
                 .server_name(server_name.as_deref())?
                 .unwrap_or_else(|| RelayConfig::default().server_name);
+            offer_owner_token(&mut store)?;
             let endpoint = teamsay_transport::server_endpoint(bind, &id)
                 .with_context(|| format!("cannot listen on {bind}"))?;
             if !store.has_password()? {
@@ -370,6 +375,22 @@ async fn main() -> anyhow::Result<()> {
             endpoint.close(0u32.into(), b"server shutting down");
             endpoint.wait_idle().await;
         }
+    }
+    Ok(())
+}
+
+fn offer_owner_token(store: &mut Store) -> anyhow::Result<()> {
+    let token = std::env::var(OWNER_TOKEN).unwrap_or_default();
+    let token = token.trim();
+    if token.is_empty() {
+        return Ok(());
+    }
+    anyhow::ensure!(
+        token.len() >= MIN_OWNER_TOKEN,
+        "{OWNER_TOKEN} must be random and have at least {MIN_OWNER_TOKEN} characters"
+    );
+    if store.offer_owner_token(token)? {
+        tracing::info!("no owner yet: the token in {OWNER_TOKEN} makes one");
     }
     Ok(())
 }

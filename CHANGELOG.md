@@ -9,6 +9,7 @@ A server for a Raspberry Pi. This version works with servers from 0.2.0 on.
 ### New
 
 - **Server for 64-bit ARM**: a Raspberry Pi with a 64-bit system and cheap ARM servers. The install command and the Docker image are the same as before and pick the right one. We have not tried it on a real Raspberry Pi yet, so tell us how it works on yours.
+- **An owner token of your own choice** for control panels such as Dokploy: the server takes it from `TEAMSAY_OWNER_TOKEN` until it has an owner.
 
 ### Fixed
 
