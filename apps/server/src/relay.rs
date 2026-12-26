@@ -31,6 +31,7 @@ use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use teamsay_protocol::channel::Password;
+use teamsay_protocol::control::upkeep::Ask;
 use teamsay_protocol::control::{
     CONTROL_VERSION, Channel, ChatTarget, ClientMsg, ErrorCode, LeaveCause, PublicKey,
     RefuseReason, Request, ServerMsg, Snapshot, StateEvent, User, hello_version, validate_chat,
@@ -44,6 +45,7 @@ use teamsay_transport::quinn::{Connection, Endpoint, Incoming, RecvStream, SendS
 use teamsay_transport::{CLOSE_BANNED, CLOSE_KICKED};
 
 use crate::store::{Login, Store, StoreError};
+use crate::upkeep::Upkeep;
 
 /// Time a new connection has to open the control stream and authenticate.
 pub const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
@@ -52,6 +54,7 @@ const CONTROL_QUEUE: usize = 256;
 /// Pings answered per user per second, apart from the request limit so that a burst
 /// of requests cannot make the server look dead. The rest are ignored.
 const MAX_PINGS_PER_SEC: u32 = 5;
+const MAX_UPKEEP_PER_SEC: u32 = 3;
 /// Passwords tried per user per second: checking one is slow on purpose.
 const MAX_PASSWORDS_PER_SEC: u32 = 1;
 /// Before the answer to a wrong server password.
@@ -72,6 +75,7 @@ pub struct RelayConfig {
     /// Channels of a new server, in display order. Ignored once the database has any.
     /// New users join the first.
     pub channels: Vec<String>,
+    pub upkeep: Upkeep,
 }
 
 impl Default for RelayConfig {
@@ -82,6 +86,7 @@ impl Default for RelayConfig {
             max_control_per_sec: 20,
             server_name: "TeamSay".into(),
             channels: vec!["Lobby".into()],
+            upkeep: Upkeep::default(),
         }
     }
 }
@@ -459,6 +464,7 @@ impl Relay {
         let reason = tokio::select! {
             r = self.control_loop(id, session, &mut recv) => r,
             e = self.voice_loop(id, &conn) => e.to_string(),
+            r = self.upkeep_loop(id, session, &conn) => r,
         };
 
         self.unregister(id, session);
@@ -611,6 +617,44 @@ impl Relay {
             members.by_id.remove(&id);
             let cause = LeaveCause::Left;
             members.announce(StateEvent::UserLeft { user: id, cause });
+        }
+    }
+
+    /// Answers the owner's questions about the server itself, one at a time; returns why it
+    /// ended.
+    async fn upkeep_loop(&self, id: u32, session: u64, conn: &Connection) -> String {
+        let mut limiter = RateLimiter::new(MAX_UPKEEP_PER_SEC);
+        loop {
+            let (mut send, mut recv) = match conn.accept_bi().await {
+                Ok(s) => s,
+                Err(e) => return e.to_string(),
+            };
+            let owner = || {
+                let members = self.members.read().expect("members lock");
+                let me = members.by_id.get(&id).filter(|m| m.session == session);
+                me.is_some_and(|m| m.user.role == RoleId::OWNER)
+            };
+            if !limiter.allow(Instant::now()) || !owner() {
+                continue;
+            }
+            let answer = async {
+                let mut buf = Vec::new();
+                if !read_frame(&mut recv, &mut buf).await.ok()? {
+                    return None;
+                }
+                let about = match Ask::decode(&buf).ok()? {
+                    Ask::About => self.cfg.upkeep.about(),
+                    Ask::Update => {
+                        tracing::info!(user = id, "the owner asks for an update");
+                        self.cfg.upkeep.update()
+                    }
+                };
+                buf.clear();
+                about.encode_frame(&mut buf);
+                write_frames(&mut send, &buf).await.ok()?;
+                send.finish().ok()
+            };
+            let _ = tokio::time::timeout(HELLO_TIMEOUT, answer).await;
         }
     }
 

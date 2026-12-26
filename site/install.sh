@@ -23,8 +23,9 @@ fail() {
 server() { (cd / && runuser -u teamsay -- "$BIN" "$@" --data-dir "$DATA"); }
 
 uninstall() {
-    systemctl disable --now teamsay 2> /dev/null || true
-    rm -f "$BIN" "$UNIT"
+    systemctl disable --now teamsay teamsay-update.path 2> /dev/null || true
+    rm -f "$BIN" "$UNIT" "${UNIT%.service}-update.service" "${UNIT%.service}-update.path"
+    rm -rf /usr/local/lib/teamsay /var/lib/teamsay-update
     systemctl daemon-reload
     say "TeamSay is removed. Its data is still in $DATA."
 }
@@ -110,8 +111,8 @@ main \"\$@\"" install.sh ${args[@]+"${args[@]}"}
     id teamsay > /dev/null 2>&1 ||
         useradd --system --user-group --home-dir "$DATA" --shell /usr/sbin/nologin teamsay
     install -d -m 700 -o teamsay -g teamsay "$DATA"
-    install -m 755 "$tmp/files/teamsay-server" "$BIN"
-    install -m 644 "$tmp/files/teamsay.service" "$UNIT"
+    # The script that the button in the app runs later knows where everything belongs.
+    bash "$tmp/files/update.sh" place "$tmp/files"
     if [ -n "$backup" ]; then
         systemctl stop teamsay 2> /dev/null || true
         server restore --replace < "$backup" || {
@@ -123,6 +124,7 @@ main \"\$@\"" install.sh ${args[@]+"${args[@]}"}
     open_port
     systemctl daemon-reload
     systemctl enable --quiet teamsay
+    systemctl enable --quiet --now teamsay-update.path
     systemctl restart teamsay
 
     # It writes the database first and may still find the port taken.
@@ -158,7 +160,8 @@ main \"\$@\"" install.sh ${args[@]+"${args[@]}"}
     fi
     echo
     echo "If nobody can connect, allow UDP port $PORT in the control panel of your hosting."
-    echo "To update, run the same command again. Log: journalctl -u teamsay"
+    echo "The owner updates the server in the app, or run the same command again."
+    echo "Log: journalctl -u teamsay"
 }
 
 main "$@"

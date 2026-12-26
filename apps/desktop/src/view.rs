@@ -227,7 +227,7 @@ impl App {
 
     fn menu_button(&self, ui: &mut Ui, act: &mut Vec<Action>) {
         let r = round_button(ui, icon::DOTS_THREE, HEADER_BUTTON, Tone::Bare);
-        if self.update_waits() {
+        if self.update_waits() || self.server_update_waits() {
             widgets::news_dot(ui, r.rect.right_top() + vec2(-7.0, 9.0));
         }
         if r.on_hover_text(tr("Menu", "Меню")).clicked() {
@@ -885,6 +885,7 @@ impl App {
     fn main_menu(&self, ui: &mut Ui, act: &mut Vec<Action>) {
         ui.spacing_mut().item_spacing.y = 0.0;
         self.update_row(ui, act);
+        self.server_update_row(ui, act);
         if let Some(o) = self.online() {
             let s = o.link.conn().stats();
             let loss = if s.path.sent_packets > 0 {
@@ -1063,6 +1064,10 @@ impl App {
                 tr("Transfer the server", "Передать сервер"),
                 tr("Transfer", "Передать"),
             ),
+            AdminDialog::UpdateServer => (
+                tr("Update the server", "Обновить сервер"),
+                tr("Update", "Обновить"),
+            ),
         };
         // What cannot be undone needs a click.
         let final_step = matches!(
@@ -1070,6 +1075,7 @@ impl App {
             AdminDialog::Delete { .. }
                 | AdminDialog::DeleteRole { .. }
                 | AdminDialog::Transfer { .. }
+                | AdminDialog::UpdateServer
         );
         let danger = matches!(
             d,
@@ -1172,6 +1178,12 @@ impl App {
                         "“{name}” becomes the owner and you get the highest role. Only the new owner or a command on the server can give it back.", "Владельцем станет «{name}», а вы получите высшую роль. Вернуть сервер \
                          сможет только новый владелец или команда на сервере."; name));
             }
+            AdminDialog::UpdateServer => {
+                ui.label(tr(
+                    "Everybody is disconnected for a few seconds and then comes back. If the new version does not start, the old one returns with its data.",
+                    "Все отключатся на несколько секунд и вернутся сами. Если новая версия не запустится, вернётся старая вместе с данными.",
+                ));
+            }
         });
         if chosen.is_none() && !final_step && enter_pressed(ui) {
             chosen = Some(Answer::Yes);
@@ -1183,6 +1195,11 @@ impl App {
                 return;
             }
             None => return,
+        }
+        if matches!(d, AdminDialog::UpdateServer) {
+            self.actions.push(Action::UpdateServer);
+            self.admin_dialog = None;
+            return;
         }
         if let AdminDialog::Connect {
             bookmark, password, ..
@@ -1260,6 +1277,7 @@ impl App {
                 })
             }
             AdminDialog::DeleteRole { role, .. } => Some(Request::DeleteRole { role }),
+            AdminDialog::UpdateServer => None,
             AdminDialog::Transfer { user, .. } => Some(Request::SetRole {
                 user,
                 role: RoleId::OWNER,

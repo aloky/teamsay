@@ -2,6 +2,18 @@
 
 What is new in every version, for the people who use it. The text of a version is also the text of its [release](https://github.com/aloky/teamsay/releases).
 
+## 0.6.0 - 2026-12-26
+
+The server updates with one click too. This version works with servers from 0.2.0 on.
+
+### New
+
+- **Update the server from the app.** When there is a new version, the owner sees it in the menu and presses one button. The server saves its data, downloads and checks the new version and starts again; everybody comes back after a few seconds. If the new version does not start, the old one returns with its data. This is for Linux servers installed with our command: run that command once more to get this version, from then on the button does it. In Docker and on Windows the app says that there is a new version and where to read how to get it.
+
+### Improved
+
+- The server also stops cleanly when a container is stopped with SIGTERM.
+
 ## 0.5.0 - 2026-12-26
 
 Others hear you, not your fan. This version works with servers from 0.2.0 on.

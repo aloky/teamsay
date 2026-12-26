@@ -1,0 +1,8 @@
+[Unit]
+Description=The owner's request to update the TeamSay voice server
+
+[Path]
+PathExists=/var/lib/teamsay/update-request
+
+[Install]
+WantedBy=multi-user.target

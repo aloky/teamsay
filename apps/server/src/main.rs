@@ -14,6 +14,7 @@ use teamsay_protocol::moderation::{AuditAction, RoleId};
 use teamsay_server::backup;
 use teamsay_server::relay::{Relay, RelayConfig};
 use teamsay_server::store::Store;
+use teamsay_server::upkeep::Upkeep;
 use teamsay_transport::ServerIdentity;
 
 /// With more users a full snapshot might not fit one control frame.
@@ -360,6 +361,7 @@ async fn main() -> anyhow::Result<()> {
                     max_peers,
                     server_name,
                     channels: checked,
+                    upkeep: Upkeep::from_env(),
                     ..RelayConfig::default()
                 },
                 store,
@@ -367,7 +369,7 @@ async fn main() -> anyhow::Result<()> {
             tracing::info!(server = %relay.server_name(), channels = ?relay.channel_names(), "ready");
             tokio::select! {
                 () = relay.serve(endpoint.clone()) => {}
-                res = tokio::signal::ctrl_c() => {
+                res = asked_to_stop() => {
                     res.context("cannot listen for shutdown signal")?;
                     tracing::info!("shutting down");
                 }
@@ -377,6 +379,21 @@ async fn main() -> anyhow::Result<()> {
         }
     }
     Ok(())
+}
+
+/// SIGINT or, on Unix, SIGTERM: the first process of a container would ignore it.
+async fn asked_to_stop() -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        let mut term = signal(SignalKind::terminate())?;
+        tokio::select! {
+            res = tokio::signal::ctrl_c() => res,
+            _ = term.recv() => Ok(()),
+        }
+    }
+    #[cfg(not(unix))]
+    tokio::signal::ctrl_c().await
 }
 
 fn offer_owner_token(store: &mut Store) -> anyhow::Result<()> {

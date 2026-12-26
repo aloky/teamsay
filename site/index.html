@@ -49,7 +49,7 @@
     </div>
     <p class="or">Your own server, in one command on Linux:</p>
     <pre class="line"><code>curl -fsSL https://teamsay.novo.kg/install.sh | bash</code></pre>
-    <p class="note">The app: Windows 10 and 11 (x64), macOS 11 or newer. Early version 0.5, <a href="/changes">see what’s new</a>.</p>
+    <p class="note">The app: Windows 10 and 11 (x64), macOS 11 or newer. Early version 0.6, <a href="/changes">see what’s new</a>.</p>
   </section>
 
   <div class="wrap">
@@ -180,6 +180,7 @@
       <p>It downloads the server, checks it, starts it together with the system, opens the port in ufw or firewalld and prints the address and a one-time owner token. Enter the token in the client under ⋯ → Become owner…</p>
       <p>Some hosting providers also need UDP&nbsp;7443 allowed in their control panel.</p>
       <h3>Useful later</h3>
+      <p>The owner updates the server in the app: ⋯ → Update the server. By hand:</p>
       <pre><code># Update: the same command again
 curl -fsSL https://teamsay.novo.kg/install.sh | bash
 

@@ -26,6 +26,10 @@ struct Server {
 
 impl Server {
     fn start(store: Store) -> Self {
+        Self::start_with(store, teamsay_server::upkeep::Upkeep::default())
+    }
+
+    fn start_with(store: Store, upkeep: teamsay_server::upkeep::Upkeep) -> Self {
         let rt = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
@@ -39,6 +43,7 @@ impl Server {
         let address = ep.local_addr().unwrap().to_string();
         let cfg = RelayConfig {
             server_name: "Test".into(),
+            upkeep,
             ..RelayConfig::default()
         };
         rt.spawn(Relay::new(cfg, store).unwrap().serve(ep));
@@ -93,6 +98,7 @@ impl Screen {
             roles: w.roles,
             channels: w.channels,
             users: w.users.into_iter().map(|u| (u.id, u)).collect(),
+            upkeep: Upkeep::default(),
         }));
         let mut s = Self {
             app,
@@ -883,6 +889,45 @@ fn the_way_the_microphone_opens_is_chosen_in_the_settings() {
     assert!(c.ptt.is_empty() && c.voice);
     assert_eq!(s.app.audio_settings().voice, Some(-40.0));
     assert!(!s.app.audio_settings().denoise);
+}
+
+#[test]
+fn the_owner_updates_the_server_from_the_menu() {
+    let dir = std::env::temp_dir().join(format!("teamsay-button-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let upkeep = teamsay_server::upkeep::Upkeep {
+        request: dir.join("request"),
+        status: dir.join("status"),
+    };
+    std::fs::write(&upkeep.status, "ok\n").unwrap();
+    let mut store = Store::open_in_memory().unwrap();
+    let token = store.new_owner_token(Duration::from_secs(60)).unwrap();
+    let server = Server::start_with(store, upkeep.clone());
+    let mut s = Screen::online(&server, "Boss");
+    let new = crate::update::Version::parse("99.0.0").unwrap();
+    s.app.update = Update::Found(new);
+    s.menu();
+    s.wait("Become owner…");
+    assert!(!s.shows("Update the server to 99.0.0…"));
+    s.click("Become owner…");
+    s.fill("32 characters", &token);
+    s.click("Confirm");
+    s.wait("Your role is now: Owner");
+    s.menu();
+    s.click("Update the server to 99.0.0…");
+    s.wait("Update the server");
+    assert!(!upkeep.request.exists());
+    s.click("Update");
+    s.settle();
+    s.menu();
+    s.wait("Updating the server…");
+    assert!(upkeep.request.exists());
+    // What the service of the system does.
+    std::fs::write(&upkeep.status, "failed\nno network\n").unwrap();
+    std::fs::remove_file(&upkeep.request).unwrap();
+    s.wait("The server was not updated: no network");
+    s.wait("Update the server to 99.0.0…");
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]

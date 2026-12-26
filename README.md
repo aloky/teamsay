@@ -71,8 +71,8 @@ curl -fsSL https://teamsay.novo.kg/install.sh | bash
 ```
 
 It installs the server as a service, opens **UDP 7443** in ufw or firewalld, and prints the address
-and a one-time owner token: enter it in the client, ⋯ → Become owner… Run the same command to
-update. The script: [site/install.sh](site/install.sh).
+and a one-time owner token: enter it in the client, ⋯ → Become owner… The owner updates the server
+in the app, or run the same command again. The script: [site/install.sh](site/install.sh).
 
 Or with Docker, using [compose.yaml](packaging/docker/compose.yaml):
 

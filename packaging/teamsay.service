@@ -7,6 +7,8 @@ Wants=network-online.target
 User=teamsay
 StateDirectory=teamsay
 StateDirectoryMode=0700
+Environment=TEAMSAY_UPDATE_REQUEST=/var/lib/teamsay/update-request
+Environment=TEAMSAY_UPDATE_STATUS=/var/lib/teamsay-update/status
 ExecStart=/usr/local/bin/teamsay-server serve --data-dir /var/lib/teamsay
 KillSignal=SIGINT
 Restart=on-failure

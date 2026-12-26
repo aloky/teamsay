@@ -19,7 +19,7 @@ impl Version {
         Self::parse(env!("CARGO_PKG_VERSION")).expect("a version of three numbers")
     }
 
-    fn parse(s: &str) -> Option<Self> {
+    pub fn parse(s: &str) -> Option<Self> {
         let mut parts = s.trim().split('.').map(|p| p.parse().ok());
         let v = Self(parts.next()??, parts.next()??, parts.next()??);
         parts.next().is_none().then_some(v)

@@ -31,6 +31,9 @@ use view::time_left;
 #[path = "start.rs"]
 mod start;
 use start::{Check, InviteDialog, KeyDialog, News, Update};
+#[path = "server_update.rs"]
+mod server_update;
+use server_update::Upkeep;
 
 const MAX_LOG: usize = 500;
 const PING_EVERY: Duration = Duration::from_secs(2);
@@ -103,6 +106,7 @@ struct Online {
     roles: Roles,
     channels: Vec<Channel>,
     users: BTreeMap<u32, User>,
+    upkeep: Upkeep,
 }
 
 impl Online {
@@ -308,6 +312,7 @@ enum AdminDialog {
         role: RoleId,
         name: String,
     },
+    UpdateServer,
 }
 
 /// Ban durations offered, in minutes; 0: forever.
@@ -371,6 +376,7 @@ enum Action {
     CopyKey,
     EnterKey,
     InstallUpdate,
+    UpdateServer,
     SetVolume {
         user: u32,
         percent: u16,
@@ -455,6 +461,8 @@ pub struct App {
     /// To be copied with the next frame.
     clipboard: Option<String>,
     update: Update,
+    /// How often a server was asked about its version.
+    questions: u32,
     update_looked: Option<Instant>,
     news: (Outbox<News>, Receiver<News>),
     /// Start again with these arguments after quitting.
@@ -519,6 +527,7 @@ impl App {
             key_dialog: None,
             clipboard: None,
             update: Update::None,
+            questions: 0,
             update_looked: None,
             news: std::sync::mpsc::channel(),
             restart: None,
@@ -746,6 +755,7 @@ impl App {
             roles: w.roles,
             channels: w.channels,
             users,
+            upkeep: Upkeep::default(),
         }));
         self.sync_gate();
         self.apply_volumes();
@@ -956,6 +966,7 @@ impl App {
                 Event::Reconnected(w) => {
                     if let Conn::Online(o) = &mut self.conn {
                         o.reconnecting = None;
+                        o.upkeep.forget();
                         o.me = w.user_id;
                         o.server_name = w.server_name;
                     }
@@ -987,6 +998,7 @@ impl App {
                 }
             }
         }
+        self.ask_server_once();
     }
 
     fn ask_password(&mut self, bookmark: Bookmark, wrong: bool) {
@@ -1217,6 +1229,7 @@ impl App {
                 Action::CopyKey => self.copy_key(),
                 Action::EnterKey => self.key_dialog = Some(KeyDialog::default()),
                 Action::InstallUpdate => self.install_update(),
+                Action::UpdateServer => self.update_server(),
                 Action::SetVolume {
                     user,
                     percent,

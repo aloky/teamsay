@@ -30,6 +30,8 @@ pub(super) enum News {
     Found(Version),
     Installed,
     Failed(String),
+    /// The answer to a question with this number.
+    Server(u32, Option<teamsay_protocol::control::upkeep::About>),
 }
 
 /// Asks before joining: a link may come from anyone.
@@ -297,6 +299,7 @@ impl App {
         while let Ok(n) = self.news.1.try_recv() {
             match (n, &self.update) {
                 (News::Found(v), _) => self.update = Update::Found(v),
+                (News::Server(n, about), _) => self.server_answered(n, about),
                 (News::Installed, _) => {
                     let mut args = Vec::new();
                     if let Some(o) = self.online() {

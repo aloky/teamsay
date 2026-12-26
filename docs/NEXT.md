@@ -23,6 +23,7 @@ Work status as of 2026-12-26. P0 is done (see ADR-0008 for measurements); the pl
 13. **Links and updates on macOS** (ADR-0020, ADR-0021), **Docker image, backup and restore** (ADR-0022).
 14. **Server for 64-bit ARM**, also in the Docker image (ADR-0022).
 15. **Noise suppression** (ADR-0023).
+16. **The owner updates the server in the app** (ADR-0024).
 
 ## Next
 

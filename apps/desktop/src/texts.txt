@@ -3379,3 +3379,103 @@ tr Gürültü engelleme
 uk Шумозаглушення
 kk Шуды басу
 ky Ызы-чууну басуу
+
+= Updating the server…
+de Server wird aktualisiert…
+es Actualizando el servidor…
+fr Mise à jour du serveur…
+pt Atualizando o servidor…
+tr Sunucu güncelleniyor…
+uk Оновлення сервера…
+kk Сервер жаңартылуда…
+ky Сервер жаңыртылууда…
+
+= Update the server to {v}…
+de Server auf {v} aktualisieren…
+es Actualizar el servidor a {v}…
+fr Mettre le serveur à jour vers {v}…
+pt Atualizar o servidor para {v}…
+tr Sunucuyu {v} sürümüne güncelle…
+uk Оновити сервер до {v}…
+kk Серверді {v} нұсқасына жаңарту…
+ky Серверди {v} версиясына жаңыртуу…
+
+= New server version {v}: how to update
+de Neue Serverversion {v}: so geht das Update
+es Nueva versión del servidor {v}: cómo actualizar
+fr Nouvelle version du serveur {v} : comment mettre à jour
+pt Nova versão do servidor {v}: como atualizar
+tr Yeni sunucu sürümü {v}: nasıl güncellenir
+uk Нова версія сервера {v}: як оновити
+kk Сервердің жаңа нұсқасы {v}: қалай жаңартуға болады
+ky Сервердин жаңы версиясы {v}: кантип жаңыртуу керек
+
+= Update the server
+de Server aktualisieren
+es Actualizar el servidor
+fr Mettre le serveur à jour
+pt Atualizar o servidor
+tr Sunucuyu güncelle
+uk Оновити сервер
+kk Серверді жаңарту
+ky Серверди жаңыртуу
+
+= Update
+de Aktualisieren
+es Actualizar
+fr Mettre à jour
+pt Atualizar
+tr Güncelle
+uk Оновити
+kk Жаңарту
+ky Жаңыртуу
+
+= Everybody is disconnected for a few seconds and then comes back. If the new version does not start, the old one returns with its data.
+de Alle werden für ein paar Sekunden getrennt und kommen dann von selbst zurück. Startet die neue Version nicht, kehrt die alte mit ihren Daten zurück.
+es Todos se desconectan unos segundos y luego vuelven solos. Si la nueva versión no arranca, vuelve la anterior con sus datos.
+fr Tout le monde est déconnecté quelques secondes puis revient. Si la nouvelle version ne démarre pas, l’ancienne revient avec ses données.
+pt Todos são desconectados por alguns segundos e depois voltam. Se a nova versão não iniciar, a antiga volta com os seus dados.
+tr Herkesin bağlantısı birkaç saniye kesilir, sonra geri gelir. Yeni sürüm başlamazsa eskisi verileriyle birlikte geri döner.
+uk Усі від’єднаються на кілька секунд і повернуться самі. Якщо нова версія не запуститься, повернеться стара разом із даними.
+kk Барлығы бірнеше секундқа ажыратылып, өздері қайта қосылады. Жаңа нұсқа іске қосылмаса, ескісі деректерімен қайтады.
+ky Баары бир нече секундга ажыратылып, кайра өздөрү кошулат. Жаңы версия иштебесе, эскиси маалыматтары менен кайтат.
+
+= The server is updated to {v}
+de Der Server ist auf {v} aktualisiert
+es El servidor está actualizado a {v}
+fr Le serveur est à jour en {v}
+pt O servidor foi atualizado para {v}
+tr Sunucu {v} sürümüne güncellendi
+uk Сервер оновлено до {v}
+kk Сервер {v} нұсқасына жаңартылды
+ky Сервер {v} версиясына жаңыртылды
+
+= The server was not updated: {why}
+de Der Server wurde nicht aktualisiert: {why}
+es El servidor no se actualizó: {why}
+fr Le serveur n’a pas été mis à jour : {why}
+pt O servidor não foi atualizado: {why}
+tr Sunucu güncellenmedi: {why}
+uk Сервер не оновлено: {why}
+kk Сервер жаңартылмады: {why}
+ky Сервер жаңыртылган жок: {why}
+
+= no answer
+de keine Antwort
+es sin respuesta
+fr pas de réponse
+pt sem resposta
+tr yanıt yok
+uk немає відповіді
+kk жауап жоқ
+ky жооп жок
+
+= the new version is not there yet
+de die neue Version ist noch nicht da
+es la nueva versión aún no está
+fr la nouvelle version n’est pas encore là
+pt a nova versão ainda não está lá
+tr yeni sürüm henüz yok
+uk нової версії ще немає
+kk жаңа нұсқа әлі жоқ
+ky жаңы версия азырынча жок

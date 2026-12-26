@@ -1140,3 +1140,35 @@ async fn members_see_neither_bans_nor_the_audit_log() {
         assert_eq!(a.ask(1, r).await, (vec![], Err(ErrorCode::Forbidden)));
     }
 }
+
+#[tokio::test]
+async fn only_the_owner_updates_the_server() {
+    use teamsay_protocol::control::upkeep::Ask;
+    use teamsay_transport::control::upkeep;
+
+    let dir = std::env::temp_dir().join(format!("teamsay-update-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut cfg = config();
+    cfg.upkeep.request = dir.join("request");
+    cfg.upkeep.status = dir.join("status");
+    std::fs::write(&cfg.upkeep.status, "ok\n").unwrap();
+    let request = cfg.upkeep.request.clone();
+    let mut store = Store::open_in_memory().unwrap();
+    let token = store.new_owner_token(Duration::from_secs(60)).unwrap();
+    let s = start_with(cfg, store);
+
+    let mut a = join(&s, "a").await;
+    assert_eq!(upkeep(&a.conn, Ask::Update).await, None);
+    assert!(!request.exists());
+
+    let claim = Request::ClaimOwner {
+        token: OwnerToken(token),
+    };
+    assert_eq!(a.ask(1, claim).await.1, Ok(()));
+    let about = upkeep(&a.conn, Ask::About).await.unwrap();
+    assert_eq!(about.version, env!("CARGO_PKG_VERSION"));
+    assert!(about.can_update && !about.busy);
+    assert!(upkeep(&a.conn, Ask::Update).await.unwrap().busy);
+    assert!(request.exists());
+    std::fs::remove_dir_all(&dir).unwrap();
+}

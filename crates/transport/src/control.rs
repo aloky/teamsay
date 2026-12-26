@@ -2,9 +2,12 @@
 
 use quinn::{RecvStream, SendStream};
 use teamsay_protocol::channel::Password;
+use teamsay_protocol::control::upkeep::{About, Ask};
 use teamsay_protocol::control::{FRAME_HEADER_LEN, frame_len};
 
 use crate::TransportError;
+
+const UPKEEP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Reads one frame body into `buf`. `Ok(false)` on a clean end of stream between
 /// frames; an end of stream inside a frame is an error.
@@ -28,6 +31,21 @@ pub async fn read_frame(recv: &mut RecvStream, buf: &mut Vec<u8>) -> Result<bool
 pub async fn write_frames(send: &mut SendStream, frames: &[u8]) -> Result<(), TransportError> {
     send.write_all(frames).await?;
     Ok(())
+}
+
+/// Asks a server that has welcomed the user. `None`: it does not answer, because it is older
+/// than 0.6.0 or the user is not the owner.
+pub async fn upkeep(conn: &quinn::Connection, ask: Ask) -> Option<About> {
+    let answer = async {
+        let (mut send, mut recv) = conn.open_bi().await.ok()?;
+        let mut buf = Vec::new();
+        ask.encode_frame(&mut buf);
+        write_frames(&mut send, &buf).await.ok()?;
+        let _ = send.finish();
+        let got = read_frame(&mut recv, &mut buf).await.ok()?;
+        got.then(|| About::decode(&buf).ok()).flatten()
+    };
+    tokio::time::timeout(UPKEEP_TIMEOUT, answer).await.ok()?
 }
 
 /// What the server sent in `Welcome`.

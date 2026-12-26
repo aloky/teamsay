@@ -33,6 +33,8 @@
 //! byte 0/1, strings are `len: u16 BE` + UTF-8, lists are `count: u16 BE` + items.
 //! Trailing bytes in a body are an error.
 
+pub mod upkeep;
+
 use crate::MAX_CONTROL_FRAME_SIZE;
 use crate::channel::{ChannelIcon, ChannelSettings, Password};
 use crate::moderation::{

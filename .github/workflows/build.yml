@@ -85,7 +85,7 @@ jobs:
           mkdir -p dist pkg
           cp target/${{ matrix.target }}/release/teamsay-server pkg/
           strip pkg/teamsay-server
-          cp packaging/teamsay.service LICENSE-MIT LICENSE-APACHE pkg/
+          cp packaging/teamsay.service packaging/teamsay-update.* packaging/update.sh LICENSE-MIT LICENSE-APACHE pkg/
           tar -czf dist/teamsay-server-linux-${{ matrix.arch }}.tar.gz -C pkg .
           pkg/teamsay-server version
       - name: Runs on a Raspberry Pi
