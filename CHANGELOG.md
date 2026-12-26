@@ -2,9 +2,13 @@
 
 What is new in every version, for the people who use it. The text of a version is also the text of its [release](https://github.com/aloky/teamsay/releases).
 
-## 0.6.1 - 2026-12-26
+## 0.7.0 - 2026-12-26
 
-Icons are back in the middle. This version works with servers from 0.2.0 on.
+Things move instead of jumping. This version works with servers from 0.2.0 on.
+
+### New
+
+- **Smooth movement.** The room you enter opens, the one you leave closes, and people glide from room to room. The chat and the channels come from the side, tabs and notices change softly. It takes about a third of a second and nothing is drawn after that. If your system is set to show less movement, TeamSay does too.
 
 ### Fixed
 

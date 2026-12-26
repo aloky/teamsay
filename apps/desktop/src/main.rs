@@ -20,6 +20,7 @@ mod identity;
 mod invite;
 mod known;
 mod lang;
+mod motion;
 mod overlay;
 mod platform;
 mod raster;

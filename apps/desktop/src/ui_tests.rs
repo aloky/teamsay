@@ -77,6 +77,8 @@ struct Screen {
     time: f64,
     /// Texts of the last frame and where they are, in drawing order.
     texts: Vec<(String, Rect)>,
+    /// When the last frame wants the next one.
+    next: Duration,
 }
 
 impl Screen {
@@ -105,6 +107,7 @@ impl Screen {
             ctx,
             time: 0.0,
             texts: Vec::new(),
+            next: Duration::MAX,
         };
         s.frame(vec![]);
         s
@@ -121,6 +124,7 @@ impl Screen {
         let app = &mut self.app;
         let mut out = self.ctx.run_ui(input, |ui| app.ui(ui));
         out.textures_delta.clear();
+        self.next = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
         self.texts.clear();
         for s in out.shapes {
             collect(&s.shape, s.clip_rect, &mut self.texts);
@@ -599,6 +603,37 @@ fn the_language_is_chosen_in_the_settings() {
 }
 
 #[test]
+fn rooms_open_and_close_and_come_to_rest() {
+    let mut store = Store::open_in_memory().unwrap();
+    let rooms = ["Lobby".into(), "Raid".into(), "Break".into()];
+    store.channels_or_init(&rooms).unwrap();
+    let server = Server::start(store);
+    let mut s = Screen::online(&server, "Tester");
+    s.settle();
+    let place = |s: &Screen| s.texts.iter().find(|(t, _)| t == "Raid").unwrap().1.top();
+    let shut = place(&s);
+    // Without the server, which would answer some frames later.
+    let Conn::Online(o) = &mut s.app.conn else {
+        unreachable!()
+    };
+    let raid = o.channels[1].id;
+    o.users.get_mut(&o.me).unwrap().channel = raid;
+    s.frame(vec![]);
+    let now = place(&s);
+    assert!(now < shut && now > shut - 50.0, "{shut} -> {now}");
+    assert!(s.next.is_zero());
+    s.settle();
+    assert!(place(&s) < shut - 40.0, "the room above has closed");
+    // Nothing is drawn while nothing moves; notices fade later.
+    std::thread::sleep(Duration::from_millis(200));
+    s.frame(vec![]);
+    assert!(s.next > Duration::from_secs(1), "{:?}", s.next);
+    // A room is entered with a press as before.
+    s.click("Break");
+    s.wait("You joined “Break”");
+}
+
+#[test]
 fn messages_wait_behind_the_chat_button() {
     let server = Server::start(Store::open_in_memory().unwrap());
     let mut s = Screen::online(&server, "Tester");
@@ -657,6 +692,7 @@ fn a_server_is_added_kept_and_removed() {
         ctx,
         time: 0.0,
         texts: Vec::new(),
+        next: Duration::MAX,
     };
     s.frame(vec![]);
     s.click("Connect");
@@ -767,6 +803,7 @@ impl Screen {
             ctx,
             time: 0.0,
             texts: Vec::new(),
+            next: Duration::MAX,
         };
         s.frame(vec![]);
         s

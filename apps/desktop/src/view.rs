@@ -16,10 +16,11 @@ use crate::config::{Corner, OverlayMode};
 use crate::icon;
 use crate::invite::Invite;
 use crate::lang::Lang;
+use crate::motion::{Faces, entering};
 use crate::theme::{c, regular, semibold, size};
 use crate::widgets::{
-    self, Answer, Mood, Tone, avatar, card, enter_pressed, field, menu_row, primary_button,
-    question, round_button, row, secondary, secondary_button, sheet, title,
+    self, Answer, Mood, Tone, avatar, enter_pressed, field, menu_row, primary_button, question,
+    round_button, row, secondary, secondary_button, sheet, title,
 };
 
 /// Keys offered for push-to-talk (any `device_query` key name also works in the file).
@@ -34,6 +35,8 @@ const PTT_KEYS: [&str; 10] = [
 ];
 /// How long an event stays on the screen.
 const TOAST: Duration = Duration::from_secs(4);
+/// How long it takes to appear and to go.
+const TOAST_FADE: Duration = Duration::from_millis(160);
 const HEADER_BUTTON: f32 = 34.0;
 /// Width of the window's edge that changes its size.
 const EDGE: f32 = 5.0;
@@ -44,20 +47,21 @@ impl App {
         self.poll();
         self.frame_bar(ui);
         let mut act = Vec::new();
+        let enter = entering(ui.ctx(), self.screen());
         match &self.conn {
             Conn::Online(o) => {
                 self.header(ui, o, &mut act);
                 if !self.chat_open {
-                    self.voice_bar(ui, o, &mut act);
+                    self.voice_bar(ui, o, enter.1, &mut act);
                 }
                 self.toasts(ui);
                 if self.chat_open {
-                    self.chat(ui, &mut act);
+                    self.chat(ui, enter, &mut act);
                 } else {
-                    page(ui, |ui| self.channels(ui, o, &mut act));
+                    page(ui, enter, |ui| self.channels(ui, o, &mut act));
                 }
             }
-            _ => self.start_screen(ui, &mut act),
+            _ => self.start_screen(ui, enter, &mut act),
         }
         self.sheet(ui, &mut act);
         self.actions.extend(act);
@@ -72,6 +76,16 @@ impl App {
             ui.ctx().copy_text(text);
         }
         self.window_edges(ui);
+    }
+
+    /// Screens in the order in which one gets to them.
+    fn screen(&self) -> u8 {
+        match &self.conn {
+            Conn::Online(_) if self.chat_open => 3,
+            Conn::Online(_) => 2,
+            _ if self.connect.open || self.cfg.bookmarks.is_empty() => 1,
+            _ => 0,
+        }
     }
 
     // ----- the window itself -----
@@ -237,48 +251,27 @@ impl App {
 
     /// The rooms: the one we are in is open, the others are doors to it.
     fn channels(&self, ui: &mut Ui, o: &Online, act: &mut Vec<Action>) {
+        let mut faces = Faces::new();
+        let columns = widgets::columns(ui);
+        let list = ui.max_rect();
         for ch in &o.channels {
             let users: Vec<&User> = o.users.values().filter(|u| u.channel == ch.id).collect();
-            if ch.id == o.my_channel() {
-                card(ui, |ui| self.room(ui, o, ch, &users, act));
+            let mine = ch.id == o.my_channel();
+            let r = ui.push_id(("channel", ch.id), |ui| {
+                widgets::room(ui, mine, users.len().div_ceil(columns), |ui, open| {
+                    // The people are where the room is going, not where it comes from.
+                    let faces = (open == mine).then_some(&mut faces);
+                    if open {
+                        self.room(ui, o, ch, &users, faces, act);
+                    } else {
+                        self.door(ui, o, ch, &users, faces);
+                    }
+                })
+            });
+            if mine {
                 continue;
             }
-            let faces: Vec<_> = users.iter().map(|u| (u.id, self.mood(o, u))).collect();
-            let r = widgets::door(ui, &faces, |ui| {
-                widgets::tile(ui, channel_icon(ch.settings.icon), 32.0, false);
-                ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 1.0;
-                    // As high as the name, so that the signs before it are centred.
-                    ui.spacing_mut().interact_size.y = 18.0;
-                    ui.add_space(11.0);
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 5.0;
-                        for glyph in closed_by(ch) {
-                            ui.label(widgets::glyph(glyph, 12.0, c::TEXT_SECONDARY));
-                        }
-                        let mut name = title(&ch.settings.name);
-                        if o.no_access(ch) {
-                            name = name.color(c::TEXT_SECONDARY);
-                        }
-                        ui.add(egui::Label::new(name).truncate());
-                    });
-                    let mut who = if o.no_access(ch) {
-                        tr("Not for your role", "Не для вашей роли").to_owned()
-                    } else if users.is_empty() && ch.settings.afk {
-                        no_voice().to_owned()
-                    } else if users.is_empty() {
-                        tr("Nobody here", "Никого нет").to_owned()
-                    } else {
-                        let names: Vec<&str> = users.iter().map(|u| u.nickname.as_str()).collect();
-                        names.join(", ")
-                    };
-                    if ch.settings.limit != 0 {
-                        who = format!("{} · {who}", head_count(ch, users.len()));
-                    }
-                    ui.add(egui::Label::new(secondary(&who)).truncate());
-                });
-            })
-            .on_hover_text(tr(
+            let r = r.inner.on_hover_text(tr(
                 "Join. Right-click for more",
                 "Войти. Правая кнопка — ещё",
             ));
@@ -288,6 +281,7 @@ impl App {
                 act.push(Action::Open(Sheet::Channel(ch.id)));
             }
         }
+        faces.draw(ui, list);
         if o.users.len() == 1 && o.reconnecting.is_none() {
             ui.add_space(6.0);
             if primary_button(ui, tr("Invite friends", "Пригласить друзей")).clicked()
@@ -297,7 +291,62 @@ impl App {
         }
     }
 
-    fn room(&self, ui: &mut Ui, o: &Online, ch: &Channel, users: &[&User], act: &mut Vec<Action>) {
+    /// A room we are not in.
+    fn door(
+        &self,
+        ui: &mut Ui,
+        o: &Online,
+        ch: &Channel,
+        users: &[&User],
+        faces: Option<&mut Faces>,
+    ) {
+        let people: Vec<_> = users.iter().map(|u| (u.id, self.mood(o, u))).collect();
+        widgets::door(ui, &people, faces, |ui| {
+            widgets::tile(ui, channel_icon(ch.settings.icon), 32.0, false);
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 1.0;
+                // As high as the name, so that the signs before it are centred.
+                ui.spacing_mut().interact_size.y = 18.0;
+                ui.add_space(11.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 5.0;
+                    for glyph in closed_by(ch) {
+                        ui.label(widgets::glyph(glyph, 12.0, c::TEXT_SECONDARY));
+                    }
+                    // As in the open room, for the way between the two.
+                    let mut name = title(&ch.settings.name).font(semibold(16.0));
+                    if o.no_access(ch) {
+                        name = name.color(c::TEXT_SECONDARY);
+                    }
+                    ui.add(egui::Label::new(name).truncate());
+                });
+                let mut who = if o.no_access(ch) {
+                    tr("Not for your role", "Не для вашей роли").to_owned()
+                } else if users.is_empty() && ch.settings.afk {
+                    no_voice().to_owned()
+                } else if users.is_empty() {
+                    tr("Nobody here", "Никого нет").to_owned()
+                } else {
+                    let names: Vec<&str> = users.iter().map(|u| u.nickname.as_str()).collect();
+                    names.join(", ")
+                };
+                if ch.settings.limit != 0 {
+                    who = format!("{} · {who}", head_count(ch, users.len()));
+                }
+                ui.add(egui::Label::new(secondary(&who)).truncate());
+            });
+        });
+    }
+
+    fn room(
+        &self,
+        ui: &mut Ui,
+        o: &Online,
+        ch: &Channel,
+        users: &[&User],
+        mut faces: Option<&mut Faces>,
+        act: &mut Vec<Action>,
+    ) {
         let r = row(ui, size::ROW_HEIGHT, |ui| {
             widgets::tile(ui, channel_icon(ch.settings.icon), 28.0, true);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -333,8 +382,9 @@ impl App {
                         None
                     };
                     let (mood, rank) = (self.mood(o, u), role_icon(&o.roles, u.role));
-                    let r =
-                        widgets::person(ui, u.id, &u.nickname, u.id == o.me, mood, corner, rank);
+                    let faces = faces.as_deref_mut();
+                    let me = u.id == o.me;
+                    let r = widgets::person(ui, faces, u.id, &u.nickname, me, mood, [corner, rank]);
                     if r.clicked() || r.secondary_clicked() {
                         act.push(Action::Open(Sheet::User(u.id)));
                     }
@@ -374,7 +424,7 @@ impl App {
     }
 
     /// Chat, microphone and sound: always at hand.
-    fn voice_bar(&self, ui: &mut Ui, o: &Online, act: &mut Vec<Action>) {
+    fn voice_bar(&self, ui: &mut Ui, o: &Online, there: f32, act: &mut Vec<Action>) {
         let muted = self.cfg.muted;
         let talking = self.shared.stats.transmitting.load(Ordering::Relaxed);
         let grey = c::TEXT_SECONDARY;
@@ -428,6 +478,7 @@ impl App {
             .show_separator_line(false)
             .frame(Frame::new().fill(c::BG))
             .show(ui, |ui| {
+                ui.multiply_opacity(there);
                 let all = ui.max_rect();
                 let mut at = |x: f32, d: f32, glyph: &str, tone: Tone, tip: &str| {
                     let centre = egui::pos2(all.center().x + x, all.top() + 42.0);
@@ -482,11 +533,20 @@ impl App {
 
     fn toasts(&self, ui: &Ui) {
         let fresh = |t: &&Toast| t.since.elapsed() < TOAST;
-        let Some(first) = self.toasts.iter().find(fresh) else {
+        if !self.toasts.iter().any(|t| fresh(&t)) {
             return;
+        }
+        // Asleep while nothing changes, except for the moments of coming and going.
+        let still = |t: &Toast| {
+            let age = t.since.elapsed();
+            if age < TOAST_FADE {
+                Duration::ZERO
+            } else {
+                (TOAST - TOAST_FADE).saturating_sub(age)
+            }
         };
-        ui.ctx()
-            .request_repaint_after(TOAST.saturating_sub(first.since.elapsed()));
+        let next = self.toasts.iter().filter(fresh).map(still).min();
+        ui.ctx().request_repaint_after(next.unwrap_or_default());
         // Above the buttons or the message.
         let above = if self.chat_open { 80.0 } else { 124.0 };
         egui::Area::new(Id::unique("toasts"))
@@ -498,6 +558,9 @@ impl App {
                 ui.spacing_mut().item_spacing.y = 4.0;
                 ui.vertical_centered(|ui| {
                     for t in self.toasts.iter().filter(fresh) {
+                        let age = t.since.elapsed();
+                        let near = age.min(TOAST.saturating_sub(age));
+                        ui.set_opacity((near.as_secs_f32() / TOAST_FADE.as_secs_f32()).min(1.0));
                         Frame::new()
                             .fill(c::RAISED)
                             .corner_radius(size::ROW_RADIUS)
@@ -511,7 +574,7 @@ impl App {
             });
     }
 
-    fn chat(&mut self, ui: &mut Ui, act: &mut Vec<Action>) {
+    fn chat(&mut self, ui: &mut Ui, enter: (f32, f32), act: &mut Vec<Action>) {
         let Some(o) = self.online() else {
             return;
         };
@@ -533,6 +596,7 @@ impl App {
                 bottom: size::BOTTOM,
             }))
             .show(ui, |ui| {
+                ui.multiply_opacity(enter.1);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     // Lights up when there is something to send.
                     let ready = if online && !self.chat_input.trim().is_empty() {
@@ -572,12 +636,9 @@ impl App {
                 });
             });
         CentralPanel::no_frame()
-            .frame(
-                Frame::new()
-                    .fill(c::BG)
-                    .inner_margin(Margin::symmetric(size::PAGE, 0)),
-            )
+            .frame(Frame::new().fill(c::BG).inner_margin(arriving(enter)))
             .show(ui, |ui| {
+                ui.multiply_opacity(enter.1);
                 let names = [
                     (tr("Everyone", "Все"), self.unread[Tab::Server as usize]),
                     (channel.as_str(), self.unread[Tab::Channel as usize]),
@@ -639,7 +700,7 @@ impl App {
 
     // ----- not connected -----
 
-    fn start_screen(&mut self, ui: &mut Ui, act: &mut Vec<Action>) {
+    fn start_screen(&mut self, ui: &mut Ui, enter: (f32, f32), act: &mut Vec<Action>) {
         let form = self.connect.open || self.cfg.bookmarks.is_empty();
         bar(ui, |ui| {
             if self.connect.open
@@ -655,7 +716,7 @@ impl App {
                 self.menu_button(ui, act);
             });
         });
-        page(ui, |ui| {
+        page(ui, enter, |ui| {
             ui.vertical_centered(|ui| {
                 ui.add_space(8.0);
                 widgets::logo(ui, 76.0);
@@ -1641,15 +1702,23 @@ fn bar(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
         });
 }
 
+/// The margins of a screen that comes from one side.
+fn arriving((side, there): (f32, f32)) -> Margin {
+    let off = (side * (1.0 - there) * f32::from(size::PAGE)).round() as i8;
+    Margin {
+        left: size::PAGE + off,
+        right: size::PAGE - off,
+        top: 0,
+        bottom: 0,
+    }
+}
+
 /// What scrolls between the top and the bottom.
-fn page(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+fn page(ui: &mut Ui, enter: (f32, f32), add: impl FnOnce(&mut Ui)) {
     CentralPanel::no_frame()
-        .frame(
-            Frame::new()
-                .fill(c::BG)
-                .inner_margin(Margin::symmetric(size::PAGE, 0)),
-        )
+        .frame(Frame::new().fill(c::BG).inner_margin(arriving(enter)))
         .show(ui, |ui| {
+            ui.multiply_opacity(enter.1);
             ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 8.0;
                 add(ui);

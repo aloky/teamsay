@@ -11,7 +11,7 @@ use winit::event_loop::ActiveEventLoop;
 use winit::window::{Window, WindowAttributes};
 
 use crate::raster::{Painter, Target, pack};
-use crate::theme;
+use crate::{motion, platform, theme};
 
 /// Width of the glyph atlas. It grows downwards as needed, and TeamSay's few sizes and
 /// weights fill only a small one.
@@ -37,6 +37,7 @@ impl Gui {
             Surface::new(&system, Rc::clone(&window)).map_err(error("window contents"))?;
         let ctx = egui::Context::default();
         theme::install(&ctx);
+        motion::set_calm(&ctx, platform::calm());
         let input = egui_winit::State::new(
             ctx.clone(),
             ViewportId::ROOT,

@@ -56,6 +56,38 @@ pub fn input_idle() -> Option<std::time::Duration> {
     None
 }
 
+/// The user has asked the system for less movement on the screen.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub fn calm() -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW,
+    };
+    let mut moves: windows_sys::core::BOOL = 1;
+    // SAFETY: this question writes one BOOL to the address it is given.
+    let known =
+        unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut moves).cast(), 0) };
+    known != 0 && moves == 0
+}
+
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+pub fn calm() -> bool {
+    use objc2::runtime::AnyObject;
+    use objc2::{class, msg_send};
+    // SAFETY: a shared object that is never freed and a method without arguments that
+    // returns a BOOL; AppKit is loaded, the window comes from it.
+    unsafe {
+        let workspace: *mut AnyObject = msg_send![class!(NSWorkspace), sharedWorkspace];
+        msg_send![workspace, accessibilityDisplayShouldReduceMotion]
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+pub fn calm() -> bool {
+    false
+}
+
 /// Hours and minutes on this computer's clock.
 #[cfg(windows)]
 #[allow(unsafe_code)]

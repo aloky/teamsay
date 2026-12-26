@@ -6,6 +6,7 @@ use egui::{
 };
 
 use crate::lang::tr;
+use crate::motion::{Faces, glide};
 use crate::theme::{c, icon, regular, semibold, size};
 
 fn clickable(r: Response) -> Response {
@@ -20,6 +21,18 @@ struct Paint {
     hover: Color32,
     side: Color32,
     text: Color32,
+}
+
+impl Paint {
+    /// Between this one at 0 and `other` at 1.
+    fn mix(self, other: Self, t: f32) -> Self {
+        Self {
+            face: self.face.lerp_to_gamma(other.face, t),
+            hover: self.hover.lerp_to_gamma(other.hover, t),
+            side: self.side.lerp_to_gamma(other.side, t),
+            text: self.text.lerp_to_gamma(other.text, t),
+        }
+    }
 }
 
 const ORANGE: Paint = Paint {
@@ -68,7 +81,7 @@ fn raised(
     let sunk = ui.ctx().animate_bool_with_time(resp.id, pressed, 0.06);
     let base = resp.rect;
     let radius = radius.into();
-    let top = base.top() + (sunk * (depth - 1.0)).round();
+    let top = base.top() + (sunk * (depth - 1.0).max(0.0)).round();
     let face = Rect::from_min_size(
         egui::pos2(base.left(), top),
         vec2(base.width(), base.height() - depth),
@@ -372,18 +385,23 @@ pub fn avatar(ui: &mut Ui, user: u32, d: f32, mood: Mood) {
     face(ui.painter(), rect.center(), d, user, mood);
 }
 
-/// A person in the room: the character, the name below and signs on the corners.
+/// Height of a [`person`].
+const PERSON_HEIGHT: f32 = 74.0;
+
+/// A person in the room: the character, the name below and signs on the corners (below: the
+/// sound, above: the role).
 pub fn person(
     ui: &mut Ui,
+    faces: Option<&mut Faces>,
     user: u32,
     name: &str,
     me: bool,
     mood: Mood,
-    corner: Option<(&str, Color32)>,
-    rank: Option<(&str, Color32)>,
+    [corner, rank]: [Option<(&'static str, Color32)>; 2],
 ) -> Response {
     const D: f32 = 42.0;
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 74.0), Sense::click());
+    let (rect, resp) =
+        ui.allocate_exact_size(vec2(ui.available_width(), PERSON_HEIGHT), Sense::click());
     let held = held(ui, &resp);
     if held || resp.hovered() || resp.has_focus() {
         let fill = if held { c::CONTROL } else { c::RAISED };
@@ -391,23 +409,14 @@ pub fn person(
     }
     let centre = egui::pos2(rect.center().x, rect.top() + 28.0);
     let p = ui.painter();
-    face(p, centre, if held { D * 0.9 } else { D }, user, mood);
-    let sign = |at: Vec2, glyph: &str, color: Color32| {
-        p.circle_filled(centre + at, 9.5, c::SECTION);
-        p.circle_filled(centre + at, 8.0, c::CONTROL);
-        p.text(
-            centre + at,
-            Align2::CENTER_CENTER,
-            glyph,
-            icon(glyph, 10.0),
-            color,
-        );
-    };
-    if let Some((glyph, color)) = corner {
-        sign(vec2(16.0, 15.0), glyph, color);
-    }
-    if let Some((glyph, color)) = rank {
-        sign(vec2(16.0, -15.0), glyph, color);
+    if let Some(faces) = faces {
+        faces.put(user, mood, centre, if held { D * 0.9 } else { D }, false);
+        if let Some((glyph, color)) = corner {
+            faces.sign(vec2(16.0, 15.0), glyph, color);
+        }
+        if let Some((glyph, color)) = rank {
+            faces.sign(vec2(16.0, -15.0), glyph, color);
+        }
     }
     let (font, color) = match (me, mood.muted) {
         (true, _) => (semibold(13.0), c::ACCENT),
@@ -422,61 +431,134 @@ pub fn person(
     clickable(resp)
 }
 
+const PLATE: Paint = Paint {
+    face: c::SECTION,
+    hover: c::NAV,
+    side: c::BLACK,
+    text: c::TEXT,
+};
+const PLATE_HEIGHT: f32 = 62.0;
+const PLATE_DEPTH: f32 = 5.0;
+
 /// A raised card to press; `add` draws on its face.
 pub fn plate(ui: &mut Ui, add: impl FnOnce(&mut Ui)) -> Response {
-    let (_, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 62.0), Sense::click());
-    let paint = Paint {
-        face: c::SECTION,
-        hover: c::NAV,
-        side: c::BLACK,
-        text: c::TEXT,
-    };
+    let (_, resp) =
+        ui.allocate_exact_size(vec2(ui.available_width(), PLATE_HEIGHT), Sense::click());
     let radius = f32::from(size::CARD_RADIUS);
-    let face = raised(ui, &resp, radius, 5.0, paint, false);
+    let face = raised(ui, &resp, radius, PLATE_DEPTH, PLATE, false);
+    add(&mut on_plate(ui, face, 1.0));
+    clickable(resp)
+}
+
+/// The space on the face of a [`plate`].
+fn on_plate(ui: &mut Ui, face: Rect, opacity: f32) -> Ui {
     let mut child = ui.new_child(
         UiBuilder::new()
+            .id_salt("plate")
             .max_rect(face.shrink2(vec2(12.0, 0.0)))
             .layout(Layout::left_to_right(Align::Center)),
     );
     child.spacing_mut().item_spacing.x = 10.0;
     child.style_mut().interaction.selectable_labels = false;
-    add(&mut child);
-    clickable(resp)
+    child.multiply_opacity(opacity);
+    child
 }
 
-/// Another room: `add` gets the space left of `faces`.
-pub fn door(ui: &mut Ui, faces: &[(u32, Mood)], add: impl FnOnce(&mut Ui)) -> Response {
+/// How many people stand side by side in a room as wide as `ui`.
+pub fn columns(ui: &Ui) -> usize {
+    (((ui.available_width() - 8.0) / 80.0) as usize).max(3)
+}
+
+/// A room of the list. Closed it is a [`plate`] to press, open a flat card with its people;
+/// in between it grows and one content fades into the other. `lines`: of people, when open.
+/// `add` draws the closed look (false) or the open one (true).
+pub fn room(ui: &mut Ui, open: bool, lines: usize, mut add: impl FnMut(&mut Ui, bool)) -> Response {
+    let (ctx, id) = (ui.ctx().clone(), ui.scope_id());
+    let full = 10.0 + size::ROW_HEIGHT + PERSON_HEIGHT * lines as f32;
+    let (part, height) = if open {
+        (1.0, full)
+    } else {
+        (0.0, PLATE_HEIGHT)
+    };
+    let part = glide(&ctx, id.with("open"), part, 0.02);
+    let height = glide(&ctx, id.with("height"), height, 0.3).round();
+
+    let sense = if open { Sense::hover() } else { Sense::click() };
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), height), sense);
+    let paint = Paint {
+        hover: if open { PLATE.face } else { PLATE.hover },
+        ..PLATE
+    };
+    let depth = (PLATE_DEPTH * (1.0 - part)).round();
+    let radius = f32::from(size::CARD_RADIUS);
+    let face = raised(ui, &resp, radius, depth, paint, false);
+    // On the way both names are at the same place.
+    let apart = vec2(-6.0, 4.0);
+    if part < 1.0 {
+        let head = Rect::from_min_size(
+            face.min + apart * part,
+            vec2(face.width(), PLATE_HEIGHT - PLATE_DEPTH),
+        );
+        let mut child = on_plate(ui, head, 1.0 - part);
+        child.shrink_clip_rect(face);
+        add(&mut child, false);
+    }
+    if part > 0.0 {
+        let whole = Rect::from_min_size(rect.min, vec2(rect.width(), full)).shrink(4.0);
+        let mut child = ui.new_child(
+            UiBuilder::new()
+                .id_salt("room")
+                .max_rect(whole.translate(-apart * (1.0 - part)))
+                .layout(Layout::top_down(Align::Min)),
+        );
+        child.spacing_mut().item_spacing.y = 0.0;
+        child.multiply_opacity(part);
+        child.shrink_clip_rect(face);
+        add(&mut child, true);
+    }
+    if open { resp } else { clickable(resp) }
+}
+
+/// The look of a closed [`room`]: `add` gets the space left of the `people`, who are put
+/// into `faces`.
+pub fn door(
+    ui: &mut Ui,
+    people: &[(u32, Mood)],
+    faces: Option<&mut Faces>,
+    add: impl FnOnce(&mut Ui),
+) {
     const D: f32 = 28.0;
     const STEP: f32 = 19.0;
     const MOST: usize = 4;
-    plate(ui, |ui| {
-        let mut inner = ui.max_rect();
-        let extra = faces.len().saturating_sub(MOST);
-        if extra > 0 {
-            let at = inner.right_center();
-            let r = ui.painter().text(
-                at,
-                Align2::RIGHT_CENTER,
-                format!("+{extra}"),
-                semibold(12.0),
-                c::TEXT_SECONDARY,
-            );
-            inner.max.x = r.left() - 4.0;
-        }
-        let shown = &faces[..faces.len().min(MOST)];
-        if !shown.is_empty() {
-            let width = D + STEP * (shown.len() - 1) as f32;
-            let left = inner.right() - width + D / 2.0;
-            for (i, (user, mood)) in shown.iter().enumerate() {
-                let at = egui::pos2(left + STEP * i as f32, inner.center().y);
-                ui.painter().circle_filled(at, D / 2.0 + 1.0, c::SECTION);
-                face(ui.painter(), at, D, *user, *mood);
+    let mut inner = ui.max_rect();
+    let extra = people.len().saturating_sub(MOST);
+    if extra > 0 {
+        let at = inner.right_center();
+        let r = ui.painter().text(
+            at,
+            Align2::RIGHT_CENTER,
+            format!("+{extra}"),
+            semibold(12.0),
+            c::TEXT_SECONDARY,
+        );
+        inner.max.x = r.left() - 4.0;
+    }
+    let shown = people.len().min(MOST);
+    if shown > 0 {
+        let width = D + STEP * (shown - 1) as f32;
+        let left = inner.right() - width + D / 2.0;
+        if let Some(faces) = faces {
+            for (i, (user, mood)) in people.iter().enumerate() {
+                // The rest are behind the last one, too small to see.
+                let x = left + STEP * i.min(MOST - 1) as f32;
+                let d = if i < MOST { D } else { 0.0 };
+                faces.put(*user, *mood, egui::pos2(x, inner.center().y), d, true);
             }
-            inner.max.x -= width + 8.0;
         }
-        ui.set_max_width(inner.width());
-        add(ui);
-    })
+        inner.max.x -= width + 8.0;
+    }
+    ui.set_max_width(inner.width());
+    add(ui);
 }
 
 /// Glyph in a rounded square: servers and channels.
@@ -530,18 +612,6 @@ pub fn menu_row(ui: &mut Ui, glyph: &str, text: &str, danger: bool) -> Response 
     })
 }
 
-pub fn card(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
-    Frame::new()
-        .fill(c::SECTION)
-        .corner_radius(size::CARD_RADIUS)
-        .inner_margin(Margin::same(4))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.spacing_mut().item_spacing.y = 0.0;
-            add(ui);
-        });
-}
-
 /// Tab, pressed in when selected, with a dot when there is something new behind it.
 pub fn tab(ui: &mut Ui, text: &str, selected: bool, news: bool) -> Response {
     let color = if selected { c::ON_ACCENT } else { c::TEXT };
@@ -573,7 +643,9 @@ pub fn segments(ui: &mut Ui, names: &[(&str, bool)], chosen: usize) -> Option<us
         ui.spacing_mut().item_spacing.x = 1.0;
         for (i, (name, news)) in names.iter().enumerate() {
             let (rect, resp) = ui.allocate_exact_size(vec2(width, all.y), Sense::click());
-            let paint = if i == chosen { ORANGE } else { DARK };
+            let on = if i == chosen { 1.0 } else { 0.0 };
+            let on = glide(ui.ctx(), resp.id.with("chosen"), on, 0.02);
+            let paint = DARK.mix(ORANGE, on);
             let end = |at: usize| if i == at { size::FIELD_RADIUS } else { 0 };
             let corners = CornerRadius {
                 nw: end(0),

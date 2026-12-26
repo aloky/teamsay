@@ -50,6 +50,19 @@ order, a star for the rest, none for the role of newcomers.
 
 People are characters, things are rounded squares, actions are circles or wide buttons.
 
+## Motion
+
+What changes its place moves there, so that the eye can follow; nothing moves for its own sake.
+
+- A room one enters opens, the one left closes, the people glide between them and to their new
+  places when somebody comes or goes. Somebody new grows out of nothing.
+- The channels, the chat and the start come from the side with a fade, sheets from below.
+- The chosen tab changes its colour, notices fade in and out.
+- Fast at first, slower at the end, over after about a third of a second (`src/motion.rs`).
+  Then no more frames are drawn.
+- Off when the system is asked for less movement (Windows: Animation effects, macOS: Reduce
+  motion).
+
 ## Colours
 
 `src/theme.rs` holds all of them.
