@@ -143,6 +143,16 @@ uk Звук: {} → {}
 kk Дыбыс: {} → {}
 ky Үн: {} → {}
 
+= the device was disconnected or has changed, try again
+de das Gerät wurde getrennt oder hat sich geändert, versuche es noch einmal
+es el dispositivo se desconectó o cambió, inténtalo de nuevo
+fr l'appareil a été déconnecté ou a changé, réessaie
+pt o dispositivo foi desconectado ou mudou, tente novamente
+tr aygıt çıkarıldı veya değişti, tekrar dene
+uk пристрій від'єднано або змінено, спробуйте ще раз
+kk құрылғы ажыратылды немесе өзгерді, қайталап көріңіз
+ky түзмөк ажыратылды же өзгөрдү, кайра аракет кылыңыз
+
 = Audio did not start: {e}
 de Audio wurde nicht gestartet: {e}
 es El audio no se inició: {e}

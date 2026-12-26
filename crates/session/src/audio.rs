@@ -8,6 +8,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 use std::thread::JoinHandle;
 
+use teamsay_audio::capture::CaptureStats;
+use teamsay_audio::playback::PlaybackStats;
 use teamsay_audio::{capture, codec, devices, playback};
 
 use crate::pipeline::{
@@ -78,6 +80,15 @@ pub struct Shared {
     pub activity: Arc<Activity>,
 }
 
+/// What the streams tell about themselves.
+struct Devices(Arc<CaptureStats>, Arc<PlaybackStats>);
+
+impl Devices {
+    fn lost(&self) -> bool {
+        self.0.lost.load(Ordering::Relaxed) || self.1.lost.load(Ordering::Relaxed)
+    }
+}
+
 pub struct Audio {
     stop: Arc<AtomicBool>,
     encoder: Option<JoinHandle<()>>,
@@ -86,6 +97,7 @@ pub struct Audio {
     // Dropping a stream stops its device; kept on the creating thread.
     _mic: cpal::Stream,
     _spk: cpal::Stream,
+    devices: Devices,
     pub input_name: String,
     pub output_name: String,
 }
@@ -131,6 +143,8 @@ impl Audio {
         let playout = pipeline::spawn_playout(
             Output {
                 samples: spk.samples,
+                device_rate: spk.device_rate,
+                device: Arc::clone(&spk.stats),
                 copy: Some(to_echo),
             },
             incoming,
@@ -151,9 +165,15 @@ impl Audio {
             ptt,
             _mic: mic.stream,
             _spk: spk.stream,
+            devices: Devices(mic.stats, spk.stats),
             input_name: mic.device_name,
             output_name: spk.device_name,
         })
+    }
+
+    /// A device is gone or has changed: nothing more comes from it until a new start.
+    pub fn lost(&self) -> bool {
+        self.devices.lost()
     }
 
     /// Stops the threads and devices; returns the receive channel.
@@ -187,6 +207,7 @@ pub struct MicCheck {
     gate: Arc<Gate>,
     _mic: cpal::Stream,
     _spk: cpal::Stream,
+    devices: Devices,
 }
 
 impl MicCheck {
@@ -214,6 +235,8 @@ impl MicCheck {
         pipeline::spawn_playout(
             Output {
                 samples: spk.samples,
+                device_rate: spk.device_rate,
+                device: Arc::clone(&spk.stats),
                 copy: None,
             },
             rx,
@@ -229,10 +252,16 @@ impl MicCheck {
             gate: shared.gate,
             _mic: mic.stream,
             _spk: spk.stream,
+            devices: Devices(mic.stats, spk.stats),
         };
         check.set_voice(settings.voice);
         check.set_denoise(settings.denoise);
         Ok(check)
+    }
+
+    /// A device is gone or has changed: nothing more comes from it until a new start.
+    pub fn lost(&self) -> bool {
+        self.devices.lost()
     }
 
     /// As in [`AudioSettings::voice`].

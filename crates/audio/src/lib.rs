@@ -40,3 +40,29 @@ pub enum AudioError {
     #[error("resampler error: {0}")]
     Resampler(String),
 }
+
+/// The stream has ended for good and has to be opened again. Other errors are glitches, or
+/// tell that it goes on with another device.
+fn is_fatal(e: &cpal::Error) -> bool {
+    use cpal::ErrorKind as K;
+    matches!(
+        e.kind(),
+        K::DeviceNotAvailable | K::StreamInvalidated | K::HostUnavailable
+    )
+}
+
+/// Opens a device, on macOS with a second and third try. The rate of a Bluetooth headset
+/// changes there while its microphone starts: what was read a moment ago no longer fits,
+/// and `attempt` has to read it again.
+fn open<T>(mut attempt: impl FnMut() -> Result<T, AudioError>) -> Result<T, AudioError> {
+    let retries = if cfg!(target_os = "macos") { 2 } else { 0 };
+    for _ in 0..retries {
+        match attempt() {
+            Err(AudioError::Device(_)) => {
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }
+            done => return done,
+        }
+    }
+    attempt()
+}

@@ -1,7 +1,7 @@
 //! Microphone capture: device callback → mono f32 ring at the device rate.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 use cpal::traits::{DeviceTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample};
@@ -16,6 +16,8 @@ pub struct CaptureStats {
     /// Frames delivered by the most recent callback (device buffer size).
     pub callback_frames: AtomicU32,
     pub errors: AtomicU64,
+    /// The device is gone or has changed: the stream is silent until opened again.
+    pub lost: AtomicBool,
 }
 
 pub struct Capture {
@@ -32,6 +34,10 @@ pub struct Capture {
 /// Opens `device` in its native format; channels are averaged to mono in the callback.
 /// Half a second of buffering absorbs scheduling hiccups of the encoder thread.
 pub fn start(device: &cpal::Device) -> Result<Capture, AudioError> {
+    crate::open(|| try_start(device))
+}
+
+fn try_start(device: &cpal::Device) -> Result<Capture, AudioError> {
     let supported = device.default_input_config()?;
     let config: cpal::StreamConfig = supported.config();
     let device_rate = config.sample_rate;
@@ -84,8 +90,11 @@ where
                 }
             }
         },
-        move |_err| {
+        move |err| {
             err_stats.errors.fetch_add(1, Ordering::Relaxed);
+            if crate::is_fatal(&err) {
+                err_stats.lost.store(true, Ordering::Relaxed);
+            }
         },
         None,
     )?;

@@ -25,6 +25,7 @@ mod overlay;
 mod platform;
 mod raster;
 mod reel;
+mod revival;
 mod single;
 mod theme;
 mod tray;
@@ -54,6 +55,9 @@ const MIN_FRAME: Duration = Duration::from_micros(16_667);
 /// How often to look who is talking while the window or the overlay shows it.
 const LOOK_EVERY: Duration = Duration::from_millis(100);
 
+/// How often to look whether the audio devices are still there while connected.
+const LISTEN_EVERY: Duration = Duration::from_millis(500);
+
 enum UserEvent {
     /// egui wants a repaint after this delay.
     Repaint(Duration),
@@ -77,6 +81,7 @@ struct Shell {
     overlay: Option<overlay::Overlay>,
     repaint_at: Option<Instant>,
     look_at: Option<Instant>,
+    listen_at: Option<Instant>,
     /// One working-set trim after the window opens: startup touches memory
     /// (fonts, layout, window styles) that later frames never use.
     trim_at: Option<Instant>,
@@ -365,7 +370,7 @@ impl ApplicationHandler<UserEvent> for Shell {
         }
     }
 
-    fn new_events(&mut self, _event_loop: &ActiveEventLoop, _cause: StartCause) {
+    fn new_events(&mut self, event_loop: &ActiveEventLoop, _cause: StartCause) {
         let now = Instant::now();
         if self.repaint_at.is_some_and(|at| at <= now) {
             self.repaint_at = None;
@@ -377,6 +382,13 @@ impl ApplicationHandler<UserEvent> for Shell {
                 self.request_redraw();
             }
             self.update_overlay();
+        }
+        if self.listen_at.is_some_and(|at| at <= now) {
+            self.listen_at = None;
+            if self.app.watch_audio() {
+                self.request_redraw();
+                self.sync(event_loop);
+            }
         }
         if self.trim_at.is_some_and(|at| at <= now) {
             self.trim_at = None;
@@ -392,7 +404,12 @@ impl ApplicationHandler<UserEvent> for Shell {
         } else if self.look_at.is_none() {
             self.look_at = Instant::now().checked_add(LOOK_EVERY);
         }
-        let next = [self.repaint_at, self.trim_at, self.look_at]
+        if !self.app.is_online() {
+            self.listen_at = None;
+        } else if self.listen_at.is_none() {
+            self.listen_at = Instant::now().checked_add(LISTEN_EVERY);
+        }
+        let next = [self.repaint_at, self.trim_at, self.look_at, self.listen_at]
             .into_iter()
             .flatten()
             .min();
@@ -528,6 +545,7 @@ fn main() -> anyhow::Result<()> {
         overlay: None,
         repaint_at: None,
         look_at: None,
+        listen_at: None,
         trim_at: None,
         open_on_start: !args.iter().any(|a| a == "--tray"),
         geometry: None,

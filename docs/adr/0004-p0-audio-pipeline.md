@@ -32,7 +32,8 @@ playback callback ←ring(rtrb)─ playout thread ←─ network task ←QUIC─
 - Jitter buffer: fixed depth, default 2 frames (40 ms), `--jitter-frames`. 640 ms
   reorder window. Missing frame → FEC from the next packet if present, else PLC.
   200 ms without data → sender idle.
-- Output opened at 48 kHz: WASAPI shared mode converts to the mix rate. Input opened in
+- Output opened at 48 kHz: WASAPI shared mode converts to the mix rate. On macOS it is
+  opened at the rate of the device and the playout thread resamples (since 0.8.1). Input opened in
   its native format and resampled.
 
 ### Libraries

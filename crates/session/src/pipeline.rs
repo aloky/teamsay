@@ -12,7 +12,8 @@ use teamsay_audio::denoise::Denoiser;
 use teamsay_audio::echo::EchoCanceller;
 use teamsay_audio::jitter::{JitterBuffer, Pop};
 use teamsay_audio::leveler::Leveler;
-use teamsay_audio::resample::FrameResampler;
+use teamsay_audio::playback::PlaybackStats;
+use teamsay_audio::resample::{FrameResampler, OutputResampler};
 use teamsay_audio::{FRAME, level, mixer};
 
 /// Counters shown in the status line.
@@ -445,6 +446,10 @@ pub fn spawn_encoder(
 /// Where the playout thread writes.
 pub struct Output {
     pub samples: rtrb::Producer<f32>,
+    /// Rate of `samples`.
+    pub device_rate: u32,
+    /// Tells how much the device takes at once.
+    pub device: Arc<PlaybackStats>,
     /// The same once more, for [`EncoderConfig::played`].
     pub copy: Option<rtrb::Producer<f32>>,
 }
@@ -462,6 +467,8 @@ struct Speaker {
 pub fn spawn_playout(
     Output {
         samples: mut output,
+        device_rate,
+        device,
         mut copy,
     }: Output,
     incoming: Receiver<Incoming>,
@@ -475,6 +482,9 @@ pub fn spawn_playout(
         .name("playout".into())
         .spawn(move || {
             let capacity = output.buffer().capacity();
+            let device_frame = device_rate as usize / 50;
+            // Fails only for a rate no device has: silence then.
+            let mut resampler = OutputResampler::new(device_rate).ok();
             let mut speakers: HashMap<u32, Speaker> = HashMap::new();
             let mut packet = Vec::new();
             let mut pcm = [0.0f32; FRAME];
@@ -496,7 +506,9 @@ pub fn spawn_playout(
                 }
 
                 let queued = capacity - output.slots();
-                if queued >= FRAME {
+                // A slow device, such as a headset at 16 kHz, may take more than 20 ms at once.
+                let at_once = device.callback_frames.load(Ordering::Relaxed) as usize;
+                if queued >= at_once.clamp(device_frame, capacity / 2) {
                     std::thread::sleep(Duration::from_millis(2));
                     continue;
                 }
@@ -552,10 +564,12 @@ pub fn spawn_playout(
                     b.copy_from_slice(&mix[a.len()..]);
                     chunk.commit_all();
                 }
-                if let Ok(mut chunk) = output.write_chunk(FRAME) {
+                let played = resampler.as_mut().and_then(|r| r.process(&mix).ok());
+                let played = played.unwrap_or_default();
+                if let Ok(mut chunk) = output.write_chunk(played.len()) {
                     let (a, b) = chunk.as_mut_slices();
-                    a.copy_from_slice(&mix[..a.len()]);
-                    b.copy_from_slice(&mix[a.len()..]);
+                    a.copy_from_slice(&played[..a.len()]);
+                    b.copy_from_slice(&played[a.len()..]);
                     chunk.commit_all();
                 }
 

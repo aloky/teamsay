@@ -1,7 +1,7 @@
-//! Speaker output: mono 48 kHz ring → device callback, copied to every channel.
+//! Speaker output: mono ring at the device rate → device callback, copied to every channel.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 use cpal::traits::{DeviceTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample};
@@ -16,28 +16,43 @@ pub struct PlaybackStats {
     /// audio (silence included), so any underrun is a real glitch.
     pub underruns: AtomicU64,
     pub errors: AtomicU64,
+    /// The device is gone or has changed: the stream is silent until opened again.
+    pub lost: AtomicBool,
 }
 
 pub struct Playback {
     /// Keep alive on the thread that created it; dropping it stops playback.
     pub stream: cpal::Stream,
-    /// Mono 48 kHz samples for the device.
+    /// Mono samples at `device_rate`.
     pub samples: rtrb::Producer<f32>,
+    pub device_rate: u32,
     pub device_name: String,
     pub stats: Arc<PlaybackStats>,
 }
 
-/// Opens `device` at 48 kHz with its default channel count. On WASAPI the shared-mode
-/// engine converts to the device's mix rate, so 48 kHz is always accepted.
+/// Opens `device` with its default channel count. On WASAPI the shared-mode engine converts
+/// to the device's mix rate, so 48 kHz is always accepted. On macOS cpal would switch the
+/// device itself to 48 kHz, for all programs, and fail with "Sample rate update timed out"
+/// where the device does not follow: there it is opened at the rate it has.
 pub fn start(device: &cpal::Device) -> Result<Playback, AudioError> {
+    crate::open(|| try_start(device))
+}
+
+fn try_start(device: &cpal::Device) -> Result<Playback, AudioError> {
     let supported = device.default_output_config()?;
+    let device_rate = if cfg!(target_os = "macos") {
+        supported.sample_rate()
+    } else {
+        SAMPLE_RATE
+    };
     let config = cpal::StreamConfig {
         channels: supported.channels(),
-        sample_rate: SAMPLE_RATE,
+        sample_rate: device_rate,
         buffer_size: cpal::BufferSize::Default,
     };
-    // Four frames of room; the playout thread keeps it far less full than that.
-    let (producer, consumer) = rtrb::RingBuffer::new(FRAME * 4);
+    // At least four frames of room; the playout thread keeps it far less full than that.
+    let room = (device_rate as usize / 50).max(FRAME) * 4;
+    let (producer, consumer) = rtrb::RingBuffer::new(room);
     let stats = Arc::new(PlaybackStats::default());
 
     let stream = match supported.sample_format() {
@@ -52,6 +67,7 @@ pub fn start(device: &cpal::Device) -> Result<Playback, AudioError> {
     Ok(Playback {
         stream,
         samples: producer,
+        device_rate,
         device_name: device.to_string(),
         stats,
     })
@@ -88,8 +104,11 @@ where
                 cb_stats.underruns.fetch_add(1, Ordering::Relaxed);
             }
         },
-        move |_err| {
+        move |err| {
             err_stats.errors.fetch_add(1, Ordering::Relaxed);
+            if crate::is_fatal(&err) {
+                err_stats.lost.store(true, Ordering::Relaxed);
+            }
         },
         None,
     )?;

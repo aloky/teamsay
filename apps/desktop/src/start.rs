@@ -555,6 +555,15 @@ pub(super) fn check_form(ui: &mut Ui, draft: &Config, check: &mut Option<Check>)
     if check.as_ref().is_some_and(|c| c.devices != devices) {
         *check = Some(begin());
     }
+    if let Some(c) = check
+        && c.running.as_ref().is_ok_and(MicCheck::lost)
+    {
+        c.running = Err(tr(
+            "the device was disconnected or has changed, try again",
+            "устройство отключилось или изменилось, попробуйте ещё раз",
+        )
+        .into());
+    }
     let running = matches!(check, Some(c) if c.running.is_ok());
     let label = if running {
         tr("Stop the check", "Закончить проверку")

@@ -117,6 +117,8 @@ pub async fn run(server: SocketAddr, pin: Fingerprint, args: BenchArgs) -> anyho
     let playout = pipeline::spawn_playout(
         pipeline::Output {
             samples: spk_tx,
+            device_rate: SAMPLE_RATE,
+            device: Arc::default(),
             copy: None,
         },
         in_rx,

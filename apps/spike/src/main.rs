@@ -279,7 +279,7 @@ async fn run(
     let spk = playback::start(&devices::output(dev.output.as_deref())?)
         .context("cannot open speakers")?;
     println!("input : {} ({} Hz)", mic.device_name, mic.device_rate);
-    println!("output: {} (48000 Hz)", spk.device_name);
+    println!("output: {} ({} Hz)", spk.device_name, spk.device_rate);
     match &mode {
         Mode::Open => println!("mode  : open microphone"),
         Mode::Ptt(key) => println!("mode  : push-to-talk, hold {key}"),
@@ -310,6 +310,7 @@ async fn run(
     let playback::Playback {
         stream: _spk_stream,
         samples: spk_samples,
+        device_rate: spk_rate,
         stats: spk_stats,
         ..
     } = spk;
@@ -318,6 +319,8 @@ async fn run(
     let playout = pipeline::spawn_playout(
         pipeline::Output {
             samples: spk_samples,
+            device_rate: spk_rate,
+            device: Arc::clone(&spk_stats),
             copy: None,
         },
         in_rx,

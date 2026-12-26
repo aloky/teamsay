@@ -6,6 +6,7 @@ use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, Sender as Outbox, TryRecvError};
 use std::time::{Duration, Instant};
 
+use crate::revival::Revival;
 use teamsay_protocol::channel::{ChannelIcon, ChannelSettings, Password};
 use teamsay_protocol::control::{
     Channel, ChatTarget, ErrorCode, LeaveCause, OwnerToken, Request, StateEvent, User,
@@ -474,6 +475,7 @@ pub struct App {
     toast_id: u64,
     live: Live,
     ping_at: Option<Instant>,
+    revival: Revival,
     chat_input: String,
     log: Vec<Line>,
     connect: ConnectForm,
@@ -568,6 +570,7 @@ impl App {
             update: Update::None,
             questions: 0,
             update_looked: None,
+            revival: Revival::default(),
             news: std::sync::mpsc::channel(),
             restart: None,
             hidden: false,
@@ -771,6 +774,7 @@ impl App {
         let w = link.welcome.clone();
         let users = w.users.iter().map(|u| (u.id, u.clone())).collect();
         let mut audio = None;
+        self.revival = Revival::default();
         if let Some(rx) = link.incoming.take() {
             match Audio::start(
                 &self.audio_settings(),
@@ -781,6 +785,7 @@ impl App {
                 Ok(a) => audio = Some(a),
                 Err((e, rx)) => {
                     link.incoming = Some(rx);
+                    self.revival.told = true;
                     let e = format!("{e:#}");
                     self.error(tf!(
                         "Audio did not start: {e}. Check the devices in the settings.",
@@ -851,34 +856,81 @@ impl App {
     }
 
     fn restart_audio(&mut self) {
+        self.revival = Revival::default();
+        match self.start_audio() {
+            Some(Ok(())) => self.tell_devices(),
+            Some(Err(e)) => self.tell_no_audio(&e),
+            None => {}
+        }
+    }
+
+    /// Starts the audio again if a device was lost, or if it could not start before. To be
+    /// called regularly; true if there is something new to show.
+    pub fn watch_audio(&mut self) -> bool {
+        let Conn::Online(o) = &self.conn else {
+            return false;
+        };
+        let running = o.audio.as_ref().is_some_and(|a| !a.lost());
+        if !self.revival.due(running, Instant::now()) {
+            return false;
+        }
+        let before = self.device_names();
+        match self.start_audio() {
+            // On the same devices nobody has to know.
+            Some(Ok(())) => {
+                if std::mem::take(&mut self.revival.told) || before != self.device_names() {
+                    self.tell_devices();
+                }
+            }
+            Some(Err(e)) => {
+                if !self.revival.told {
+                    self.tell_no_audio(&e);
+                }
+            }
+            None => return false,
+        }
+        true
+    }
+
+    fn device_names(&self) -> Option<(String, String)> {
+        let a = self.online()?.audio.as_ref()?;
+        Some((a.input_name.clone(), a.output_name.clone()))
+    }
+
+    fn tell_devices(&mut self) {
+        if let Some((input, output)) = self.device_names() {
+            self.info(tf!("Audio: {} → {}", "Звук: {} → {}", input, output));
+        }
+    }
+
+    fn tell_no_audio(&mut self, e: &str) {
+        self.revival.told = true;
+        self.error(tf!("Audio did not start: {e}", "Звук не запущен: {e}"; e));
+    }
+
+    /// Stops the audio if it runs and starts it. None without a connection.
+    fn start_audio(&mut self) -> Option<Result<(), String>> {
         let settings = self.audio_settings();
         let Conn::Online(o) = &mut self.conn else {
-            return;
+            return None;
         };
         let rx = match o.audio.take() {
             Some(a) => a.stop(),
-            None => match o.link.incoming.take() {
-                Some(rx) => rx,
-                None => return,
-            },
+            None => o.link.incoming.take()?,
         };
-        match Audio::start(&settings, o.link.outgoing.clone(), rx, &self.shared) {
+        let started = Audio::start(&settings, o.link.outgoing.clone(), rx, &self.shared);
+        Some(match started {
             Ok(a) => {
-                let msg = tf!(
-                    "Audio: {} → {}",
-                    "Звук: {} → {}",
-                    a.input_name,
-                    a.output_name
-                );
                 o.audio = Some(a);
-                self.info(msg);
+                Ok(())
             }
             Err((e, rx)) => {
                 o.link.incoming = Some(rx);
-                let e = format!("{e:#}");
-                self.error(tf!("Audio did not start: {e}", "Звук не запущен: {e}"; e));
+                let talking = &self.shared.stats.transmitting;
+                talking.store(false, Ordering::Relaxed);
+                Err(format!("{e:#}"))
             }
-        }
+        })
     }
 
     /// Opens or closes the microphone: the user's own choice, a moderator's, their
