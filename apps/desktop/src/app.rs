@@ -501,7 +501,10 @@ impl App {
             .build()
             .expect("tokio runtime");
         let shared = Shared::default();
-        shared.gate.muted.store(cfg.muted, Ordering::Relaxed);
+        shared
+            .gate
+            .muted
+            .store(cfg.muted || cfg.deafened, Ordering::Relaxed);
         shared
             .control
             .set_gain(if cfg.deafened { 0.0 } else { 1.0 });
@@ -753,7 +756,7 @@ impl App {
         }
         if self.cfg.muted || self.cfg.deafened {
             link.send(Request::SetState {
-                muted: self.cfg.muted,
+                muted: self.muted(),
                 deafened: self.cfg.deafened,
             });
         }
@@ -847,14 +850,19 @@ impl App {
     fn sync_gate(&self) {
         let silent = |o: &Online| o.server_muted() || o.mute_role() || o.afk();
         // Who checks the microphone talks to themselves.
-        let muted = self.cfg.muted || self.checking() || self.online().is_some_and(silent);
+        let muted = self.muted() || self.checking() || self.online().is_some_and(silent);
         self.shared.gate.muted.store(muted, Ordering::Relaxed);
+    }
+
+    fn set_deafened(&mut self, on: bool) {
+        self.cfg.deafened = on;
+        self.shared.control.set_gain(if on { 0.0 } else { 1.0 });
     }
 
     fn send_state(&self) {
         if let Some(o) = self.online() {
             o.link.send(Request::SetState {
-                muted: self.cfg.muted,
+                muted: self.muted(),
                 deafened: self.cfg.deafened,
             });
         }
@@ -1258,16 +1266,18 @@ impl App {
                     self.save_config();
                 }
                 Action::ToggleMute => {
-                    self.cfg.muted = !self.cfg.muted;
+                    self.cfg.muted = !self.muted();
+                    // Who wants to talk wants to hear the answer.
+                    if !self.cfg.muted && self.cfg.deafened {
+                        self.set_deafened(false);
+                    }
                     self.sync_gate();
                     self.send_state();
                     self.save_config();
                 }
                 Action::ToggleDeafen => {
-                    self.cfg.deafened = !self.cfg.deafened;
-                    self.shared
-                        .control
-                        .set_gain(if self.cfg.deafened { 0.0 } else { 1.0 });
+                    self.set_deafened(!self.cfg.deafened);
+                    self.sync_gate();
                     self.send_state();
                     self.save_config();
                 }
@@ -1409,8 +1419,10 @@ impl App {
 
     // ----- for the tray -----
 
+    /// Who hears nobody is not heard either. With the sound the microphone returns to what
+    /// it was.
     pub fn muted(&self) -> bool {
-        self.cfg.muted
+        self.cfg.muted || self.cfg.deafened
     }
 
     pub fn deafened(&self) -> bool {
@@ -1446,7 +1458,7 @@ impl App {
             Conn::Connecting { .. } => tr("TeamSay: connecting…", "TeamSay — подключение…").into(),
             Conn::Idle => tr("TeamSay: not connected", "TeamSay — не подключено").into(),
         };
-        if self.cfg.muted {
+        if self.muted() {
             s += tr(" · microphone off", " · микрофон выкл.");
         }
         if self.cfg.deafened {

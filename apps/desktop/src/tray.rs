@@ -128,7 +128,7 @@ fn deafen_text(deafened: bool) -> &'static str {
     if deafened {
         tr("Turn sound on", "Включить звук")
     } else {
-        tr("Turn sound off", "Выключить звук")
+        tr("Turn sound and microphone off", "Выключить звук и микрофон")
     }
 }
 

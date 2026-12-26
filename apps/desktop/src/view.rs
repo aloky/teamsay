@@ -428,7 +428,7 @@ impl App {
 
     /// The look of the microphone's button and what pressing it does.
     fn microphone(&self, o: &Online) -> (&'static str, Tone, &'static str) {
-        let muted = self.cfg.muted;
+        let muted = self.muted();
         let glyph = match () {
             () if o.server_muted() || o.mute_role() => icon::PROHIBIT,
             () if muted => icon::MICROPHONE_SLASH,
@@ -451,7 +451,7 @@ impl App {
 
     /// Chat, microphone and sound: always at hand.
     fn voice_bar(&self, ui: &mut Ui, o: &Online, there: f32, act: &mut Vec<Action>) {
-        let muted = self.cfg.muted;
+        let muted = self.muted();
         let talking = self.shared.stats.transmitting.load(Ordering::Relaxed);
         let grey = c::TEXT_SECONDARY;
         let (glyph, tone, tip) = self.microphone(o);
@@ -538,7 +538,7 @@ impl App {
                     (
                         icon::HEADPHONES,
                         Tone::Plain,
-                        tr("Turn sound off", "Выключить звук"),
+                        tr("Turn sound and microphone off", "Выключить звук и микрофон"),
                     )
                 };
                 if at(88.0, 46.0, glyph, tone, tip).clicked() {

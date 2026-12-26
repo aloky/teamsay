@@ -14,6 +14,7 @@ Buttons say what they do. This version works with servers from 0.2.0 on.
 
 - **The server and your own settings are apart.** The three dots are about the server: invite, channels, roles, bans, disconnect. The gear is about you and the app: nickname, microphone and sound, language, your key.
 - **Leaving is not quitting.** "Disconnect from the server" stays in the app, "Quit TeamSay" closes it. The first time you close the window, TeamSay asks whether to keep running next to the clock.
+- **Who hears nobody is not heard.** Turning the sound off turns the microphone off too; with the sound it returns to what it was. Turning on the microphone brings back both.
 - Minimizing puts the window on the taskbar, like everywhere else. Hiding it in the tray is a setting.
 - When somebody walks through several rooms, you see one notice, not a pile of them.
 

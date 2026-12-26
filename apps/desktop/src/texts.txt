@@ -913,15 +913,15 @@ uk Увімкнути звук
 kk Дыбысты қосу
 ky Үндү күйгүзүү
 
-= Turn sound off
-de Ton ausschalten
-es Desactivar sonido
-fr Couper le son
-pt Desligar som
-tr Sesi kapat
-uk Вимкнути звук
-kk Дыбысты өшіру
-ky Үндү өчүрүү
+= Turn sound and microphone off
+de Ton und Mikrofon ausschalten
+es Desactivar sonido y micrófono
+fr Couper le son et le micro
+pt Desligar o som e o microfone
+tr Sesi ve mikrofonu kapat
+uk Вимкнути звук і мікрофон
+kk Дыбыс пен микрофонды өшіру
+ky Үн менен микрофонду өчүрүү
 
 = Restore
 de Wiederherstellen

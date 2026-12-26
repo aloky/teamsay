@@ -668,6 +668,42 @@ fn leaving_the_server_closing_and_quitting_are_three_things() {
 }
 
 #[test]
+fn who_hears_nobody_is_not_heard() {
+    let server = Server::start(Store::open_in_memory().unwrap());
+    let mut s = Screen::online(&server, "Tester");
+    // Sound off, microphone off for others too.
+    let now = |s: &Screen| {
+        let gate = s.app.shared.gate.muted.load(Ordering::Relaxed);
+        (gate, s.app.muted(), s.app.deafened())
+    };
+    s.click(icon::HEADPHONES);
+    assert_eq!(now(&s), (true, true, true));
+    let start = Instant::now();
+    while !s
+        .app
+        .online()
+        .unwrap()
+        .users
+        .values()
+        .all(|u| u.muted && u.deafened)
+    {
+        assert!(start.elapsed() < Duration::from_secs(3));
+        s.frame(vec![]);
+    }
+    // Back to what it was: on, or off if it had been off.
+    s.app.toggle_deafen();
+    assert_eq!(now(&s), (false, false, false));
+    s.app.toggle_mute();
+    s.app.toggle_deafen();
+    s.app.toggle_deafen();
+    assert_eq!(now(&s), (true, true, false));
+    // Turning on the microphone turns on the sound.
+    s.app.toggle_deafen();
+    s.app.toggle_mute();
+    assert_eq!(now(&s), (false, false, false));
+}
+
+#[test]
 fn rooms_open_and_close_and_come_to_rest() {
     let mut store = Store::open_in_memory().unwrap();
     let rooms = ["Lobby".into(), "Raid".into(), "Break".into()];
