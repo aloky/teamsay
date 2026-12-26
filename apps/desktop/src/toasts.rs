@@ -20,9 +20,9 @@ const COME: f32 = 0.35;
 const GO: f32 = 0.2;
 
 const WIDTH: f32 = 250.0;
-const PICTURE: f32 = 26.0;
-const PAD: f32 = 6.0;
-const GAP: f32 = 4.0;
+const PICTURE: f32 = 20.0;
+const PAD: f32 = 4.0;
+const GAP: f32 = 3.0;
 const DEPTH: f32 = 2.0;
 
 pub(super) enum Picture {
@@ -201,7 +201,7 @@ struct Card {
 
 impl Card {
     fn lay_out(p: &Painter, note: &Note, width: f32) -> Self {
-        let room = width - PICTURE - 3.0 * PAD - 6.0;
+        let room = width - PICTURE - 3.0 * PAD - 12.0;
         let lines = |text: &str, font, color, rows| {
             let mut job = LayoutJob::simple(text.to_owned(), font, color, room);
             job.wrap = TextWrapping {
@@ -218,13 +218,13 @@ impl Card {
             None => (c::TEXT, 5),
         };
         Self {
-            title: title.map(|t| lines(t, semibold(12.0), c::TEXT, 1)),
-            text: lines(&note.text, regular(11.5), color, rows),
+            title: title.map(|t| lines(t, semibold(11.0), c::TEXT, 1)),
+            text: lines(&note.text, regular(10.0), color, rows),
         }
     }
 
     fn texts(&self) -> f32 {
-        self.title.as_ref().map_or(0.0, |t| t.size().y + 1.0) + self.text.size().y
+        self.title.as_ref().map_or(0.0, |t| t.size().y) + self.text.size().y
     }
 
     fn height(&self) -> f32 {
@@ -240,17 +240,17 @@ impl Card {
         face_of: &dyn Fn(u32) -> u32,
     ) {
         let rect = Rect::from_min_size(corner, vec2(width, self.height() - DEPTH));
-        let round = 13.0;
+        let round = 11.0;
         p.rect_filled(rect.translate(vec2(0.0, DEPTH)), round, c::BLACK);
         p.rect_filled(rect, round, c::RAISED);
-        let centre = pos2(rect.left() + PAD + 3.0 + PICTURE / 2.0, rect.center().y);
+        let centre = pos2(rect.left() + PAD + 5.0 + PICTURE / 2.0, rect.center().y);
         let sign = |at, glyph, d, color| {
             p.text(at, Align2::CENTER_CENTER, glyph, sign_font(glyph, d), color);
         };
         match note.picture {
             Picture::Sign(glyph, color) => {
                 p.circle_filled(centre, PICTURE / 2.0, color.gamma_multiply(0.2));
-                sign(centre, glyph, 15.0, color);
+                sign(centre, glyph, 12.0, color);
             }
             Picture::Person(user, glyph, color) => {
                 let mood = Mood {
@@ -258,19 +258,19 @@ impl Card {
                     ..Mood::default()
                 };
                 face(p, centre, PICTURE, user, mood);
-                let at = centre + vec2(10.0, 9.0);
-                p.circle_filled(at, 8.0, c::RAISED);
-                p.circle_filled(at, 7.0, c::BG);
-                sign(at, glyph, 9.0, color);
+                let at = centre + vec2(8.0, 7.0);
+                p.circle_filled(at, 6.5, c::RAISED);
+                p.circle_filled(at, 5.5, c::BG);
+                sign(at, glyph, 8.0, color);
             }
         }
         let mut at = pos2(
-            centre.x + PICTURE / 2.0 + PAD + 1.0,
+            centre.x + PICTURE / 2.0 + PAD + 4.0,
             rect.center().y - self.texts() / 2.0,
         );
         for part in self.title.iter().chain([&self.text]) {
             p.galley(at, part.clone(), c::TEXT);
-            at.y += part.size().y + 1.0;
+            at.y += part.size().y;
         }
     }
 }
