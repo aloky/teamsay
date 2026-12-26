@@ -23,5 +23,9 @@ thiserror = "2"
 # Channel passwords (ADR-0017).
 argon2 = { version = "0.6", default-features = false, features = ["alloc"] }
 
+[build-dependencies]
+# What teamsay-server.exe says about itself.
+winresource = "0.1"
+
 [lints]
 workspace = true

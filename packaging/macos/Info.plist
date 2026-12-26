@@ -17,6 +17,7 @@
 	</dict></array>
 	<key>LSMinimumSystemVersion</key><string>11.0</string>
 	<key>NSHighResolutionCapable</key><true/>
+	<key>NSHumanReadableCopyright</key><string>© 2026 novo.kg and TeamSay contributors</string>
 	<key>NSMicrophoneUsageDescription</key><string>TeamSay sends your voice to the people in your channel.</string>
 </dict>
 </plist>

@@ -33,6 +33,9 @@ mod start;
 use start::{Check, InviteDialog, KeyDialog, News, Update};
 #[path = "server_update.rs"]
 mod server_update;
+
+#[path = "looks.rs"]
+mod looks;
 use server_update::Upkeep;
 
 const MAX_LOG: usize = 500;
@@ -112,6 +115,7 @@ struct Online {
     channels: Vec<Channel>,
     users: BTreeMap<u32, User>,
     upkeep: Upkeep,
+    looks: looks::Looks,
 }
 
 impl Online {
@@ -785,7 +789,9 @@ impl App {
             channels: w.channels,
             users,
             upkeep: Upkeep::default(),
+            looks: looks::Looks::default(),
         }));
+        self.ask_faces();
         self.sync_gate();
         self.apply_volumes();
     }
@@ -1001,6 +1007,7 @@ impl App {
                     if let Conn::Online(o) = &mut self.conn {
                         o.reconnecting = None;
                         o.upkeep.forget();
+                        o.looks.forget();
                         o.me = w.user_id;
                         o.server_name = w.server_name;
                     }
@@ -1069,6 +1076,7 @@ impl App {
         o.roles = roles;
         o.channels = channels;
         o.users = users.into_iter().map(|u| (u.id, u)).collect();
+        self.ask_faces();
         self.sync_gate();
     }
 
@@ -1192,6 +1200,7 @@ impl App {
             StateEvent::UserJoined(u) => {
                 let t = tf!("{} connected", "{} подключился", u.nickname);
                 o.users.insert(u.id, u);
+                self.ask_faces();
                 t
             }
             StateEvent::UserLeft { user, cause } => {
@@ -1225,8 +1234,13 @@ impl App {
                 deafened,
             } => {
                 if let Some(u) = o.users.get_mut(&user) {
+                    let same = (u.muted, u.deafened) == (muted, deafened);
                     u.muted = muted;
                     u.deafened = deafened;
+                    if same {
+                        // Somebody has another character (ADR-0026).
+                        self.ask_faces();
+                    }
                 }
                 return;
             }
@@ -1403,7 +1417,7 @@ impl App {
             .values()
             .filter(|u| u.channel == o.my_channel())
             .map(|u| Person {
-                id: u.id,
+                face: o.face(u.id),
                 name: u.nickname.clone(),
                 talking: self.speaking(o, u),
                 muted: u.muted || u.server_muted || !o.roles.can(u.role, Permission::Speak),

@@ -3430,16 +3430,6 @@ uk Налаштування застосунку
 kk Қолданба баптаулары
 ky Колдонмонун жөндөөлөрү
 
-= Nickname: {}
-de Nickname: {}
-es Apodo: {}
-fr Pseudo : {}
-pt Apelido: {}
-tr Takma ad: {}
-uk Нік: {}
-kk Ник: {}
-ky Ник: {}
-
 = Server
 de Server
 es Servidor
@@ -3579,3 +3569,33 @@ tr Bu sunucu daha eski: yeni takma adı yeniden bağlandığınızda gösterir
 uk Сервер старої версії: він покаже новий нік після перепідключення
 kk Сервер ескі нұсқада: жаңа никті қайта қосылғанда көрсетеді
 ky Сервер эски версияда: жаңы никти кайра туташканда көрсөтөт
+
+= Nickname and avatar
+de Nickname und Avatar
+es Apodo y avatar
+fr Pseudo et avatar
+pt Apelido e avatar
+tr Takma ad ve avatar
+uk Нік і аватарка
+kk Ник және аватар
+ky Ник жана аватар
+
+= Random avatar
+de Zufälliger Avatar
+es Avatar aleatorio
+fr Avatar au hasard
+pt Avatar aleatório
+tr Rastgele avatar
+uk Випадкова аватарка
+kk Кездейсоқ аватар
+ky Кокустук аватар
+
+= This server is older: only you see your new avatar
+de Dieser Server ist älter: Nur Sie sehen Ihren neuen Avatar
+es Este servidor es más antiguo: solo usted ve su nuevo avatar
+fr Ce serveur est plus ancien : vous seul voyez votre nouvel avatar
+pt Este servidor é mais antigo: só você vê o seu novo avatar
+tr Bu sunucu daha eski: yeni avatarınızı yalnızca siz görürsünüz
+uk Сервер старої версії: нову аватарку бачите лише ви
+kk Сервер ескі нұсқада: жаңа аватарды тек сіз көресіз
+ky Сервер эски версияда: жаңы аватарды сиз гана көрөсүз

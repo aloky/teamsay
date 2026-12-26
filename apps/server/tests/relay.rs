@@ -17,7 +17,9 @@ use teamsay_server::relay::{Relay, RelayConfig};
 use teamsay_server::store::Store;
 use teamsay_transport::TransportError;
 use teamsay_transport::auth::ClientKey;
-use teamsay_transport::control::{Welcome, hello, hello_with, read_frame, rename, write_frames};
+use teamsay_transport::control::{
+    Welcome, faces, hello, hello_with, read_frame, rename, write_frames,
+};
 use teamsay_transport::quinn::{Connection, ConnectionError, RecvStream, SendStream};
 use teamsay_transport::{CLOSE_BANNED, CLOSE_KICKED, Fingerprint, ServerIdentity};
 
@@ -1200,4 +1202,42 @@ async fn a_nickname_changes_at_once_for_everybody() {
     // Whoever comes later sees it too, and the old one is free.
     let c = join(&s, "a").await;
     assert!(c.welcome.users.iter().any(|u| u.nickname == "Anna"));
+}
+
+#[tokio::test]
+async fn a_character_is_chosen_and_seen_by_everybody() {
+    let s = start(config());
+    let key = ClientKey::ephemeral().unwrap();
+    let mut a = join_as(&s, "a", &key).await;
+    let mut b = join(&s, "b").await;
+    a.expect(|e| matches!(e, StateEvent::UserJoined(_))).await;
+    let seen = async |c: &teamsay_transport::quinn::Connection, mine| {
+        faces(c, mine).await.expect("the server knows characters").0
+    };
+    assert_eq!(seen(&b.conn, None).await, []);
+
+    let mine = (a.id(), 77);
+    assert_eq!(seen(&a.conn, Some(77)).await, [mine]);
+    // Told to everybody by an event in which nothing is new.
+    let same = StateEvent::UserState {
+        user: a.id(),
+        muted: false,
+        deafened: false,
+    };
+    assert_eq!(b.state().await, Some(same.clone()));
+    assert_eq!(a.state().await, Some(same));
+    assert_eq!(seen(&b.conn, None).await, [mine]);
+
+    // One in a second; the same one again is no news.
+    assert_eq!(seen(&a.conn, Some(78)).await, [mine]);
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    assert_eq!(seen(&a.conn, Some(77)).await, [mine]);
+    assert_eq!(seen(&a.conn, Some(78)).await, [(a.id(), 78)]);
+
+    // Kept for the next time, and only those who are here are told.
+    a.conn.close(0u32.into(), b"");
+    b.expect(|e| matches!(e, StateEvent::UserLeft { .. })).await;
+    assert_eq!(seen(&b.conn, None).await, []);
+    let a = join_as(&s, "a", &key).await;
+    assert_eq!(seen(&b.conn, None).await, [(a.id(), 78)]);
 }

@@ -4,6 +4,8 @@ FROM scratch
 ARG TARGETARCH
 LABEL org.opencontainers.image.source=https://github.com/aloky/teamsay \
       org.opencontainers.image.description="TeamSay voice chat server" \
+      org.opencontainers.image.vendor="novo.kg" \
+      org.opencontainers.image.url=https://teamsay.novo.kg \
       org.opencontainers.image.licenses="MIT OR Apache-2.0"
 COPY $TARGETARCH/teamsay-server /usr/local/bin/teamsay-server
 # A new volume takes over the owner of this directory.

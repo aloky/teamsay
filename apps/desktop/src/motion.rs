@@ -57,6 +57,50 @@ pub fn glide(ctx: &Context, id: Id, target: f32, near: f32) -> f32 {
     at
 }
 
+/// How long one character takes to become another one, in seconds.
+const CHANGE: f32 = 0.4;
+/// The part of it in which the old one shrinks.
+const SHRINK: f32 = 0.35;
+
+/// The size of the character while it changes: down to nothing, then a little over 1 and back.
+fn change_size(done: f32) -> f32 {
+    if done < SHRINK {
+        return 1.0 - (done / SHRINK).powi(2);
+    }
+    let left = (done - SHRINK) / (1.0 - SHRINK) - 1.0;
+    1.0 + 2.7 * left.powi(3) + 1.7 * left.powi(2)
+}
+
+/// Which character to draw where `face` belongs, and how big: the old one shrinks before the
+/// new one jumps out.
+pub fn changing(ctx: &Context, id: Id, face: u32) -> (u32, f32) {
+    let frame = ctx.cumulative_frame_nr();
+    // The old one, the new one and how much of the way is done.
+    let (mut old, mut new, mut done) =
+        before::<(u32, u32, f32)>(ctx, id).map_or((face, face, 1.0), |k| k.at);
+    if new != face {
+        if done >= SHRINK {
+            // From the size it has now.
+            let size = change_size(done).min(1.0);
+            (old, done) = (new, SHRINK * (1.0 - size).sqrt());
+        }
+        new = face;
+    }
+    if done < 1.0 {
+        let calm = ctx.data(|d| d.get_temp(Id::unique("calm")));
+        let dt = ctx.input(|i| i.stable_dt).min(0.05);
+        done = if calm.unwrap_or(false) {
+            1.0
+        } else {
+            (done + dt / CHANGE).min(1.0)
+        };
+        ctx.request_repaint();
+    }
+    let at = (old, new, done);
+    ctx.data_mut(|d| d.insert_temp(id, Kept { frame, at }));
+    (if done < SHRINK { old } else { new }, change_size(done))
+}
+
 /// Grows from 0 to 1 after `screen` has changed. The sign is the side the new screen comes
 /// from: positive (the right) for a higher number.
 pub fn entering(ctx: &Context, screen: u8) -> (f32, f32) {
@@ -146,7 +190,10 @@ impl Faces {
             if (now - target).length() > 8.0 {
                 moving.push(i);
             }
-            (p.centre, p.d) = (list.min + now, d);
+            let face = p.mood.face.unwrap_or(p.user);
+            let (face, size) = changing(ctx, id.with("face"), face);
+            p.mood.face = Some(face);
+            (p.centre, p.d) = (list.min + now, d * size);
         }
         let painter = ui.painter();
         for (i, p) in self.all.iter().enumerate() {
@@ -216,6 +263,29 @@ mod tests {
         assert!(v[5] > 0.0 && v[5] < 50.0, "{}", v[5]);
         assert!(v.windows(2).all(|w| w[0] <= w[1]));
         assert_eq!(v[40], 100.0);
+    }
+
+    #[test]
+    fn a_character_shrinks_before_the_next_one_jumps_out() {
+        let ctx = Context::default();
+        let mut seen = Vec::new();
+        for i in 0..60 {
+            let input = egui::RawInput {
+                time: Some(f64::from(i) / 60.0),
+                ..egui::RawInput::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                let face = if i < 5 { 1 } else { 2 };
+                seen.push(changing(ui.ctx(), Id::unique("x"), face));
+            });
+            out.textures_delta.clear();
+        }
+        assert_eq!(seen[4], (1, 1.0));
+        let turn = seen.iter().position(|(face, _)| *face == 2).unwrap();
+        assert!(seen[5..turn].windows(2).all(|w| w[0].1 > w[1].1));
+        assert!(turn > 6 && seen[turn].1 < 0.5, "{turn}: {}", seen[turn].1);
+        assert!(seen.iter().any(|(_, size)| *size > 1.02));
+        assert_eq!(seen[59], (2, 1.0));
     }
 
     #[test]

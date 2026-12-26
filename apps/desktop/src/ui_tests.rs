@@ -101,7 +101,9 @@ impl Screen {
             channels: w.channels,
             users: w.users.into_iter().map(|u| (u.id, u)).collect(),
             upkeep: Upkeep::default(),
+            looks: looks::Looks::default(),
         }));
+        app.ask_faces();
         let mut s = Self {
             app,
             ctx,
@@ -616,7 +618,7 @@ fn a_new_nickname_is_shown_at_once() {
     s.wait("Guest");
     let change = |s: &mut Screen, to: &str| {
         s.own();
-        s.click(&format!("Nickname: {}", s.app.cfg.nickname.clone()));
+        s.click("Nickname and avatar");
         s.app.settings.as_mut().unwrap().draft.nickname = to.into();
         s.click("Save");
     };
@@ -630,6 +632,36 @@ fn a_new_nickname_is_shown_at_once() {
     s.settle();
     assert!(s.shows("Anna") && !s.shows("Tester"));
     assert_eq!(s.app.cfg.nickname, "Anna");
+}
+
+#[test]
+fn a_random_avatar_is_chosen_and_seen_by_the_others() {
+    let server = Server::start(Store::open_in_memory().unwrap());
+    let mut s = Screen::online(&server, "Tester");
+    s.app.cfg.nickname = "Tester".into();
+    let mut other = Screen::online(&server, "Guest");
+    s.wait("Guest");
+    let me = s.app.online().unwrap().me;
+    let seen = |s: &Screen| s.app.online().unwrap().face(me);
+    assert_eq!((seen(&s), seen(&other)), (me, me));
+
+    s.own();
+    s.click("Nickname and avatar");
+    s.click("Random avatar");
+    let first = s.app.settings.as_ref().unwrap().draft.face.unwrap();
+    s.click("Random avatar");
+    let second = s.app.settings.as_ref().unwrap().draft.face.unwrap();
+    assert!(first != me && second != first);
+    // Only a look at it so far.
+    assert_eq!(seen(&s), me);
+    s.click("Save");
+    assert_eq!((seen(&s), s.app.cfg.face), (second, Some(second)));
+    let until = Instant::now() + Duration::from_secs(10);
+    while seen(&other) != second {
+        assert!(Instant::now() < until, "the other one does not see it");
+        other.frame(Vec::new());
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 #[test]

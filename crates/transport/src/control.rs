@@ -2,7 +2,7 @@
 
 use quinn::{RecvStream, SendStream};
 use teamsay_protocol::channel::Password;
-use teamsay_protocol::control::upkeep::{About, Ask, Renamed};
+use teamsay_protocol::control::upkeep::{About, Ask, Faces, Renamed};
 use teamsay_protocol::control::{FRAME_HEADER_LEN, frame_len};
 
 use crate::TransportError;
@@ -43,6 +43,12 @@ pub async fn upkeep(conn: &quinn::Connection, ask: Ask) -> Option<About> {
 pub async fn rename(conn: &quinn::Connection, to: &str) -> Option<Renamed> {
     let ask = Ask::Rename(to.to_owned());
     Renamed::decode(&question(conn, &ask).await?).ok()
+}
+
+/// Who has chosen which character; takes `mine` for the user, though not too often: it is in the
+/// answer if it was taken. `None`: the server is older than 0.8.0, or was asked too often.
+pub async fn faces(conn: &quinn::Connection, mine: Option<u32>) -> Option<Faces> {
+    Faces::decode(&question(conn, &Ask::Faces(mine)).await?).ok()
 }
 
 async fn question(conn: &quinn::Connection, ask: &Ask) -> Option<Vec<u8>> {

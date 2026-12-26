@@ -423,6 +423,7 @@ impl App {
         Mood {
             talking: self.speaking(o, u),
             muted: u.muted || u.server_muted || !o.roles.can(u.role, Permission::Speak),
+            face: Some(o.face(u.id)),
         }
     }
 
@@ -684,9 +685,10 @@ impl App {
                 if let Some(end) = self.chat_end {
                     area = area.vertical_scroll_offset(end);
                 }
+                let face = |user| self.online().map_or(user, |o| o.face(user));
                 let r = area.show(ui, |ui| {
                     ui.add_space(8.0);
-                    let more = messages(ui, &lines, self.all_events);
+                    let more = messages(ui, &lines, self.all_events, &face);
                     ui.add_space(8.0);
                     more
                 });
@@ -1059,9 +1061,8 @@ impl App {
     fn own_menu(&self, ui: &mut Ui, act: &mut Vec<Action>) {
         ui.spacing_mut().item_spacing.y = 0.0;
         self.update_row(ui, act);
-        let nick = tf!("Nickname: {}", "Ник: {}", self.cfg.nickname);
         let pages = [
-            (icon::USER, nick.as_str(), SettingsPage::Profile),
+            (icon::USER, profile_heading(), SettingsPage::Profile),
             (
                 icon::MICROPHONE,
                 tr("Microphone and sound", "Микрофон и звук"),
@@ -1082,7 +1083,8 @@ impl App {
             act.push(Action::Quit);
         }
         ui.add_space(6.0);
-        ui.label(secondary(&format!("TeamSay {}", env!("CARGO_PKG_VERSION"))));
+        let version = env!("CARGO_PKG_VERSION");
+        ui.label(secondary(&format!("TeamSay {version} · © 2026 novo.kg")));
     }
 
     /// Asked once: closing the window and quitting are not the same.
@@ -1149,6 +1151,9 @@ impl App {
             self.volume_slider(ui, o, u, act);
         }
         ui.spacing_mut().item_spacing.y = 0.0;
+        if u.id == o.me && menu_row(ui, icon::PENCIL_SIMPLE, profile_heading(), false).clicked() {
+            act.push(Action::OpenSettings(SettingsPage::Profile));
+        }
         user_menu(ui, o, u, act);
     }
 
@@ -1543,8 +1548,13 @@ impl App {
         };
         let was_checking = matches!(&form.check, Some(c) if start::check_level(Some(c)).is_some());
         let page = form.page;
+        // The one others see now.
+        let shown = match &self.conn {
+            Conn::Online(o) => o.face(o.me),
+            _ => self.cfg.face.unwrap_or(0),
+        };
         let heading = match page {
-            SettingsPage::Profile => tr("Nickname", "Ник"),
+            SettingsPage::Profile => profile_heading(),
             SettingsPage::Voice => tr("Microphone and sound", "Микрофон и звук"),
             SettingsPage::App => app_heading(),
         };
@@ -1552,6 +1562,17 @@ impl App {
         let (nick_ok, chosen) = question(ui, "settings", heading, save, |ui| {
             match page {
                 SettingsPage::Profile => {
+                    let face = form.draft.face.unwrap_or(shown);
+                    let mood = Mood {
+                        face: Some(face),
+                        ..Mood::default()
+                    };
+                    ui.vertical_centered(|ui| avatar(ui, 0, 96.0, mood));
+                    let another = tr("Random avatar", "Случайная аватарка");
+                    if widgets::sign_button(ui, icon::DICE_FIVE, another).clicked() {
+                        form.draft.face = Some(widgets::another_face(face));
+                    }
+                    ui.add_space(10.0);
                     let hint = tr("how others see you", "как вас будут видеть");
                     field(ui, hint, &mut form.draft.nickname, "");
                     let ok = validate_nickname(&form.draft.nickname).is_some();
@@ -1619,6 +1640,9 @@ impl App {
             {
                 self.connect.nickname.clone_from(&nick);
                 self.rename(nick);
+            }
+            if let Some(face) = draft.face.filter(|_| draft.face != self.cfg.face) {
+                self.wear(face);
             }
             self.cfg.language = draft.language;
             lang::set(draft.language);
@@ -2520,7 +2544,7 @@ pub(super) fn duration(seconds: u64) -> String {
 }
 
 /// Messages in bubbles and events between them. True if all events were asked for.
-fn messages(ui: &mut Ui, lines: &[&Line], all_events: bool) -> bool {
+fn messages(ui: &mut Ui, lines: &[&Line], all_events: bool, face: &dyn Fn(u32) -> u32) -> bool {
     /// Events in a row shown without asking.
     const EVENTS: usize = 2;
     /// A later message starts anew, with the name and the character.
@@ -2568,7 +2592,7 @@ fn messages(ui: &mut Ui, lines: &[&Line], all_events: bool) -> bool {
                 widgets::bubble(
                     ui,
                     &widgets::Bubble {
-                        user: from.id,
+                        face: face(from.id),
                         name: &from.name,
                         text: &l.text,
                         time: &format!("{:02}:{:02}", l.time.0, l.time.1),
@@ -2583,6 +2607,10 @@ fn messages(ui: &mut Ui, lines: &[&Line], all_events: bool) -> bool {
         i += 1;
     }
     asked
+}
+
+fn profile_heading() -> &'static str {
+    tr("Nickname and avatar", "Ник и аватарка")
 }
 
 fn no_messages(ui: &mut Ui) {

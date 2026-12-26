@@ -20,7 +20,8 @@ const MARGIN: f32 = 12.0;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Person {
-    pub id: u32,
+    /// See [`widgets::face`].
+    pub face: u32,
     pub name: String,
     pub talking: bool,
     pub muted: bool,
@@ -183,9 +184,10 @@ fn line(p: &egui::Painter, person: &Person, top: f32, size: Vec2, right: bool) {
         // The plate has the ring.
         talking: false,
         muted: person.muted,
+        face: Some(person.face),
     };
     let face = pos2(plate.left() + PLATE / 2.0 + 1.0, plate.center().y);
-    widgets::face(p, face, FACE - 4.0, person.id, mood);
+    widgets::face(p, face, FACE - 4.0, person.face, mood);
     let at = pos2(
         plate.left() + PLATE + 2.0,
         plate.center().y - name.size().y / 2.0,
@@ -208,7 +210,7 @@ mod tests {
     #[test]
     fn the_picture_is_see_through_beside_the_names() {
         let person = |name: &str, talking| Person {
-            id: 4,
+            face: 4,
             name: name.into(),
             talking,
             muted: false,

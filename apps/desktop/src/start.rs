@@ -2,7 +2,7 @@
 //! updates, the microphone check and how loud single people are.
 
 use egui::Ui;
-use teamsay_protocol::control::upkeep::Renamed;
+use teamsay_protocol::control::upkeep::{Faces, Renamed};
 use teamsay_session::audio::MicCheck;
 
 use super::view::{fault, nickname_rule};
@@ -35,6 +35,8 @@ pub(super) enum News {
     Server(u32, Option<teamsay_protocol::control::upkeep::About>),
     /// What the server said to this nickname; `None`: it is too old to understand.
     Renamed(String, Option<Renamed>),
+    /// The connection and who has chosen which character.
+    Faces(usize, Option<Faces>),
 }
 
 /// Asks before joining: a link may come from anyone.
@@ -355,6 +357,7 @@ impl App {
                 (News::Found(v), _) => self.update = Update::Found(v),
                 (News::Server(n, about), _) => self.server_answered(n, about),
                 (News::Renamed(to, answer), _) => self.renamed(to, answer),
+                (News::Faces(conn, faces), _) => self.faces_came(conn, faces),
                 (News::Installed, _) => {
                     let mut args = Vec::new();
                     if let Some(o) = self.online() {

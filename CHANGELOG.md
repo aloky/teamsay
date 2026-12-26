@@ -2,6 +2,19 @@
 
 What is new in every version, for the people who use it. The text of a version is also the text of its [release](https://github.com/aloky/teamsay/releases).
 
+## 0.8.0 - 2026-12-26
+
+Another face. This version works with servers from 0.2.0 on.
+
+### New
+
+- **Choose another avatar.** Open the gear, then "Nickname and avatar", and press "Random avatar" until you like one. Everybody sees it at once, on every server you use. The server and the others need 0.8.0 for that; older versions show the usual one.
+
+### Improved
+
+- A new avatar jumps out in place of the old one.
+- The files say who made them: the properties of the Windows programs and the information of the Mac app name novo.kg.
+
 ## 0.7.1 - 2026-12-26
 
 Buttons say what they do. This version works with servers from 0.2.0 on.

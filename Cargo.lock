@@ -3242,7 +3242,7 @@ dependencies = [
 
 [[package]]
 name = "teamsay-audio"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "cpal",
  "nnnoiseless",
@@ -3255,7 +3255,7 @@ dependencies = [
 
 [[package]]
 name = "teamsay-desktop"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "egui",
@@ -3279,14 +3279,14 @@ dependencies = [
 
 [[package]]
 name = "teamsay-protocol"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "teamsay-server"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "argon2",
@@ -3299,11 +3299,12 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "winresource",
 ]
 
 [[package]]
 name = "teamsay-session"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "bytes",
@@ -3320,7 +3321,7 @@ dependencies = [
 
 [[package]]
 name = "teamsay-spike"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -3334,7 +3335,7 @@ dependencies = [
 
 [[package]]
 name = "teamsay-transport"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "aws-lc-rs",
  "bytes",

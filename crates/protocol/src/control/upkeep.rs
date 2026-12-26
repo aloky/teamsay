@@ -1,5 +1,6 @@
 //! Questions beside the control stream. The owner asks which version the server is and lets
-//! it update itself (ADR-0024); everybody may change their nickname (ADR-0025).
+//! it update itself (ADR-0024); everybody may change their nickname (ADR-0025) and the character
+//! others see them as (ADR-0026).
 //!
 //! Every question has a bidirectional stream of its own beside the control stream: one
 //! frame there, one back. A server from before 0.6.0 leaves the stream alone, so this needs
@@ -14,7 +15,15 @@ pub enum Ask {
     Update,
     /// Be called this from now on. Since 0.7.1; the answer is [`Renamed`].
     Rename(String),
+    /// Who has chosen which character; with a number, be shown as this one from now on.
+    /// Since 0.8.0; the answer is [`Faces`].
+    Faces(Option<u32>),
 }
+
+/// User and character of those online who have chosen one. The others are shown as the one
+/// made of their own number.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Faces(pub Vec<(u32, u32)>);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Renamed {
@@ -47,6 +56,13 @@ impl Ask {
                 w.u8(3);
                 w.str(to);
             }
+            Self::Faces(mine) => {
+                w.u8(4);
+                w.bool(mine.is_some());
+                if let Some(face) = mine {
+                    w.u32(*face);
+                }
+            }
         });
     }
 
@@ -56,6 +72,10 @@ impl Ask {
             1 => Ok(Self::About),
             2 => Ok(Self::Update),
             3 => Ok(Self::Rename(r.str()?)),
+            4 => Ok(Self::Faces(match r.bool()? {
+                true => Some(r.u32()?),
+                false => None,
+            })),
             t => Err(ControlError::UnknownTag(t)),
         }
     }
@@ -79,6 +99,27 @@ impl Renamed {
             // Also what later versions may add.
             _ => Self::Refused,
         })
+    }
+}
+
+impl Faces {
+    pub fn encode_frame(&self, out: &mut Vec<u8>) {
+        frame(out, |w: &mut Writer<'_>| {
+            w.u32(self.0.len() as u32);
+            for (user, face) in &self.0 {
+                w.u32(*user);
+                w.u32(*face);
+            }
+        });
+    }
+
+    pub fn decode(body: &[u8]) -> Result<Self, ControlError> {
+        let mut r = Reader(body);
+        // Collected one by one: the number may promise more than there is.
+        (0..r.u32()?)
+            .map(|_| Ok((r.u32()?, r.u32()?)))
+            .collect::<Result<_, _>>()
+            .map(Self)
     }
 }
 
@@ -109,7 +150,14 @@ mod tests {
 
     #[test]
     fn round_trips_and_leaves_room_for_more() {
-        for ask in [Ask::About, Ask::Update, Ask::Rename("Ёж".into())] {
+        let asks = [
+            Ask::About,
+            Ask::Update,
+            Ask::Rename("Ёж".into()),
+            Ask::Faces(None),
+            Ask::Faces(Some(77)),
+        ];
+        for ask in asks {
             let mut out = Vec::new();
             ask.encode_frame(&mut out);
             assert_eq!(Ask::decode(&out[4..]), Ok(ask));
@@ -121,6 +169,13 @@ mod tests {
             answer.encode_frame(&mut out);
             assert_eq!(Renamed::decode(&out[4..]), Ok(answer));
         }
+
+        let faces = Faces(vec![(1, u32::MAX), (2, 0)]);
+        let mut out = Vec::new();
+        faces.encode_frame(&mut out);
+        assert!(Faces::decode(&out[4..out.len() - 1]).is_err());
+        assert_eq!(Faces::decode(&out[4..]), Ok(faces));
+        assert!(Faces::decode(&[0xFF; 4]).is_err());
 
         let about = About {
             version: "0.6.0".into(),

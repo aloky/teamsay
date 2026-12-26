@@ -31,7 +31,7 @@ use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use teamsay_protocol::channel::Password;
-use teamsay_protocol::control::upkeep::{Ask, Renamed};
+use teamsay_protocol::control::upkeep::{Ask, Faces, Renamed};
 use teamsay_protocol::control::{
     CONTROL_VERSION, Channel, ChatTarget, ClientMsg, ErrorCode, LeaveCause, PublicKey,
     RefuseReason, Request, ServerMsg, Snapshot, StateEvent, User, hello_version, validate_chat,
@@ -57,6 +57,8 @@ const MAX_PINGS_PER_SEC: u32 = 5;
 const MAX_UPKEEP_PER_SEC: u32 = 3;
 /// Nicknames taken per user per second; everybody is told about each.
 const MAX_NAMES_PER_SEC: u32 = 1;
+/// The same for characters.
+const MAX_FACES_PER_SEC: u32 = 1;
 /// Passwords tried per user per second: checking one is slow on purpose.
 const MAX_PASSWORDS_PER_SEC: u32 = 1;
 /// Before the answer to a wrong server password.
@@ -125,6 +127,9 @@ struct Members {
     locked: bool,
     /// Channel and user: who has given its password, or was in it when it was set.
     admitted: HashSet<(u32, u32)>,
+    /// Characters chosen by users since the start, also of those who have left. The programs
+    /// know them and tell them again (ADR-0026).
+    faces: HashMap<u32, u32>,
     /// Revision of the last state event.
     revision: u64,
 }
@@ -625,10 +630,11 @@ impl Relay {
     }
 
     /// Answers questions beside the control stream, one at a time: the owner's about the
-    /// server itself and anybody's wish for another nickname. Returns why it ended.
+    /// server itself, anybody's about the characters and for another nickname. Returns why it ended.
     async fn upkeep_loop(&self, id: u32, session: u64, conn: &Connection) -> String {
         let mut limiter = RateLimiter::new(MAX_UPKEEP_PER_SEC);
         let mut names = RateLimiter::new(MAX_NAMES_PER_SEC);
+        let mut faces = RateLimiter::new(MAX_FACES_PER_SEC);
         loop {
             let (mut send, mut recv) = match conn.accept_bi().await {
                 Ok(s) => s,
@@ -658,6 +664,12 @@ impl Relay {
                         };
                         answer.encode_frame(&mut buf);
                     }
+                    Ask::Faces(mine) => {
+                        if let Some(face) = mine {
+                            self.wear(id, session, face, &mut faces);
+                        }
+                        self.faces().encode_frame(&mut buf);
+                    }
                     _ if !owner() => return None,
                     Ask::About => self.cfg.upkeep.about().encode_frame(&mut buf),
                     Ask::Update => {
@@ -670,6 +682,36 @@ impl Relay {
             };
             let _ = tokio::time::timeout(HELLO_TIMEOUT, answer).await;
         }
+    }
+
+    fn faces(&self) -> Faces {
+        let members = self.members.read().expect("members lock");
+        let online = members.by_id.keys();
+        Faces(
+            online
+                .filter_map(|id| Some((*id, *members.faces.get(id)?)))
+                .collect(),
+        )
+    }
+
+    /// Another character (ADR-0026).
+    fn wear(&self, id: u32, session: u64, face: u32, limiter: &mut RateLimiter) {
+        let mut members = self.members.write().expect("members lock");
+        let Some(m) = members.by_id.get(&id).filter(|m| m.session == session) else {
+            return;
+        };
+        let (muted, deafened) = (m.user.muted, m.user.deafened);
+        if members.faces.get(&id) == Some(&face) || !limiter.allow(Instant::now()) {
+            return;
+        }
+        members.faces.insert(id, face);
+        // Nothing in it is new, which no other event does: whoever knows of characters asks
+        // for them, for the others nothing changes.
+        members.announce(StateEvent::UserState {
+            user: id,
+            muted,
+            deafened,
+        });
     }
 
     /// Another nickname without connecting again (ADR-0025).

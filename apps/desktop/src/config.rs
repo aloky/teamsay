@@ -107,6 +107,8 @@ impl Corner {
 pub struct Config {
     pub language: Lang,
     pub nickname: String,
+    /// The number the chosen character is made of; without one the server's number of the user.
+    pub face: Option<u32>,
     /// Part of the device name; empty = system default.
     pub input: String,
     pub output: String,
@@ -139,6 +141,7 @@ impl Default for Config {
         Self {
             language: Lang::default(),
             nickname: String::new(),
+            face: None,
             input: String::new(),
             output: String::new(),
             ptt: DEFAULT_PTT.into(),
@@ -226,6 +229,7 @@ impl Config {
                 (Some(b), "fingerprint") => b.fingerprint = v,
                 (None, "language") => c.language = Lang::from_code(&v).unwrap_or_default(),
                 (None, "nickname") => c.nickname = v,
+                (None, "face") => c.face = v.parse().ok(),
                 (None, "input") => c.input = v,
                 (None, "output") => c.output = v,
                 (None, "ptt") => c.ptt = v,
@@ -281,6 +285,9 @@ impl Config {
             self.denoise,
             self.updates,
         );
+        if let Some(face) = self.face {
+            out += &format!("face={face}\n");
+        }
         for v in &self.volumes {
             out += &format!("volume={} {} {}\n", v.user, v.percent, clean(&v.server));
         }
@@ -305,6 +312,7 @@ mod tests {
         let c = Config {
             language: Lang::Russian,
             nickname: "Алихан".into(),
+            face: Some(77),
             input: "HyperX".into(),
             output: String::new(),
             ptt: "Mouse4".into(),

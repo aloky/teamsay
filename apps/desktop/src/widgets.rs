@@ -6,7 +6,7 @@ use egui::{
 };
 
 use crate::lang::tr;
-use crate::motion::{Faces, glide};
+use crate::motion::{Faces, changing, glide};
 use crate::theme::{c, icon, regular, semibold, size};
 
 fn clickable(r: Response) -> Response {
@@ -228,16 +228,18 @@ pub struct Mood {
     pub talking: bool,
     /// The microphone is off: the eyes are closed.
     pub muted: bool,
+    /// The number of the character they have chosen; otherwise it is that of the user.
+    pub face: Option<u32>,
 }
 
-/// Colour behind a person's character. Made of the server's permanent number of the user,
-/// so it survives a change of the nickname; the golden ratio puts neighbours far apart.
+/// Colour behind a person's character. Made of its number, usually the server's permanent one
+/// of the user, so it survives a change of the nickname; the golden ratio puts neighbours far
+/// apart.
 fn backdrop(user: u32) -> Color32 {
-    let hue = (f64::from(user) * 0.618_033_988_749_895).fract() as f32;
     // Numbers that land on a similar hue still differ in depth.
     let (s, v) = [(0.62, 1.0), (0.78, 0.86), (0.45, 0.96)][user as usize % 3];
     egui::ecolor::HsvaGamma {
-        h: hue,
+        h: hue(user),
         s,
         v,
         a: 1.0,
@@ -246,6 +248,29 @@ fn backdrop(user: u32) -> Color32 {
 }
 
 const SHAPES: u32 = 10;
+
+/// 7 and the number of shapes have no common divisor: neighbours differ, all are used.
+fn shape_of(face: u32) -> u32 {
+    face.wrapping_mul(7) % SHAPES
+}
+
+/// The number of some other character, of another shape and colour than `now`.
+pub fn another_face(now: u32) -> u32 {
+    use std::hash::{BuildHasher, RandomState};
+    loop {
+        // Every `RandomState` is another one.
+        let face = RandomState::new().hash_one(now) as u32;
+        let (a, b) = (hue(face), hue(now));
+        let apart = (a - b).abs().min(1.0 - (a - b).abs());
+        if shape_of(face) != shape_of(now) && apart > 0.12 {
+            return face;
+        }
+    }
+}
+
+fn hue(face: u32) -> f32 {
+    (f64::from(face) * 0.618_033_988_749_895).fract() as f32
+}
 
 /// Outline of a character within a circle of radius `r`. Made of discs and rounded polygons
 /// of one colour, so any of them may overlap.
@@ -357,8 +382,8 @@ pub fn face(p: &egui::Painter, centre: egui::Pos2, d: f32, user: u32, mood: Mood
     if mood.talking {
         p.circle_stroke(centre, d * 0.5 + 3.0, Stroke::new(2.5, c::ACCENT));
     }
-    // 7 and the number of shapes have no common divisor: neighbours differ, all are used.
-    let shape = user.wrapping_mul(7) % SHAPES;
+    let user = mood.face.unwrap_or(user);
+    let shape = shape_of(user);
     body(p, centre, d * 0.5, shape, backdrop(user));
     let front = centre + vec2(-d * 0.01, d * 0.01);
     body(p, front, d * 0.34, shape, c::BG);
@@ -378,11 +403,17 @@ pub fn face(p: &egui::Painter, centre: egui::Pos2, d: f32, user: u32, mood: Mood
     }
 }
 
-/// [`face`] as a part of a line.
+/// [`face`] as a part of a line. Another one of the same user takes its place smoothly.
 pub fn avatar(ui: &mut Ui, user: u32, d: f32, mood: Mood) {
     // With room for the ring around someone who talks.
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(d + 12.0), Sense::hover());
-    face(ui.painter(), rect.center(), d, user, mood);
+    let id = Id::unique(("avatar", user, d as u32));
+    let (now, size) = changing(ui.ctx(), id, mood.face.unwrap_or(user));
+    let mood = Mood {
+        face: Some(now),
+        ..mood
+    };
+    face(ui.painter(), rect.center(), d * size, user, mood);
 }
 
 /// Height of a [`person`].
@@ -676,7 +707,8 @@ pub fn segments(ui: &mut Ui, names: &[(&str, bool)], chosen: usize) -> Option<us
 
 /// A message to draw with [`bubble`].
 pub struct Bubble<'a> {
-    pub user: u32,
+    /// See [`face`].
+    pub face: u32,
     pub name: &'a str,
     pub text: &'a str,
     pub time: &'a str,
@@ -702,7 +734,7 @@ pub fn bubble(ui: &mut Ui, b: &Bubble<'_>) {
     let text = p.layout(b.text.to_owned(), regular(14.0), color, widest);
     let time = p.layout_no_wrap(b.time.to_owned(), regular(10.0), faint);
     let name = (b.first && !b.me).then(|| {
-        let color = backdrop(b.user).lerp_to_gamma(Color32::WHITE, 0.3);
+        let color = backdrop(b.face).lerp_to_gamma(Color32::WHITE, 0.3);
         let mut job =
             egui::text::LayoutJob::simple_singleline(b.name.to_owned(), semibold(12.0), color);
         job.wrap = egui::text::TextWrapping::truncate_at_width(widest);
@@ -752,7 +784,7 @@ pub fn bubble(ui: &mut Ui, b: &Bubble<'_>) {
     p.rect_filled(front, corners, fill);
     if b.last && !b.me {
         let centre = egui::pos2(line.left() + FACE / 2.0, rect.bottom() - FACE / 2.0);
-        face(p, centre, FACE, b.user, Mood::default());
+        face(p, centre, FACE, b.face, Mood::default());
     }
     let at = front.min + PAD;
     if let Some(name) = name {
@@ -797,6 +829,24 @@ pub fn primary_button(ui: &mut Ui, text: &str) -> Response {
 
 pub fn secondary_button(ui: &mut Ui, text: &str) -> Response {
     wide_button(ui, text, DARK)
+}
+
+/// A [`secondary_button`] with a sign before the text.
+pub fn sign_button(ui: &mut Ui, glyph: &'static str, text: &str) -> Response {
+    let resp = wide_button(ui, "", DARK);
+    let p = ui.painter();
+    let sign = p.layout_no_wrap(glyph.to_owned(), icon(glyph, 20.0), DARK.text);
+    let text = p.layout_no_wrap(text.to_owned(), semibold(15.0), DARK.text);
+    let width = sign.size().x + 8.0 + text.size().x;
+    let sunk = if held(ui, &resp) { 5.0 } else { 0.0 };
+    let face = resp.rect.with_max_y(resp.rect.bottom() - 5.0);
+    let mut at = face.center() + vec2(-width / 2.0, sunk);
+    for part in [sign, text] {
+        let size = part.size();
+        p.galley(at - vec2(0.0, size.y / 2.0), part, DARK.text);
+        at.x += size.x + 8.0;
+    }
+    resp
 }
 
 fn wide_button(ui: &mut Ui, text: &str, paint: Paint) -> Response {
