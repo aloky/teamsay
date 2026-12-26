@@ -42,7 +42,7 @@ UDP port 7443 must be reachable (firewall/NAT). New users join the first open ch
 
 To become the owner, run this next to the server and enter the token in the client
 ("⋯ → Become owner…"). The owner makes roles in the client
-("⋯ → Roles…") and gives them with a click on a person.
+("⋯ → Manage the server… → Roles…") and gives them with a click on a person.
 
 ```sh
 cargo run --release -p teamsay-server -- owner-token --data-dir data

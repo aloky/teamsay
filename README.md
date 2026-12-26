@@ -21,7 +21,7 @@
   <a href="https://teamsay.novo.kg">Website</a> · <a href="#download">Download</a> · <a href="#run-a-server">Run a server</a> · <a href="docs/DEVELOPMENT.md">Development</a>
 </p>
 
-![TeamSay: the chat, the channels with their people, a person's menu](site/assets/app.png)
+![TeamSay: the chat, the channels with their people, choosing an avatar](site/assets/app.png)
 
 ## Features
 
@@ -91,7 +91,7 @@ Windows, the server name, updates and backups are covered [on the website](https
 
 This is an early version.
 
-- Without a server password anyone who knows the address can join. The owner sets one under ⋯ → Server password…
+- Without a server password anyone who knows the address can join. The owner sets one under ⋯ → Manage the server… → Server password…
 - A ban holds a key, not a person: someone with a new key can come back if there is no password.
 - There is no end-to-end encryption, so whoever runs the server could access the voice.
 - Update the client and the server together.
