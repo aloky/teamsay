@@ -628,6 +628,11 @@ impl App {
         if !seen && self.online().is_some() {
             self.toast(note, topic);
         }
+        self.write(tab, kind, from, text);
+    }
+
+    /// Into the chat.
+    fn write(&mut self, tab: Tab, kind: Kind, from: Option<Sender>, text: String) {
         self.log.push(Line {
             tab,
             kind,
@@ -1281,24 +1286,13 @@ impl App {
                 }
                 let ch = o.channel_name(channel).to_owned();
                 topic = Some(Topic::Whereabouts(user));
-                note = if user == o.me {
-                    let others = o.users.values();
-                    let names: Vec<&str> = others
-                        .filter(|u| u.channel == channel && u.id != user)
-                        .map(|u| u.nickname.as_str())
-                        .collect();
-                    let who = if names.is_empty() {
-                        tr("Nobody else is here yet", "Здесь пока больше никого").to_owned()
-                    } else {
-                        let names = names.join(", ");
-                        tf!("Here with you: {names}", "Здесь с вами: {names}"; names)
-                    };
-                    let chosen = o.channels.iter().find(|c| c.id == channel);
-                    let glyph = chosen.map_or(crate::icon::SPEAKER_HIGH, |c| {
-                        view::channel_icon(c.settings.icon)
-                    });
-                    Note::thing(glyph, ch.clone(), who)
-                } else {
+                if user == o.me {
+                    // Seen without a notice.
+                    let t = tf!("You joined “{ch}”", "Вы перешли в «{ch}»"; ch);
+                    self.sync_gate();
+                    return self.write(Tab::Server, Kind::Info, None, t);
+                }
+                note = {
                     let what = if channel == o.my_channel() {
                         let from = o.channel_name(from);
                         tf!("came to you from “{from}”", "теперь с вами, из «{from}»"; from)
@@ -1308,11 +1302,7 @@ impl App {
                     let sign = (crate::icon::SIGN_IN, c::ACCENT);
                     Note::person(user, sign, o.nick(user), what)
                 };
-                if user == o.me {
-                    tf!("You joined “{ch}”", "Вы перешли в «{ch}»"; ch)
-                } else {
-                    tf!("{} joined “{ch}”", "{} перешёл в «{ch}»", o.nick(user); ch)
-                }
+                tf!("{} joined “{ch}”", "{} перешёл в «{ch}»", o.nick(user); ch)
             }
             StateEvent::UserState {
                 user,
@@ -1498,6 +1488,7 @@ impl App {
                 face: o.face(u.id),
                 name: u.nickname.clone(),
                 talking: self.speaking(o, u),
+                shouting: crate::widgets::shout(self.voice(o, u)) > 0.5,
                 muted: u.muted || u.server_muted || !o.roles.can(u.role, Permission::Speak),
             })
             .filter(|p| everyone || p.talking)
@@ -1575,6 +1566,21 @@ impl App {
         self.sync_gate();
     }
 
+    /// How loudly somebody talks: 0 is silence, 1 is shouting into the microphone.
+    fn voice(&self, o: &Online, u: &User) -> f32 {
+        if !self.speaking(o, u) {
+            return 0.0;
+        }
+        let db = if u.id == o.me {
+            self.shared.stats.mic_peak_db()
+        } else {
+            let heard = self.shared.activity.loudness(u.id);
+            heard.unwrap_or(QUIET_DB)
+        };
+        // Also a whisper is seen.
+        ((db - QUIET_DB) / (LOUD_DB - QUIET_DB)).clamp(0.2, 1.0)
+    }
+
     fn speaking(&self, o: &Online, u: &User) -> bool {
         if o.reconnecting.is_some() {
             false
@@ -1585,6 +1591,10 @@ impl App {
         }
     }
 }
+
+/// The peaks of a whisper and of a shout, dBFS.
+const QUIET_DB: f32 = -45.0;
+const LOUD_DB: f32 = -1.5;
 
 /// First four bytes of a fingerprint, enough to recognise it in the log.
 fn short_fp(fp: &Fingerprint) -> String {

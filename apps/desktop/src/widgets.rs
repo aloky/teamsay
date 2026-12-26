@@ -6,7 +6,7 @@ use egui::{
 };
 
 use crate::lang::tr;
-use crate::motion::{Faces, changing, glide};
+use crate::motion::{Faces, changing, glide, voice};
 use crate::theme::{c, icon, regular, semibold, size};
 
 fn clickable(r: Response) -> Response {
@@ -235,7 +235,8 @@ pub fn link(ui: &mut Ui, text: &str) -> Response {
 /// How a person's character looks right now.
 #[derive(Clone, Copy, Default)]
 pub struct Mood {
-    pub talking: bool,
+    /// How loudly they talk: 0 is silence, 1 is shouting.
+    pub voice: f32,
     /// The microphone is off: the eyes are closed.
     pub muted: bool,
     /// The number of the character they have chosen; otherwise it is that of the user.
@@ -389,16 +390,63 @@ fn body(p: &egui::Painter, centre: egui::Pos2, r: f32, shape: u32, color: Color3
     }
 }
 
+/// How much of a shout is in this loudness.
+pub fn shout(voice: f32) -> f32 {
+    ((voice - 0.86) / 0.1).clamp(0.0, 1.0)
+}
+
+/// Light that fades from the middle to nothing at `radius`.
+fn glow(p: &egui::Painter, centre: egui::Pos2, radius: f32, color: Color32, strength: f32) {
+    const AROUND: u32 = 32;
+    const RINGS: [f32; 4] = [0.45, 0.65, 0.85, 1.0];
+    let mut mesh = egui::Mesh::default();
+    mesh.colored_vertex(centre, color.gamma_multiply(strength));
+    for (ring, at) in RINGS.into_iter().enumerate() {
+        // Full up to where a character ends, then ever fainter.
+        let left = 1.0 - (at - RINGS[0]) / (1.0 - RINGS[0]);
+        let color = color.gamma_multiply(strength * left.powf(1.5));
+        let (inner, outer) = (
+            1 + (ring as u32).wrapping_sub(1).wrapping_mul(AROUND),
+            1 + ring as u32 * AROUND,
+        );
+        for i in 0..AROUND {
+            let a = i as f32 / AROUND as f32 * std::f32::consts::TAU;
+            mesh.colored_vertex(centre + Vec2::angled(a) * at * radius, color);
+            let next = (i + 1) % AROUND;
+            if ring == 0 {
+                mesh.add_triangle(0, outer + i, outer + next);
+            } else {
+                mesh.add_triangle(inner + i, outer + i, outer + next);
+                mesh.add_triangle(inner + i, outer + next, inner + next);
+            }
+        }
+    }
+    p.add(mesh);
+}
+
 /// A person as the logo's character: outline and colour are of their own.
 pub fn face(p: &egui::Painter, centre: egui::Pos2, d: f32, user: u32, mood: Mood) {
-    if mood.talking {
-        p.circle_stroke(centre, d * 0.5 + 3.0, Stroke::new(2.5, c::ACCENT));
+    let loud = mood.voice;
+    let light = c::ACCENT.lerp_to_gamma(c::SHOUT, shout(loud));
+    if loud > 0.0 {
+        glow(
+            p,
+            centre,
+            d * (0.56 + 0.4 * loud),
+            light,
+            0.55 + 0.45 * loud,
+        );
     }
+    // It swells a little with the voice.
+    let d = d * (1.0 + 0.07 * loud);
     let user = mood.face.unwrap_or(user);
     let shape = shape_of(user);
     body(p, centre, d * 0.5, shape, backdrop(user));
     let front = centre + vec2(-d * 0.01, d * 0.01);
     body(p, front, d * 0.34, shape, c::BG);
+    if loud > 0.0 {
+        glow(p, front, d * (0.12 + 0.16 * loud), light, 0.3 + 0.6 * loud);
+    }
     for side in [-1.0, 1.0] {
         // Tilted by 6°, as in the logo.
         let eye = front + vec2(side * d * 0.09, side * d * 0.009);
@@ -417,15 +465,18 @@ pub fn face(p: &egui::Painter, centre: egui::Pos2, d: f32, user: u32, mood: Mood
 
 /// [`face`] as a part of a line. Another one of the same user takes its place smoothly.
 pub fn avatar(ui: &mut Ui, user: u32, d: f32, mood: Mood) {
-    // With room for the ring around someone who talks.
+    // With room for the light around someone who talks.
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(d + 12.0), Sense::hover());
     let id = Id::unique(("avatar", user, d as u32));
     let (now, size) = changing(ui.ctx(), id, mood.face.unwrap_or(user));
+    let (loud, shake) = voice(ui.ctx(), id.with("voice"), mood.voice);
     let mood = Mood {
         face: Some(now),
+        voice: loud,
         ..mood
     };
-    face(ui.painter(), rect.center(), d * size, user, mood);
+    let centre = rect.center() + shake * d;
+    face(ui.painter(), centre, d * size, user, mood);
 }
 
 /// Height of a [`person`].

@@ -417,7 +417,7 @@ impl App {
 
     fn mood(&self, o: &Online, u: &User) -> Mood {
         Mood {
-            talking: self.speaking(o, u),
+            voice: self.voice(o, u),
             muted: u.muted || u.server_muted || !o.roles.can(u.role, Permission::Speak),
             face: Some(o.face(u.id)),
         }

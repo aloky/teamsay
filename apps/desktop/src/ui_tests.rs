@@ -782,7 +782,7 @@ fn rooms_open_and_close_and_come_to_rest() {
     assert!(s.next > Duration::from_secs(1), "{:?}", s.next);
     // A room is entered with a press as before.
     s.click("Break");
-    s.wait("Nobody else is here yet");
+    s.hears("You joined “Break”");
 }
 
 #[test]

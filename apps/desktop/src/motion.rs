@@ -3,7 +3,7 @@
 use egui::{Color32, Context, Id, Painter, Pos2, Rect, Ui, Vec2, vec2};
 
 use crate::theme::{c, icon};
-use crate::widgets::{Mood, face};
+use crate::widgets::{Mood, face, shout};
 
 /// Part of the way left that is covered in a second, as a power of e: most of any way is
 /// behind after a fifth of a second.
@@ -57,6 +57,35 @@ pub fn glide(ctx: &Context, id: Id, target: f32, near: f32) -> f32 {
     };
     ctx.data_mut(|d| d.insert_temp(id, Kept { frame, at }));
     at
+}
+
+/// How often to draw while somebody talks.
+const VOICE_FRAME: std::time::Duration = std::time::Duration::from_millis(33);
+
+/// Follows the loudness of a voice, quickly up and slowly down, and says how far the character
+/// is shaken out of its place, as a part of its size.
+pub fn voice(ctx: &Context, id: Id, target: f32) -> (f32, Vec2) {
+    let frame = ctx.cumulative_frame_nr();
+    let time = ctx.input(|i| i.time);
+    let (at, then) = before::<(f32, f64)>(ctx, id).map_or((0.0, time), |k| k.at);
+    let speed = if target > at { 16.0 } else { 6.0 };
+    let dt = (time - then).clamp(0.0, 0.1) as f32;
+    let mut now = target + (at - target) * (-speed * dt).exp();
+    if target == 0.0 && now < 0.02 {
+        now = 0.0;
+    }
+    let at = (now, time);
+    ctx.data_mut(|d| d.insert_temp(id, Kept { frame, at }));
+    if now > 0.0 || target > 0.0 {
+        ctx.request_repaint_after(VOICE_FRAME);
+    }
+    let shake = if is_calm(ctx) {
+        0.0
+    } else {
+        0.045 * shout(now)
+    };
+    let t = time as f32 % 1000.0;
+    (now, shake * vec2((t * 71.0).sin(), (t * 97.0).cos()))
 }
 
 /// How long one character takes to become another one, in seconds.
@@ -194,6 +223,9 @@ impl Faces {
             let face = p.mood.face.unwrap_or(p.user);
             let (face, size) = changing(ctx, id.with("face"), face);
             p.mood.face = Some(face);
+            let (loud, shake) = voice(ctx, id.with("voice"), p.mood.voice);
+            p.mood.voice = loud;
+            let now = now + shake * d;
             (p.centre, p.d) = (list.min + now, d * size);
         }
         let painter = ui.painter();
@@ -264,6 +296,28 @@ mod tests {
         assert!(v[5] > 0.0 && v[5] < 50.0, "{}", v[5]);
         assert!(v.windows(2).all(|w| w[0] <= w[1]));
         assert_eq!(v[40], 100.0);
+    }
+
+    #[test]
+    fn a_voice_glows_shakes_when_shouting_and_ends() {
+        let ctx = Context::default();
+        let mut seen = Vec::new();
+        for i in 0..150 {
+            let input = egui::RawInput {
+                time: Some(f64::from(i) / 30.0),
+                ..egui::RawInput::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                let target = [0.5, 1.0, 0.0][i as usize / 50];
+                seen.push(voice(ui.ctx(), Id::unique("x"), target));
+            });
+            out.textures_delta.clear();
+        }
+        assert!((seen[45].0 - 0.5).abs() < 0.01 && seen[45].1 == Vec2::ZERO);
+        assert!(seen[95].0 > 0.99);
+        assert!(seen[90..99].iter().any(|(_, shake)| shake.length() > 0.02));
+        assert!(seen[105].0 > 0.1, "it fades: {}", seen[105].0);
+        assert_eq!(seen[149], (0.0, Vec2::ZERO));
     }
 
     #[test]

@@ -3670,26 +3670,6 @@ uk у мережі · {ch}
 kk желіде · {ch}
 ky тармакта · {ch}
 
-= Nobody else is here yet
-de Noch ist niemand sonst hier
-es Aún no hay nadie más aquí
-fr Personne d'autre ici pour le moment
-pt Ainda não há mais ninguém aqui
-tr Burada henüz başka kimse yok
-uk Тут поки більше нікого
-kk Мұнда әзірге басқа ешкім жоқ
-ky Бул жерде азырынча башка эч ким жок
-
-= Here with you: {names}
-de Hier mit dir: {names}
-es Aquí contigo: {names}
-fr Ici avec vous : {names}
-pt Aqui com você: {names}
-tr Burada seninle: {names}
-uk Тут із вами: {names}
-kk Мұнда сізбен бірге: {names}
-ky Бул жерде сиз менен: {names}
-
 = came to you from “{from}”
 de kam zu dir aus „{from}“
 es vino contigo desde «{from}»

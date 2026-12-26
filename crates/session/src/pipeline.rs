@@ -104,28 +104,30 @@ impl Ear {
     }
 }
 
-/// When each remote sender was last heard, for "is speaking" indicators.
+/// When each remote sender was last heard and how loudly (peak, dBFS), for "is speaking"
+/// indicators. The volume chosen for them here does not count.
 #[derive(Debug, Default)]
 pub struct Activity {
-    last: Mutex<HashMap<u32, Instant>>,
+    last: Mutex<HashMap<u32, (Instant, f32)>>,
 }
 
 impl Activity {
-    /// Heard within the last 250 ms.
-    pub fn is_speaking(&self, sender: u32) -> bool {
-        self.last
-            .lock()
-            .ok()
-            .and_then(|m| m.get(&sender).copied())
-            .is_some_and(|t| t.elapsed() < Duration::from_millis(250))
+    /// How loudly, if heard within the last 250 ms.
+    pub fn loudness(&self, sender: u32) -> Option<f32> {
+        let (when, db) = self.last.lock().ok()?.get(&sender).copied()?;
+        (when.elapsed() < Duration::from_millis(250)).then_some(db)
     }
 
-    fn mark(&self, senders: &[u32]) {
+    pub fn is_speaking(&self, sender: u32) -> bool {
+        self.loudness(sender).is_some()
+    }
+
+    fn mark(&self, senders: &[(u32, f32)]) {
         // The playout thread must not wait on the UI: skip a frame instead.
         if let Ok(mut m) = self.last.try_lock() {
             let now = Instant::now();
-            for &s in senders {
-                m.insert(s, now);
+            for &(s, db) in senders {
+                m.insert(s, (now, db));
             }
         }
     }
@@ -392,7 +394,7 @@ pub fn spawn_playout(
             let mut last_gc = Instant::now();
             let click = click_waveform();
             let mut click_at: Option<usize> = None;
-            let mut heard: Vec<u32> = Vec::new();
+            let mut heard: Vec<(u32, f32)> = Vec::new();
             let mut volumes = Arc::default();
 
             while !stop.load(Ordering::Relaxed) {
@@ -436,7 +438,7 @@ pub fn spawn_playout(
                         let own = volumes.get(&id).copied().unwrap_or(1.0);
                         mixer::add(&mut mix, &pcm, gain * own);
                         active += 1;
-                        heard.push(id);
+                        heard.push((id, level::peak_dbfs(&pcm)));
                     }
                 }
                 if !heard.is_empty() {

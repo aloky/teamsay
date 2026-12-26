@@ -24,6 +24,7 @@ pub struct Person {
     pub face: u32,
     pub name: String,
     pub talking: bool,
+    pub shouting: bool,
     pub muted: bool,
 }
 
@@ -177,12 +178,12 @@ fn line(p: &egui::Painter, person: &Person, top: f32, size: Vec2, right: bool) {
     let plate = Rect::from_min_size(pos2(left, top + (ROW - PLATE) / 2.0), vec2(width, PLATE));
     p.rect_filled(plate, PLATE / 2.0, Color32::from_black_alpha(200));
     if person.talking {
-        let ring = egui::Stroke::new(1.5, c::ACCENT);
+        let ring = egui::Stroke::new(1.5, if person.shouting { c::RED } else { c::ACCENT });
         p.rect_stroke(plate, PLATE / 2.0, ring, egui::StrokeKind::Inside);
     }
     let mood = Mood {
-        // The plate has the ring.
-        talking: false,
+        // The plate has a ring for it.
+        voice: 0.0,
         muted: person.muted,
         face: Some(person.face),
     };
@@ -213,6 +214,7 @@ mod tests {
             face: 4,
             name: name.into(),
             talking,
+            shouting: false,
             muted: false,
         };
         let people = [person("Mia", true), person(&"long ".repeat(20), false)];

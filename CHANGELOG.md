@@ -13,7 +13,8 @@ Another face. This version works with servers from 0.2.0 on.
 ### Improved
 
 - A new avatar jumps out in place of the old one.
-- **Notices tell more and look better.** Each one shows who it is about, what happened and where: who came from which channel, who is with you in the new one. They slide in, make room for each other and slide out. Errors stay longer.
+- **Notices tell more and look better.** Each one shows who it is about, what happened and where: for example who came to you from which channel. They slide in, make room for each other and slide out. Errors stay longer.
+- **Voices are visible.** Light spreads from the middle of an avatar, the wider the louder somebody talks. Who shouts turns red and shakes.
 - A message shows up as a notice while the chat is closed.
 - The buttons at the top are easier to see, and the one for leaving the server is red.
 - The files say who made them: the properties of the Windows programs and the information of the Mac app name novo.kg.
