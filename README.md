@@ -111,7 +111,7 @@ your option. Unless you explicitly state otherwise, any contribution intentional
 inclusion in the work by you, as defined in the Apache-2.0 license, shall be dual licensed as
 above, without any additional terms or conditions.
 
-The Inter ([license](apps/desktop/assets/fonts/Inter-LICENSE.txt)) and Onest
-([license](site/assets/Onest-LICENSE.txt)) fonts are under the SIL Open Font License 1.1.
+The Inter ([license](apps/desktop/assets/fonts/Inter-LICENSE.txt)) and Figtree
+([license](site/assets/Figtree-LICENSE.txt)) fonts are under the SIL Open Font License 1.1.
 Noise suppression is RNNoise ([license](crates/audio/RNNOISE-LICENSE.txt)), in the Rust version by Joe Neeman.
 Echo cancellation is AEC3 of WebRTC ([license](crates/audio/SONORA-LICENSE.txt)), in the Rust version `sonora`.

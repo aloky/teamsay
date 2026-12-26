@@ -13,7 +13,7 @@
 <meta property="og:image" content="https://teamsay.novo.kg/assets/og.png">
 <meta name="theme-color" content="#0E0E0E">
 <link rel="icon" href="assets/mark.svg" type="image/svg+xml">
-<link rel="preload" href="assets/onest-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="assets/figtree-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
 <script src="script.js" defer></script>
 </head>
@@ -38,17 +38,18 @@
 
 <main id="top">
   <section class="hero wrap">
-    <svg class="doodle cord" viewBox="0 0 260 200" aria-hidden="true"><path d="M-10 30C60 22 112 60 100 108 90 148 26 146 26 106 26 62 108 50 142 92 176 134 150 178 122 164 92 148 128 92 214 104"/><path d="M214 92l22 3q9 2 8 10t-10 8l-22-3zM243 101l14 2M243 108l13 2"/></svg>
-    <svg class="doodle waves" viewBox="0 0 200 200" aria-hidden="true"><path d="M52 118q14-20 0-42M80 138q28-42 0-84M108 158q44-64 0-126"/><path d="M168 18q3 22 22 25-20 3-23 25-3-22-22-25 20-3 23-25z"/></svg>
-    <p class="made"><img src="assets/rust.svg" alt="" width="20" height="20">Built in Rust</p>
-    <h1>Voice chat that runs on your server</h1>
-    <p class="lead">Set up the server on your own machine, share the address with friends and talk. No accounts, no ads, nobody else's servers in between.</p>
+    <img class="pal p1" src="assets/p1.png" width="620" height="624" alt="">
+    <img class="pal p2" src="assets/p2.png" width="620" height="639" alt="">
+    <img class="pal p3" src="assets/p3.png" width="620" height="614" alt="">
+    <img class="pal p4" src="assets/p4.png" width="620" height="670" alt="">
+    <svg class="dash" viewBox="0 0 60 60" aria-hidden="true"><path d="M12 30L20 6M28 38L46 20M34 52L56 49"/></svg>
+    <h1>Voice chat that runs&nbsp;on <span class="under">your server<svg viewBox="0 0 400 30" preserveAspectRatio="none" aria-hidden="true"><path d="M4 24Q110 6 230 7 330 7 396 17 398 22 392 23 320 13 226 14 110 15 8 28 0 28 4 24z"/></svg></span></h1>
     <div class="buttons">
       <a class="button" data-os="windows" href="https://github.com/aloky/teamsay/releases/latest/download/TeamSay.exe"><svg class="os" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 2h9.5v9.5H2zM12.5 2H22v9.5h-9.5zM2 12.5h9.5V22H2zM12.5 12.5H22V22h-9.5z"/></svg>Download for Windows</a>
       <a class="button ghost" data-os="mac" href="https://github.com/aloky/teamsay/releases/latest/download/TeamSay-macos.dmg"><svg class="os" viewBox="0 0 24 24" aria-hidden="true"><path d="M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701"/></svg>Download for macOS</a>
     </div>
-    <p class="or">Your own server, in one command on Linux:</p>
     <pre class="line"><code>curl -fsSL https://teamsay.novo.kg/install.sh | bash</code></pre>
+    <p class="made"><img src="assets/rust.svg" alt="" width="20" height="20">Built in Rust</p>
     <p class="note">The app: Windows 10 and 11 (x64), macOS 11 or newer. Early version 0.8.0, <a href="/changes">see what’s new</a>.</p>
   </section>
 
@@ -72,41 +73,23 @@
   <section class="wrap centered" aria-labelledby="who">
     <h2 id="who">Who it is for</h2>
     <div class="three">
-      <div><svg class="doodle c1" viewBox="0 0 64 64" aria-hidden="true"><path d="M18 20q14-4 29 0 9 3 11 19 1 12-6 12-6 0-11-10-9 2-18 0-5 10-11 10-7-1-6-13 2-15 12-18z"/><path d="M20 27v10M15 32h10M42 28v.5M48 34v.5"/></svg><h3>People who play</h3><p>Push-to-talk works over the game, and a closed window takes almost no memory.</p></div>
-      <div><svg class="doodle c2" viewBox="0 0 64 64" aria-hidden="true"><path d="M23 29q-9-1-8-10 1-8 9-8t9 9q-1 8-10 9zM7 53q0-18 16-18 15 0 16 18M43 30q-6-1-6-8 1-7 8-6 7 1 6 8-1 6-8 6zM44 37q13 0 13 15"/></svg><h3>Small teams</h3><p>Channels for separate conversations, a shared chat and moderators you trust.</p></div>
-      <div><svg class="doodle c3" viewBox="0 0 64 64" aria-hidden="true"><path d="M7 31Q20 20 32 8q11 12 25 22M14 27q1 14 0 28 18 1 36-1-1-13-1-27M27 54q-1-9 0-15 6-3 11 0 1 7 0 15"/></svg><h3>People who self-host</h3><p>The server, the database and the keys are yours. No accounts, no third-party service.</p></div>
+      <div><img src="assets/play.png" width="800" height="534" alt="" loading="lazy"><h3>People who play</h3></div>
+      <div><img src="assets/team.png" width="800" height="533" alt="" loading="lazy"><h3>Small teams</h3></div>
+      <div><img src="assets/host.png" width="800" height="533" alt="" loading="lazy"><h3>People who self-host</h3></div>
     </div>
   </section>
 
-  <section class="wrap centered" id="features" aria-labelledby="what">
-    <h2 id="what">All you need <span class="ring">for voice<svg viewBox="0 0 200 70" preserveAspectRatio="none" aria-hidden="true"><path d="M120 5C60 0 6 12 5 36c-1 22 50 30 100 29 52-1 92-12 90-34C193 10 130 4 78 9"/></svg></span> and order</h2>
+  <section class="wrap" id="features" aria-labelledby="what">
+    <h2 class="sr" id="what">Features</h2>
     <div class="cards">
-      <article class="card g1">
-        <h3>Channels and chat</h3><p>Only people in the same channel hear you. Write to the channel or to the whole server. Give channels icons, limits and passwords.</p>
-        <div class="mock" aria-hidden="true"><div class="win">
-          <div class="r hot">Lobby<i>3</i></div><div class="r u on">Alex</div><div class="r u on">Mia</div><div class="r u">Noah</div><div class="r">Raid<i>2</i></div><div class="r u">Tim</div><div class="r u">Liza</div>
-        </div></div>
-      </article>
-      <article class="card g2 flip">
-        <h3>Push-to-talk</h3><p>Hold a key or a mouse button, even while a game is open. Or just talk: the microphone can open by voice. Fans, keyboards and echo are filtered out, and everybody sounds equally loud.</p>
-        <div class="mock" aria-hidden="true"><div class="keys"><span>Tab</span><span class="key">CapsLock</span><span>Shift</span><b><u></u><u></u><u></u><u></u><u></u><u></u><u></u></b></div></div>
-      </article>
-      <article class="card g3">
-        <h3>Close the window, keep talking</h3><p>On Windows the window is unloaded from memory completely. The tray icon controls the microphone.</p>
-        <div class="mock" aria-hidden="true"><div class="tray"><div class="menu"><p>Open TeamSay</p><p>Mute microphone</p><p>Turn sound off</p><p>Quit TeamSay</p></div><div class="task"><img src="assets/mark.svg" alt="" width="26" height="26">21:40</div></div></div>
-      </article>
-      <article class="card g4 flip">
-        <h3>Roles and moderation</h3><p>Make your own roles, choose what they allow and which channels they enter. Mute, kick or ban, with everything in the log.</p>
-        <div class="mock" aria-hidden="true"><div class="win"><div class="r">Owner<em class="t1">everything</em></div><div class="r">Administrator<em class="t2">channels, roles</em></div><div class="r">Moderator<em class="t3">order</em></div><div class="r">Member<em>voice, chat</em></div></div></div>
-      </article>
-      <article class="card g2">
-        <h3>Comes back by itself</h3><p>If the connection drops, the client reconnects without you and returns to the same channel.</p>
-        <div class="mock" aria-hidden="true"><div class="log"><p class="bad">Connection lost</p><p>Reconnecting…</p><p class="good">Back online, in Lobby</p></div></div>
-      </article>
-      <article class="card g1 flip">
-        <h3>A key instead of a password</h3><p>Your personal key is in the system's credential store. The client remembers the server's certificate and warns you if it changes.</p>
-        <div class="mock" aria-hidden="true"><svg class="doodle lock" viewBox="0 0 120 120"><path d="M30 54q30-5 61 0 3 25-1 48-30 5-59 0-4-24-1-48zM41 52q-3-34 20-35 22 1 19 35M61 70q-7 1-6 8 1 4 4 5l-1 9h7l-2-9q4-2 4-6-1-7-6-7z"/></svg></div>
-      </article>
+      <article class="card mint a"><h3>Channels and chat</h3><img class="art" src="assets/talk.png" width="1200" height="612" alt="" loading="lazy"></article>
+      <article class="card lilac b"><h3>Push-to-talk</h3><img class="art" src="assets/key.png" width="900" height="542" alt="" loading="lazy"></article>
+      <article class="card pink c"><h3>Pick your character</h3><img class="art" src="assets/pick.png" width="1300" height="496" alt="" loading="lazy"></article>
+      <article class="card yellow d"><h3>Everybody equally loud</h3><img class="art" src="assets/loud.png" width="900" height="422" alt="" loading="lazy"></article>
+      <article class="card orange b"><h3>Close the window, keep talking</h3><div class="tray" aria-hidden="true"><div class="menu"><p>Open TeamSay</p><p>Mute microphone</p><p>Turn sound off</p><p>Quit TeamSay</p></div><div class="task"><img src="assets/mark.svg" alt="" width="26" height="26">21:40</div></div></article>
+      <article class="card blue a"><h3>Roles and moderation</h3><div class="roles" aria-hidden="true"><p>Owner<em class="t1">everything</em></p><p>Administrator<em class="t2">channels, roles</em></p><p>Moderator<em class="t3">order</em></p><p>Member<em>voice, chat</em></p></div></article>
+      <article class="card dark c"><h3>Comes back by itself</h3><div class="log" aria-hidden="true"><p class="bad">Connection lost</p><p>Reconnecting…</p><p class="good">Back online, in Lobby</p></div></article>
+      <article class="card lime d"><h3>A key instead of a password</h3><img class="art" src="assets/lock.png" width="900" height="768" alt="" loading="lazy"></article>
     </div>
   </section>
 
@@ -279,7 +262,7 @@ docker compose up -d</code></pre>
   </section>
 
   <div class="wrap"><section class="final" aria-labelledby="end">
-    <img src="assets/mark.svg" alt="" width="96" height="96">
+    <img class="crew" src="assets/crew.png" width="1300" height="467" alt="" loading="lazy">
     <h2 id="end">Bring your team</h2>
     <div class="buttons"><a class="button" href="#client">Get the client</a><a class="button ghost" href="#server">Set up a server</a></div>
   </section></div>

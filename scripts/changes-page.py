@@ -31,7 +31,7 @@ HEAD = """<!doctype html>
 <meta property="og:image" content="https://teamsay.novo.kg/assets/og.png">
 <meta name="theme-color" content="#0E0E0E">
 <link rel="icon" href="/assets/mark.svg" type="image/svg+xml">
-<link rel="preload" href="/assets/onest-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/assets/figtree-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
