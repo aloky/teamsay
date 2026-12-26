@@ -372,6 +372,8 @@ fn body(p: &egui::Painter, centre: egui::Pos2, r: f32, shape: u32, color: Color3
             for (x, y) in [(-0.42, -0.42), (0.42, -0.42), (0.42, 0.42), (-0.42, 0.42)] {
                 disc(x, y, 0.5);
             }
+            // The four do not meet in the middle.
+            disc(0.0, 0.0, 0.3);
         }
         // Bear.
         8 => {
@@ -1052,26 +1054,20 @@ fn sheet_with<R>(
     (inner, answer.filter(|_| !slide.leaving), gone)
 }
 
-/// Gives a field the same thickness as the buttons have; the side is orange while the
-/// field is being typed into.
+/// Gives a field the same thickness and dark side as the buttons have.
 fn thick(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> Response) -> Response {
     const DEPTH: f32 = 4.0;
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
         let below = ui.painter().add(egui::Shape::Noop);
-        // The orange side shows the focus instead of an outline.
+        // The cursor shows the focus, not an outline.
         ui.visuals_mut().selection.stroke.width = 0.0;
         let r = add(ui);
         let side = Rect::from_min_max(
             r.rect.min + vec2(0.0, f32::from(size::FIELD_RADIUS)),
             r.rect.max + vec2(0.0, DEPTH),
         );
-        let color = if r.has_focus() {
-            c::ACCENT
-        } else {
-            c::BUTTON_SIDE
-        };
-        let shape = egui::epaint::RectShape::filled(side, size::FIELD_RADIUS, color);
+        let shape = egui::epaint::RectShape::filled(side, size::FIELD_RADIUS, c::BUTTON_SIDE);
         ui.painter().set(below, shape);
         ui.add_space(DEPTH);
         r

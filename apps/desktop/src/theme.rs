@@ -202,6 +202,7 @@ pub fn install(ctx: &egui::Context) {
         v.faint_bg_color = c::ROW;
         v.selection.bg_fill = c::ACCENT.gamma_multiply(0.45);
         v.selection.stroke = Stroke::new(2.0, c::ACCENT);
+        v.text_cursor.stroke = Stroke::new(2.0, c::TEXT);
         v.hyperlink_color = c::ACCENT;
         v.warn_fg_color = c::ORANGE;
         v.error_fg_color = c::RED;

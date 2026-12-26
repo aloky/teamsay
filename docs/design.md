@@ -40,7 +40,7 @@ people) shrink a little and get lighter instead. Every control reacts to the pre
 
 - The chosen one of several joined buttons differs only in colour; it is not sunk.
 - A switched on or off microphone stays sunk.
-- Fields and lists have the same thickness; the side of a focused field is orange.
+- Fields and lists have the same thickness and dark side; the cursor alone shows the focus.
 
 ## People
 
