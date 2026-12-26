@@ -71,6 +71,7 @@ jobs:
           - { arch: arm64, runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
     name: linux ${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - name: The site shows the same changes as CHANGELOG.md

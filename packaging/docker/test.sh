@@ -30,9 +30,15 @@ test "$print" = "$(server teamsay-b fingerprint)"
 if server teamsay-b restore --replace < "$work/teamsay.backup"; then exit 1; fi
 
 echo "== takes an owner token from the environment"
-given() { timeout 5 docker run --rm -e TEAMSAY_OWNER_TOKEN="$1" "$image" serve --server-name "Given" 2>&1 || true; }
+given() {
+    docker rm -f teamsay-a > /dev/null
+    docker run -d --name teamsay-a -e TEAMSAY_OWNER_TOKEN="$1" "$image" serve --server-name "Given" > /dev/null
+    sleep 2
+    docker logs teamsay-a 2>&1
+}
 given 0123456789abcdef0123456789abcdef | tee "$work/log"
 grep -q "makes one" "$work/log"
 grep -q "Given" "$work/log"
-given short | grep "at least"
+given short > "$work/log"
+grep "at least" "$work/log"
 echo "== done"
