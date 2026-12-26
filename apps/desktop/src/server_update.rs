@@ -104,7 +104,7 @@ impl App {
         let about = about.unwrap_or_default();
         match Version::parse(&about.version) {
             Some(v) if v >= to => {
-                self.info(tf!("The server is updated to {v}", "Сервер обновлён до {v}"; v));
+                self.done(tf!("The server is updated to {v}", "Сервер обновлён до {v}"; v));
             }
             _ => {
                 let mut why = about.problem;

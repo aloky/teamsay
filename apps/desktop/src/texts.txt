@@ -3599,3 +3599,113 @@ tr Bu sunucu daha eski: yeni avatarınızı yalnızca siz görürsünüz
 uk Сервер старої версії: нову аватарку бачите лише ви
 kk Сервер ескі нұсқада: жаңа аватарды тек сіз көресіз
 ky Сервер эски версияда: жаңы аватарды сиз гана көрөсүз
+
+= Settings changed
+de Einstellungen geändert
+es Ajustes cambiados
+fr Réglages modifiés
+pt Definições alteradas
+tr Ayarlar değişti
+uk Налаштування змінено
+kk Баптаулар өзгерді
+ky Жөндөөлөр өзгөрдү
+
+= before: {old}
+de vorher: {old}
+es antes: {old}
+fr avant : {old}
+pt antes: {old}
+tr önceden: {old}
+uk раніше: {old}
+kk бұрын: {old}
+ky мурда: {old}
+
+= Channel deleted
+de Kanal gelöscht
+es Canal eliminado
+fr Salon supprimé
+pt Canal eliminado
+tr Kanal silindi
+uk Канал видалено
+kk Арна жойылды
+ky Канал өчүрүлдү
+
+= new role: {name}
+de neue Rolle: {name}
+es nuevo rol: {name}
+fr nouveau rôle : {name}
+pt novo cargo: {name}
+tr yeni rol: {name}
+uk нова роль: {name}
+kk жаңа рөл: {name}
+ky жаңы роль: {name}
+
+= muted by a moderator
+de von einem Moderator stummgeschaltet
+es silenciado por un moderador
+fr rendu muet par un modérateur
+pt silenciado por um moderador
+tr bir moderatör sesini kapattı
+uk заглушено модератором
+kk модератор дыбысын өшірді
+ky модератор үнүн өчүрдү
+
+= can talk again
+de kann wieder sprechen
+es puede hablar de nuevo
+fr peut parler à nouveau
+pt pode falar de novo
+tr yeniden konuşabilir
+uk знову може говорити
+kk қайтадан сөйлей алады
+ky кайра сүйлөй алат
+
+= online · {ch}
+de online · {ch}
+es en línea · {ch}
+fr en ligne · {ch}
+pt online · {ch}
+tr çevrimiçi · {ch}
+uk у мережі · {ch}
+kk желіде · {ch}
+ky тармакта · {ch}
+
+= Nobody else is here yet
+de Noch ist niemand sonst hier
+es Aún no hay nadie más aquí
+fr Personne d'autre ici pour le moment
+pt Ainda não há mais ninguém aqui
+tr Burada henüz başka kimse yok
+uk Тут поки більше нікого
+kk Мұнда әзірге басқа ешкім жоқ
+ky Бул жерде азырынча башка эч ким жок
+
+= Here with you: {names}
+de Hier mit dir: {names}
+es Aquí contigo: {names}
+fr Ici avec vous : {names}
+pt Aqui com você: {names}
+tr Burada seninle: {names}
+uk Тут із вами: {names}
+kk Мұнда сізбен бірге: {names}
+ky Бул жерде сиз менен: {names}
+
+= came to you from “{from}”
+de kam zu dir aus „{from}“
+es vino contigo desde «{from}»
+fr vous a rejoint depuis « {from} »
+pt veio até você de “{from}”
+tr “{from}” kanalından yanına geldi
+uk тепер із вами, з «{from}»
+kk енді сізбен, «{from}» арнасынан
+ky эми сиз менен, «{from}» каналынан
+
+= now in “{ch}”
+de jetzt in „{ch}“
+es ahora en «{ch}»
+fr maintenant dans « {ch} »
+pt agora em “{ch}”
+tr şimdi “{ch}” kanalında
+uk тепер у «{ch}»
+kk енді «{ch}» арнасында
+ky эми «{ch}» каналында

@@ -171,7 +171,7 @@ impl App {
             fingerprint: Some(o.link.fingerprint),
         };
         self.clipboard = Some(invite.link());
-        self.info(if invite.is_local() {
+        self.done(if invite.is_local() {
             tr(
                 "Invite link copied. It works only inside your network",
                 "Ссылка скопирована. Она работает только внутри вашей сети",
@@ -216,7 +216,7 @@ impl App {
         match self.load_identity().key.to_code() {
             Ok(code) => {
                 self.clipboard = Some(code);
-                self.info(
+                self.done(
                     tr(
                         "Key copied. Keep it secret: whoever has it can act as you",
                         "Ключ скопирован. Никому его не показывайте: с ним можно войти от вашего имени",
@@ -261,7 +261,7 @@ impl App {
                 self.identity = Some(id);
                 match problem {
                     Some(p) => self.error(p),
-                    None => self.info(tr("The key is replaced", "Ключ заменён").into()),
+                    None => self.done(tr("The key is replaced", "Ключ заменён").into()),
                 }
                 // As the other user now.
                 if let Some(b) = self.online().map(|o| o.bookmark.clone()) {
@@ -400,7 +400,7 @@ impl App {
     /// Says that the first start after an update went well.
     pub fn note_updated(&mut self) {
         let v = Version::current();
-        self.info(tf!("TeamSay is updated to {v}", "TeamSay обновлён до {v}"; v));
+        self.done(tf!("TeamSay is updated to {v}", "TeamSay обновлён до {v}"; v));
         if cfg!(target_os = "macos") && !self.cfg.ptt.is_empty() {
             self.info(
                 tr(

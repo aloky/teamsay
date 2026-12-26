@@ -53,6 +53,14 @@ order, a star for the rest, none for the role of newcomers.
 
 People are characters, things are rounded squares, actions are circles or wide buttons.
 
+## Notices
+
+Raised cards above the buttons, three at most, the newest is the lowest: a picture, a bold line
+saying who or what, and a line saying what happened. A person is their character with a small sign
+on the corner; a channel or the server is its icon. Green: it worked; orange: news; red: an error,
+shown for 7 seconds instead of 4. The next news of where somebody is, or what they say, replaces
+the last one in place. They cannot be pressed (`src/toasts.rs`).
+
 ## Motion
 
 What changes its place moves there, so that the eye can follow; nothing moves for its own sake.
@@ -60,7 +68,7 @@ What changes its place moves there, so that the eye can follow; nothing moves fo
 - A room one enters opens, the one left closes, the people glide between them and to their new
   places when somebody comes or goes. Somebody new grows out of nothing.
 - The channels, the chat and the start come from the side with a fade, sheets from below.
-- The chosen tab changes its colour, notices fade in and out.
+- The chosen tab changes its colour. Notices come from below, move up for the next one and sink.
 - Fast at first, slower at the end, over after about a third of a second (`src/motion.rs`).
   Then no more frames are drawn.
 - Off when the system is asked for less movement (Windows: Animation effects, macOS: Reduce

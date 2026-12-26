@@ -24,6 +24,7 @@ use crate::config::{Bookmark, Config, Corner, DEFAULT_PTT, OverlayMode};
 use crate::known::KnownServers;
 use crate::lang::{self, tf, tr};
 use crate::overlay::Person;
+use crate::theme::c;
 
 #[path = "view.rs"]
 mod view;
@@ -36,11 +37,14 @@ mod server_update;
 
 #[path = "looks.rs"]
 mod looks;
+
+#[path = "toasts.rs"]
+mod toasts;
 use server_update::Upkeep;
+use toasts::{Note, Toast, Topic};
 
 const MAX_LOG: usize = 500;
 const PING_EVERY: Duration = Duration::from_secs(2);
-const MAX_TOASTS: usize = 3;
 
 /// What a menu at the bottom of the window is about.
 #[derive(Clone, PartialEq, Eq)]
@@ -89,14 +93,6 @@ struct Sender {
     id: u32,
     name: String,
     me: bool,
-}
-
-struct Toast {
-    error: bool,
-    text: String,
-    since: Instant,
-    /// Who went to another room.
-    mover: Option<u32>,
 }
 
 struct Online {
@@ -462,6 +458,7 @@ pub struct App {
     unread: [bool; 2],
     /// The last events, shown for a moment.
     toasts: Vec<Toast>,
+    toast_id: u64,
     live: Live,
     ping_at: Option<Instant>,
     chat_input: String,
@@ -535,6 +532,7 @@ impl App {
             tab: Tab::Server,
             unread: [false; 2],
             toasts: Vec::new(),
+            toast_id: 0,
             live: Live::default(),
             ping_at: None,
             chat_input: String::new(),
@@ -604,22 +602,31 @@ impl App {
     }
 
     fn push(&mut self, tab: Tab, kind: Kind, from: Option<Sender>, text: String) {
+        let noted = match &from {
+            Some(from) => Self::said(from, tab, &text),
+            None => (Note::plain(kind, text.clone()), None),
+        };
+        self.push_noted(tab, kind, from, text, noted);
+    }
+
+    /// `text` goes to the chat, the note is shown where the chat is not.
+    fn push_noted(
+        &mut self,
+        tab: Tab,
+        kind: Kind,
+        from: Option<Sender>,
+        text: String,
+        (note, topic): (Note, Option<Topic>),
+    ) {
         let seen = self.chat_open && self.tab == tab;
         if !seen && kind == Kind::Chat {
             self.unread[tab as usize] = true;
             if !self.chat_open {
                 self.tab = tab;
             }
-        } else if !seen && self.online().is_some() {
-            if self.toasts.len() == MAX_TOASTS {
-                self.toasts.remove(0);
-            }
-            self.toasts.push(Toast {
-                error: kind == Kind::Error,
-                text: text.clone(),
-                since: Instant::now(),
-                mover: None,
-            });
+        }
+        if !seen && self.online().is_some() {
+            self.toast(note, topic);
         }
         self.log.push(Line {
             tab,
@@ -1012,7 +1019,7 @@ impl App {
                         o.server_name = w.server_name;
                     }
                     self.replace_state(w.locked, w.roles, w.channels, w.users);
-                    self.info(tr("Connection restored", "Соединение восстановлено").into());
+                    self.done(tr("Connection restored", "Соединение восстановлено").into());
                 }
                 Event::Closed(e) => {
                     let bookmark = self.online().map(|o| o.bookmark.clone());
@@ -1081,18 +1088,32 @@ impl App {
     }
 
     fn apply(&mut self, e: StateEvent) {
-        let mut mover = None;
+        // The same as the text, for a notice.
+        let note;
+        let mut topic = None;
         let Conn::Online(o) = &mut self.conn else {
             return;
         };
         let text = match e {
             StateEvent::ChannelCreated(c) => {
                 let t = tf!("Channel “{}” created", "Создан канал «{}»", c.settings.name);
+                let new = tr("New channel", "Новый канал").to_owned();
+                note = Note::thing(
+                    view::channel_icon(c.settings.icon),
+                    c.settings.name.clone(),
+                    new,
+                );
                 o.channels.push(c);
                 t
             }
             StateEvent::ChannelChanged(new) => {
                 let (old, name) = (o.channel_name(new.id), &new.settings.name);
+                let what = if old == name {
+                    tr("Settings changed", "Настройки изменены").to_owned()
+                } else {
+                    tf!("before: {old}", "раньше: {old}"; old)
+                };
+                note = Note::thing(view::channel_icon(new.settings.icon), name.clone(), what);
                 let t = if old == name {
                     tf!(
                         "Settings of channel “{name}” changed",
@@ -1122,6 +1143,8 @@ impl App {
                     "Канал «{}» удалён",
                     o.channel_name(channel)
                 );
+                let gone = tr("Channel deleted", "Канал удалён").to_owned();
+                note = Note::thing(crate::icon::TRASH, o.channel_name(channel).to_owned(), gone);
                 o.channels.retain(|c| c.id != channel);
                 if self.sheet == Some(Sheet::Channel(channel)) {
                     self.sheet = None;
@@ -1130,15 +1153,16 @@ impl App {
             }
             StateEvent::ServerLocked { locked } => {
                 o.locked = locked;
-                if locked {
-                    tr("The server has a new password", "У сервера новый пароль").into()
+                let t = if locked {
+                    tr("The server has a new password", "У сервера новый пароль")
                 } else {
                     tr(
                         "The server has no password now",
                         "У сервера больше нет пароля",
                     )
-                    .into()
-                }
+                };
+                note = Note::thing(crate::icon::LOCK_SIMPLE, o.server_name.clone(), t.into());
+                t.into()
             }
             StateEvent::RolesChanged(roles) => {
                 o.roles = roles;
@@ -1149,6 +1173,10 @@ impl App {
                 if let Some(u) = o.users.get_mut(&user) {
                     u.role = role;
                 }
+                let name = role_name(&o.roles, role);
+                let what = tf!("new role: {name}", "новая роль: {name}"; name);
+                let sign = view::role_icon(&o.roles, role).unwrap_or((crate::icon::USER, c::GREY));
+                note = Note::person(user, sign, o.nick(user), what);
                 if user == o.me {
                     tf!(
                         "Your role is now: {}",
@@ -1168,15 +1196,30 @@ impl App {
                 if let Some(u) = o.users.get_mut(&user) {
                     u.server_muted = muted;
                 }
+                let (sign, what) = match (user == o.me, muted) {
+                    (true, true) => (
+                        (crate::icon::PROHIBIT, c::RED),
+                        tr(
+                            "A moderator muted you: nobody hears you",
+                            "Модератор заглушил вас: вас никто не слышит",
+                        ),
+                    ),
+                    (true, false) => (
+                        (crate::icon::MICROPHONE, c::GREEN),
+                        tr("A moderator unmuted you", "Модератор вернул вам голос"),
+                    ),
+                    (false, true) => (
+                        (crate::icon::PROHIBIT, c::RED),
+                        tr("muted by a moderator", "заглушён модератором"),
+                    ),
+                    (false, false) => (
+                        (crate::icon::MICROPHONE, c::GREEN),
+                        tr("can talk again", "снова может говорить"),
+                    ),
+                };
+                note = Note::person(user, sign, o.nick(user), what.into());
                 match (user == o.me, muted) {
-                    (true, true) => tr(
-                        "A moderator muted you: nobody hears you",
-                        "Модератор заглушил вас: вас никто не слышит",
-                    )
-                    .into(),
-                    (true, false) => {
-                        tr("A moderator unmuted you", "Модератор вернул вам голос").into()
-                    }
+                    (true, _) => what.into(),
                     (false, true) => tf!(
                         "{} was muted by a moderator",
                         "{} заглушён модератором",
@@ -1194,11 +1237,20 @@ impl App {
                 } else {
                     tf!("{} is now {}", "{} теперь {}", o.nick(u.id), u.nickname)
                 };
+                let old = o.nick(u.id);
+                let what = tf!("before: {old}", "раньше: {old}"; old);
+                let sign = (crate::icon::PENCIL_SIMPLE, c::ACCENT);
+                note = Note::person(u.id, sign, u.nickname.clone(), what);
                 o.users.insert(u.id, u);
                 t
             }
             StateEvent::UserJoined(u) => {
                 let t = tf!("{} connected", "{} подключился", u.nickname);
+                let ch = o.channel_name(u.channel);
+                let what = tf!("online · {ch}", "в сети · {ch}"; ch);
+                let sign = (crate::icon::SIGN_IN, c::GREEN);
+                note = Note::person(u.id, sign, u.nickname.clone(), what);
+                topic = Some(Topic::Whereabouts(u.id));
                 o.users.insert(u.id, u);
                 self.ask_faces();
                 t
@@ -1210,6 +1262,12 @@ impl App {
                     LeaveCause::Banned => tr("was banned", "забанен"),
                 };
                 let t = format!("{} {what}", o.nick(user));
+                let sign = match cause {
+                    LeaveCause::Left => (crate::icon::SIGN_OUT, c::GREY),
+                    _ => (crate::icon::PROHIBIT, c::RED),
+                };
+                note = Note::person(user, sign, o.nick(user), what.into());
+                topic = Some(Topic::Whereabouts(user));
                 o.users.remove(&user);
                 if matches!(self.sheet, Some(Sheet::User(u) | Sheet::GiveRole(u)) if u == user) {
                     self.sheet = None;
@@ -1217,11 +1275,39 @@ impl App {
                 t
             }
             StateEvent::UserMoved { user, channel } => {
+                let from = o.users.get(&user).map_or(0, |u| u.channel);
                 if let Some(u) = o.users.get_mut(&user) {
                     u.channel = channel;
                 }
                 let ch = o.channel_name(channel).to_owned();
-                mover = Some(user);
+                topic = Some(Topic::Whereabouts(user));
+                note = if user == o.me {
+                    let others = o.users.values();
+                    let names: Vec<&str> = others
+                        .filter(|u| u.channel == channel && u.id != user)
+                        .map(|u| u.nickname.as_str())
+                        .collect();
+                    let who = if names.is_empty() {
+                        tr("Nobody else is here yet", "Здесь пока больше никого").to_owned()
+                    } else {
+                        let names = names.join(", ");
+                        tf!("Here with you: {names}", "Здесь с вами: {names}"; names)
+                    };
+                    let chosen = o.channels.iter().find(|c| c.id == channel);
+                    let glyph = chosen.map_or(crate::icon::SPEAKER_HIGH, |c| {
+                        view::channel_icon(c.settings.icon)
+                    });
+                    Note::thing(glyph, ch.clone(), who)
+                } else {
+                    let what = if channel == o.my_channel() {
+                        let from = o.channel_name(from);
+                        tf!("came to you from “{from}”", "теперь с вами, из «{from}»"; from)
+                    } else {
+                        tf!("now in “{ch}”", "теперь в «{ch}»"; ch)
+                    };
+                    let sign = (crate::icon::SIGN_IN, c::ACCENT);
+                    Note::person(user, sign, o.nick(user), what)
+                };
                 if user == o.me {
                     tf!("You joined “{ch}”", "Вы перешли в «{ch}»"; ch)
                 } else {
@@ -1246,15 +1332,7 @@ impl App {
             }
         };
         self.sync_gate();
-        if mover.is_some() {
-            // Only where they are in the end.
-            self.toasts.retain(|t| t.mover != mover);
-        }
-        let shown = self.toasts.last().map(|t| t.since);
-        self.info(text);
-        if let Some(t) = self.toasts.last_mut().filter(|t| Some(t.since) != shown) {
-            t.mover = mover;
-        }
+        self.push_noted(Tab::Server, Kind::Info, None, text, (note, topic));
     }
 
     fn run_actions(&mut self) {

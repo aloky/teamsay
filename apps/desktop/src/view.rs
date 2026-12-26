@@ -7,8 +7,8 @@
 use std::time::Duration;
 
 use egui::{
-    self, Align, Align2, CentralPanel, Color32, Frame, Id, Key, Layout, Margin, Order, Panel,
-    RichText, ScrollArea, TextEdit, Ui, vec2,
+    self, Align, Align2, CentralPanel, Color32, Frame, Key, Layout, Margin, Panel, RichText,
+    ScrollArea, TextEdit, Ui, vec2,
 };
 
 use super::*;
@@ -33,10 +33,6 @@ const PTT_KEYS: [&str; 12] = [
 const PTT_KEYS: [&str; 10] = [
     "ROption", "LOption", "RCommand", "LControl", "RControl", "LShift", "Grave", "V", "B", "F13",
 ];
-/// How long an event stays on the screen.
-const TOAST: Duration = Duration::from_secs(4);
-/// How long it takes to appear and to go.
-const TOAST_FADE: Duration = Duration::from_millis(160);
 const HEADER_BUTTON: f32 = 34.0;
 /// Width of the window's edge that changes its size.
 const EDGE: f32 = 5.0;
@@ -54,7 +50,7 @@ impl App {
                 if !self.chat_open {
                     self.voice_bar(ui, o, enter.1, &mut act);
                 }
-                self.toasts(ui);
+                self.show_toasts(ui);
                 if self.chat_open {
                     self.chat(ui, enter, &mut act);
                 } else {
@@ -555,49 +551,6 @@ impl App {
                     regular(12.0),
                     color,
                 );
-            });
-    }
-
-    fn toasts(&self, ui: &Ui) {
-        let fresh = |t: &&Toast| t.since.elapsed() < TOAST;
-        if !self.toasts.iter().any(|t| fresh(&t)) {
-            return;
-        }
-        // Asleep while nothing changes, except for the moments of coming and going.
-        let still = |t: &Toast| {
-            let age = t.since.elapsed();
-            if age < TOAST_FADE {
-                Duration::ZERO
-            } else {
-                (TOAST - TOAST_FADE).saturating_sub(age)
-            }
-        };
-        let next = self.toasts.iter().filter(fresh).map(still).min();
-        ui.ctx().request_repaint_after(next.unwrap_or_default());
-        // Above the buttons or the message.
-        let above = if self.chat_open { 80.0 } else { 124.0 };
-        egui::Area::new(Id::unique("toasts"))
-            .order(Order::Middle)
-            .anchor(Align2::CENTER_BOTTOM, vec2(0.0, -above))
-            .interactable(false)
-            .show(ui.ctx(), |ui| {
-                ui.set_max_width(ui.ctx().content_rect().width() - 32.0);
-                ui.spacing_mut().item_spacing.y = 4.0;
-                ui.vertical_centered(|ui| {
-                    for t in self.toasts.iter().filter(fresh) {
-                        let age = t.since.elapsed();
-                        let near = age.min(TOAST.saturating_sub(age));
-                        ui.set_opacity((near.as_secs_f32() / TOAST_FADE.as_secs_f32()).min(1.0));
-                        Frame::new()
-                            .fill(c::RAISED)
-                            .corner_radius(size::ROW_RADIUS)
-                            .inner_margin(Margin::symmetric(12, 8))
-                            .show(ui, |ui| {
-                                let color = if t.error { c::RED } else { c::TEXT };
-                                ui.label(RichText::new(&t.text).font(regular(13.0)).color(color));
-                            });
-                    }
-                });
             });
     }
 
@@ -1935,7 +1888,7 @@ fn head_count(ch: &Channel, people: usize) -> String {
     }
 }
 
-fn channel_icon(i: ChannelIcon) -> &'static str {
+pub(super) fn channel_icon(i: ChannelIcon) -> &'static str {
     match i {
         ChannelIcon::Speaker => icon::SPEAKER_HIGH,
         ChannelIcon::People => icon::USERS_THREE,
@@ -2356,7 +2309,7 @@ fn user_menu(ui: &mut Ui, o: &Online, u: &User, act: &mut Vec<Action>) {
 }
 
 /// The sign of a role; none for the one that everyone has.
-fn role_icon(roles: &Roles, id: RoleId) -> Option<(&'static str, Color32)> {
+pub(super) fn role_icon(roles: &Roles, id: RoleId) -> Option<(&'static str, Color32)> {
     if id == RoleId::OWNER {
         return Some((icon::CROWN_SIMPLE, c::YELLOW));
     }

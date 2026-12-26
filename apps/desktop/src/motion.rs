@@ -14,12 +14,14 @@ pub fn set_calm(ctx: &Context, calm: bool) {
     ctx.data_mut(|d| d.insert_temp(Id::unique("calm"), calm));
 }
 
+pub fn is_calm(ctx: &Context) -> bool {
+    let calm = ctx.data(|d| d.get_temp(Id::unique("calm")));
+    calm.unwrap_or(false)
+}
+
 /// One frame closer to `target`; there when nearer than `near`.
 fn step(ctx: &Context, at: f32, target: f32, near: f32) -> f32 {
-    if ctx
-        .data(|d| d.get_temp(Id::unique("calm")))
-        .unwrap_or(false)
-    {
+    if is_calm(ctx) {
         return target;
     }
     let dt = ctx.input(|i| i.stable_dt).min(0.05);
@@ -87,9 +89,8 @@ pub fn changing(ctx: &Context, id: Id, face: u32) -> (u32, f32) {
         new = face;
     }
     if done < 1.0 {
-        let calm = ctx.data(|d| d.get_temp(Id::unique("calm")));
         let dt = ctx.input(|i| i.stable_dt).min(0.05);
-        done = if calm.unwrap_or(false) {
+        done = if is_calm(ctx) {
             1.0
         } else {
             (done + dt / CHANGE).min(1.0)

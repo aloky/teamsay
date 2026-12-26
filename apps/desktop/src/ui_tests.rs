@@ -151,10 +151,27 @@ impl Screen {
         }
     }
 
+    /// Draws until `text` is written among the events in the chat.
+    fn hears(&mut self, text: &str) {
+        let start = Instant::now();
+        while !self.app.log.iter().any(|l| l.text == text) {
+            let log = self.app.log.iter().map(|l| &l.text).collect::<Vec<_>>();
+            assert!(
+                start.elapsed() < Duration::from_secs(3),
+                "{text:?} did not happen, but {log:?}"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+            self.frame(vec![]);
+        }
+    }
+
     fn press(&mut self, text: &str, button: PointerButton) {
         self.wait(text);
         // Settled: what has just opened may still move.
         self.settle();
+        // Notices cannot be pressed.
+        self.app.toasts.clear();
+        self.frame(vec![]);
         // The last one is on top.
         let (_, rect) = self.texts.iter().rfind(|(t, _)| t == text).unwrap();
         let pos = rect.center();
@@ -285,23 +302,23 @@ fn an_owner_moderates_from_the_window() {
     s.click("Become owner…");
     s.fill("32 characters", &token);
     s.click("Confirm");
-    s.wait("Your role is now: Owner");
+    s.wait("new role: Owner");
 
     // Both mouse buttons open the menu.
     s.press("Guest", PointerButton::Secondary);
     s.click("Mute for everyone");
-    s.wait("Guest was muted by a moderator");
+    s.wait("muted by a moderator");
     s.click("Guest");
     s.click("Unmute");
-    s.wait("Guest can talk again");
+    s.wait("can talk again");
     s.click("Guest");
     s.click("Change role…");
     s.click("Moderator");
-    s.wait("Guest: new role, Moderator");
+    s.hears("Guest: new role, Moderator");
     s.click("Guest");
     s.click("Change role…");
     s.click("Administrator");
-    s.wait("Guest: new role, Administrator");
+    s.hears("Guest: new role, Administrator");
 
     s.click("Guest");
     s.click("Kick…");
@@ -312,7 +329,7 @@ fn an_owner_moderates_from_the_window() {
         reason: "noise".into(),
     };
     assert_eq!(closed(&guest).downcast_ref(), Some(&want));
-    s.wait("Guest was kicked by a moderator");
+    s.wait("was kicked by a moderator");
 
     let guest = server.link("Guest", &guest_key).unwrap();
     s.click("Guest");
@@ -320,7 +337,7 @@ fn an_owner_moderates_from_the_window() {
     s.click("forever");
     s.click("Ban");
     assert_eq!(connect_error(&closed(&guest)), "you were banned");
-    s.wait("Guest was banned");
+    s.wait("was banned");
     let refused = server.link("Guest", &guest_key).err().unwrap();
     assert_eq!(connect_error(&refused), "you are banned on this server");
 
@@ -343,8 +360,8 @@ fn an_owner_moderates_from_the_window() {
     s.click("Guest");
     s.click("Transfer the server…");
     s.click("Transfer");
-    s.wait("Your role is now: Administrator");
-    s.wait("Guest: new role, Owner");
+    s.hears("Your role is now: Administrator");
+    s.hears("Guest: new role, Owner");
     // The new owner is out of reach.
     s.click("Guest");
     s.wait("Owner · Lobby");
@@ -388,7 +405,7 @@ fn a_server_password_is_set_and_asked_for() {
     s.app.online().unwrap().link.send(Request::ClaimOwner {
         token: OwnerToken(token),
     });
-    s.wait("Your role is now: Owner");
+    s.wait("new role: Owner");
     s.menu();
     s.click("Server password…");
     s.click("Password to connect");
@@ -437,23 +454,23 @@ fn channels_are_managed_from_the_window() {
         token: OwnerToken(token),
     });
 
-    s.wait("Your role is now: Owner");
+    s.wait("new role: Owner");
     s.menu();
     s.click("Create channel…");
     s.fill("up to 40 characters", "Raid");
     s.click("Create");
-    s.wait("Channel “Raid” created");
+    s.wait("New channel");
 
     // One click joins.
     s.click("Raid");
-    s.wait("You joined “Raid”");
+    s.hears("You joined “Raid”");
     s.press("Raid", PointerButton::Secondary);
     s.click("Channel settings…");
     s.click("Raid");
     s.key(Key::End);
     s.frame(vec![Input::Text("2".into())]);
     s.click("Save");
-    s.wait("Channel “Raid” is now “Raid2”");
+    s.hears("Channel “Raid” is now “Raid2”");
 
     // With a password, which a member has to type.
     let guest = Screen::online(&server, "Guest");
@@ -470,7 +487,7 @@ fn channels_are_managed_from_the_window() {
     guest.settle();
     guest.frame(vec![Input::Text("pass".into())]);
     guest.click("Join");
-    guest.wait("You joined “Raid2”");
+    guest.hears("You joined “Raid2”");
     drop(guest);
     s.settle();
     s.press("Raid2", PointerButton::Secondary);
@@ -523,7 +540,9 @@ fn channels_are_managed_from_the_window() {
     s.press("Raid2", PointerButton::Secondary);
     s.click("Delete…");
     s.click("Delete");
-    s.wait("Channel “Raid2” deleted");
+    s.wait("Channel deleted");
+    s.frame(vec![]);
+    s.app.toasts.clear();
     s.frame(vec![]);
     assert!(!s.shows("Raid2"));
 }
@@ -537,12 +556,12 @@ fn roles_are_made_and_decide_who_enters() {
     s.app.online().unwrap().link.send(Request::ClaimOwner {
         token: OwnerToken(token),
     });
-    s.wait("Your role is now: Owner");
+    s.wait("new role: Owner");
     s.app.online().unwrap().link.send(Request::CreateChannel {
         settings: ChannelSettings::named("Raid"),
         password: Password::default(),
     });
-    s.wait("Channel “Raid” created");
+    s.wait("New channel");
 
     // A new role is the lowest one, then it goes up.
     s.menu();
@@ -575,9 +594,9 @@ fn roles_are_made_and_decide_who_enters() {
     s.click("Guest");
     s.click("Change role…");
     s.click("Raider");
-    guest.wait("Your role is now: Raider");
+    guest.hears("Your role is now: Raider");
     guest.click("Raid");
-    guest.wait("You joined “Raid”");
+    guest.hears("You joined “Raid”");
     guest.click(icon::CHAT_CIRCLE_TEXT);
     guest.wait("Your role only reads");
 
@@ -628,7 +647,7 @@ fn a_new_nickname_is_shown_at_once() {
     // The server takes one in a second.
     std::thread::sleep(Duration::from_millis(1100));
     change(&mut s, "Anna");
-    s.wait("Your nickname is now Anna");
+    s.wait("before: Tester");
     s.settle();
     assert!(s.shows("Anna") && !s.shows("Tester"));
     assert_eq!(s.app.cfg.nickname, "Anna");
@@ -763,7 +782,34 @@ fn rooms_open_and_close_and_come_to_rest() {
     assert!(s.next > Duration::from_secs(1), "{:?}", s.next);
     // A room is entered with a press as before.
     s.click("Break");
-    s.wait("You joined “Break”");
+    s.wait("Nobody else is here yet");
+}
+
+#[test]
+fn notices_say_who_did_what_and_take_turns() {
+    let server = Server::start(Store::open_in_memory().unwrap());
+    let mut s = Screen::online(&server, "Tester");
+    let guest = server.link("Guest", &key()).unwrap();
+    s.wait("online · Lobby");
+    // Where somebody is now replaces where they were.
+    drop(guest);
+    s.wait("disconnected");
+    assert!(!s.shows("online · Lobby") && s.app.toasts.len() == 1);
+    for i in 0..4 {
+        s.app.info(format!("notice {i}"));
+    }
+    s.app.error("trouble".into());
+    std::thread::sleep(Duration::from_millis(300));
+    s.frame(vec![]);
+    for (text, there) in [("notice 1", false), ("notice 2", true), ("trouble", true)] {
+        assert_eq!(s.shows(text), there, "{text}");
+    }
+    // The window sleeps while they only stand there.
+    std::thread::sleep(Duration::from_millis(300));
+    for _ in 0..20 {
+        s.frame(vec![]);
+    }
+    assert!(s.next > Duration::from_millis(500), "{:?}", s.next);
 }
 
 #[test]
@@ -781,6 +827,10 @@ fn messages_wait_behind_the_chat_button() {
         assert!(start.elapsed() < Duration::from_secs(3));
         s.frame(vec![]);
     }
+    // Until then the notice says it.
+    s.wait("hello");
+    s.app.toasts.clear();
+    s.frame(vec![]);
     assert!(!s.shows("hello"));
     // Opens where the news is.
     s.click(icon::CHAT_CIRCLE_TEXT);
@@ -1086,7 +1136,7 @@ fn the_owner_updates_the_server_from_the_menu() {
     s.click("Become owner…");
     s.fill("32 characters", &token);
     s.click("Confirm");
-    s.wait("Your role is now: Owner");
+    s.wait("new role: Owner");
     s.menu();
     s.click("Update the server to 99.0.0…");
     s.wait("Update the server");

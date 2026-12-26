@@ -4,6 +4,7 @@
 pub const BOOK_OPEN: &str = "\u{E0E6}";
 pub const BRIEFCASE: &str = "\u{E0EE}";
 pub const CHAT_CIRCLE_TEXT: &str = "\u{E16E}";
+pub const CHECK_CIRCLE: &str = "\u{E184}";
 pub const CLIPBOARD_TEXT: &str = "\u{E198}";
 pub const COFFEE: &str = "\u{E1C2}";
 pub const CROSSHAIR: &str = "\u{E1D6}";
@@ -19,6 +20,7 @@ pub const HARD_DRIVES: &str = "\u{E2A0}";
 pub const HEADPHONES: &str = "\u{E2A6}";
 pub const HEART: &str = "\u{E2A8}";
 pub const HOUSE: &str = "\u{E2C2}";
+pub const INFO: &str = "\u{E2CE}";
 pub const KEY: &str = "\u{E2D6}";
 pub const LIGHTNING: &str = "\u{E2DE}";
 pub const LOCK_SIMPLE: &str = "\u{E308}";
@@ -47,6 +49,7 @@ pub const USER: &str = "\u{E4C2}";
 pub const USERS_THREE: &str = "\u{E68E}";
 pub const USER_MINUS: &str = "\u{E4CE}";
 pub const USER_PLUS: &str = "\u{E4D0}";
+pub const WARNING: &str = "\u{E4E0}";
 pub const WRENCH: &str = "\u{E5D4}";
 
 // Drawn as strokes: Phosphor's Fill weight puts them on a filled square, so they come
