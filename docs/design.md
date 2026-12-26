@@ -47,7 +47,7 @@ people) shrink a little and get lighter instead. Every control reacts to the pre
 A character made of the logo: a coloured body, a black front, two eyes. Colour and shape (ten
 of them) come from the server's permanent number of the user, so they survive a change of
 nickname, or from the number of a random one the user has chosen. When it changes, the old one
-shrinks and the new one jumps out. Eyes closed: muted. Talking: the outline of the character turns green and flows, the bigger the louder. Signs on the corners: role, microphone or
+shrinks and the new one jumps out. Eyes closed: muted. Talking: the outline of the character turns orange and flows, the bigger the louder. Signs on the corners: role, microphone or
 sound off. The sign of a role has its colour: a crown for the owner, a shield for those who keep
 order, a star for the rest, none for the role of newcomers.
 

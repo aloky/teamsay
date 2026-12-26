@@ -431,14 +431,14 @@ pub fn face(p: &egui::Painter, centre: egui::Pos2, d: f32, user: u32, mood: Mood
     let loud = mood.voice;
     let own = mood.face.unwrap_or(user);
     let shape = shape_of(own);
-    // The outline of somebody who talks is green, flows and grows with the voice.
+    // The outline of somebody who talks is orange, flows and grows with the voice.
     let talks = (loud / 0.15).min(1.0);
     let wave = Wave {
         // Everybody's flows in its own way.
         time: crate::motion::flow(p.ctx()) + (user % 97) as f32,
         strength: talks * (0.6 + 0.4 * loud),
     };
-    let color = backdrop(own).lerp_to_gamma(c::GREEN, talks);
+    let color = backdrop(own).lerp_to_gamma(c::ACCENT, talks);
     body(p, centre, d * (0.5 + 0.17 * loud), shape, color, wave);
     // The rest swells only a little.
     let d = d * (1.0 + 0.05 * loud);

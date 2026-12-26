@@ -177,7 +177,7 @@ fn line(p: &egui::Painter, person: &Person, top: f32, size: Vec2, right: bool) {
     let plate = Rect::from_min_size(pos2(left, top + (ROW - PLATE) / 2.0), vec2(width, PLATE));
     p.rect_filled(plate, PLATE / 2.0, Color32::from_black_alpha(200));
     if person.talking {
-        let ring = egui::Stroke::new(1.5, c::GREEN);
+        let ring = egui::Stroke::new(1.5, c::ACCENT);
         p.rect_stroke(plate, PLATE / 2.0, ring, egui::StrokeKind::Inside);
     }
     let mood = Mood {
