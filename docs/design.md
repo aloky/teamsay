@@ -82,7 +82,8 @@ Wide buttons 48 px high, the microphone 64 px wide. Scrolled content fades out a
 
 Phosphor (MIT): the Fill weight, and Bold for glyphs made of strokes. The fonts contain only
 the glyphs listed in `src/icon.rs`. Icons use font families of their own: Inter has glyphs in
-the Private Use Area that would shadow them.
+the Private Use Area that would shadow them. When cutting a font, keep its left side bearings
+(`hmtx`): without them every icon stands to the left; a test in `theme.rs` checks this.
 
 ## Code
 

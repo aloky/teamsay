@@ -235,6 +235,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn icons_stand_in_the_middle() {
+        // A cut font without its side bearings puts every glyph at the left edge.
+        let ctx = egui::Context::default();
+        install(&ctx);
+        ctx.run_ui(egui::RawInput::default(), |_| {})
+            .textures_delta
+            .clear();
+        for glyph in [
+            crate::icon::MICROPHONE,
+            crate::icon::CHAT_CIRCLE_TEXT,
+            crate::icon::HEADPHONES,
+            crate::icon::X,
+        ] {
+            let galley = ctx.fonts_mut(|f| {
+                f.layout_no_wrap(glyph.to_owned(), icon(glyph, 100.0), egui::Color32::WHITE)
+            });
+            let ink = galley.rows[0].glyphs[0].uv_rect;
+            let middle = ink.offset.x + ink.size.x / 2.0;
+            assert!((middle - 50.0).abs() < 3.0, "{glyph:?}: {middle}");
+        }
+    }
+
+    #[test]
     fn the_cut_fonts_have_what_is_drawn() {
         let ctx = egui::Context::default();
         install(&ctx);

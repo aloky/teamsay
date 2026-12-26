@@ -2,6 +2,14 @@
 
 What is new in every version, for the people who use it. The text of a version is also the text of its [release](https://github.com/aloky/teamsay/releases).
 
+## 0.6.1 - 2026-12-26
+
+Icons are back in the middle. This version works with servers from 0.2.0 on.
+
+### Fixed
+
+- Icons stood to the side of the middle of their buttons, most of all the microphone.
+
 ## 0.6.0 - 2026-12-26
 
 The server updates with one click too. This version works with servers from 0.2.0 on.
