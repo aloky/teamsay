@@ -30,8 +30,8 @@ Work status as of 2026-12-26. P0 is done (see ADR-0008 for measurements); the pl
 
 ## Next
 
-1. Public lobbies (ADR-0030): the app and the server are written; the server has to be put on
-   `teamsay.global` before a version with them is released. Then: measure how many people it holds, and
+1. Public lobbies (ADR-0030): the app and the server are written; the server runs on
+   `saypublic.novo.kg` since 2026-12-26. Next: a release with them, measure how many people it holds, and
    consider shipping the fingerprint of its certificate with the app.
 
 ## Waiting on manual tests

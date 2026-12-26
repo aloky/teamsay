@@ -14,7 +14,7 @@ use crate::icon;
 use crate::widgets::{self, group, hint, value_row};
 
 /// The server that everybody's lobbies are on.
-const SERVER: &str = if cfg!(test) { "" } else { "teamsay.global" };
+const SERVER: &str = if cfg!(test) { "" } else { "saypublic.novo.kg" };
 /// Another one, for trying it out; empty: no lobbies.
 const OTHER: &str = "TEAMSAY_LOBBIES";
 /// The newest ones, on the first screen. The others are in a sheet.
