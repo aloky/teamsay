@@ -4,7 +4,7 @@ use quinn::{RecvStream, SendStream};
 use teamsay_protocol::channel::Password;
 use teamsay_protocol::control::lobby::{Created, Listing, LobbyAsk, NewLobby};
 use teamsay_protocol::control::upkeep::{About, Ask, Faces, Renamed};
-use teamsay_protocol::control::{FRAME_HEADER_LEN, frame_len};
+use teamsay_protocol::control::{FRAME_HEADER_LEN, SealCard, frame_len};
 
 use crate::TransportError;
 
@@ -118,13 +118,16 @@ pub struct Welcome {
     pub users: Vec<teamsay_protocol::control::User>,
 }
 
-/// [`hello_with`] to a server that asks for no password.
+/// [`hello_with`] to a server that asks for no password, without taking part in encrypted
+/// talks: for tests and measurements.
 pub async fn hello(
     conn: &quinn::Connection,
     nickname: &str,
     key: &crate::auth::ClientKey,
 ) -> Result<(SendStream, RecvStream, Welcome), TransportError> {
-    hello_with(conn, nickname, key, &Password::default()).await
+    let nowhere = "00".repeat(32).parse()?;
+    let card = crate::seal::Sealer::new(key, &nowhere)?.card();
+    hello_with(conn, nickname, key, &Password::default(), card).await
 }
 
 /// Opens the control stream, introduces the client and proves its identity
@@ -135,6 +138,7 @@ pub async fn hello_with(
     nickname: &str,
     key: &crate::auth::ClientKey,
     password: &Password,
+    card: SealCard,
 ) -> Result<(SendStream, RecvStream, Welcome), TransportError> {
     use teamsay_protocol::control::{CONTROL_VERSION, ClientMsg, ServerMsg};
 
@@ -145,6 +149,7 @@ pub async fn hello_with(
         version: CONTROL_VERSION,
         nickname: nickname.to_owned(),
         public_key: key.public_key(),
+        card,
     }
     .encode_frame(&mut frame);
     write_frames(&mut send, &frame).await?;

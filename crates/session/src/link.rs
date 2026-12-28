@@ -15,19 +15,22 @@ use bytes::Bytes;
 use teamsay_protocol::channel::Password;
 use teamsay_protocol::control::lobby;
 use teamsay_protocol::control::{
-    ChatTarget, ClientMsg, ErrorCode, RefuseReason, Request, ServerMsg, Snapshot, StateEvent,
+    ChatTarget, ClientMsg, ErrorCode, PublicKey, RefuseReason, Request, ServerMsg, Snapshot,
+    StateEvent,
 };
 use teamsay_protocol::moderation::{AuditEntry, Ban, MAX_REASON_CHARS};
-use teamsay_protocol::voice::{ClientVoice, SERVER_HEADER_LEN, ServerVoice};
+use teamsay_protocol::voice::{ClientVoice, ServerVoice};
 use teamsay_transport::auth::ClientKey;
 use teamsay_transport::control::{Welcome, read_frame, write_frames};
 use teamsay_transport::quinn::{Connection, ConnectionError, Endpoint, RecvStream, SendStream};
+use teamsay_transport::seal::{FrameHead, Sealer};
 use teamsay_transport::{
     CLOSE_BANNED, CLOSE_KICKED, CLOSE_NO_LOBBY, CLOSE_REPLACED, Fingerprint, TransportError, Trust,
 };
 
 use crate::control::{ControlState, PING_INTERVAL};
 use crate::pipeline::{Incoming, Outgoing, Stats};
+use crate::vault::Vault;
 
 /// Delay before the first reconnect attempt, doubled for each next one.
 const BACKOFF_FIRST: Duration = Duration::from_millis(500);
@@ -58,6 +61,8 @@ pub enum Event {
         before: u32,
         entries: Vec<AuditEntry>,
     },
+    /// A message came that this client cannot open.
+    ChatLost { from: u32, target: ChatTarget },
     /// A request was not carried out.
     RequestFailed {
         request: Request,
@@ -132,9 +137,11 @@ pub struct Link {
     /// Of the first connection; later ones come as [`Event::Reconnected`].
     pub welcome: Welcome,
     conn: Arc<Mutex<Connection>>,
+    /// The user's own, not what the server says it is.
+    pub identity: PublicKey,
     /// The server certificate's fingerprint, to remember on first use.
     pub fingerprint: Fingerprint,
-    commands: tokio::sync::mpsc::UnboundedSender<Request>,
+    commands: tokio::sync::mpsc::UnboundedSender<Command>,
     /// Microseconds; 0 before the first answered ping.
     control_rtt: Arc<AtomicU64>,
     /// For the audio encoder.
@@ -144,6 +151,13 @@ pub struct Link {
     pub events: Receiver<Event>,
     task: tokio::task::JoinHandle<()>,
     nickname: Arc<Mutex<String>>,
+}
+
+/// From the UI to the network task.
+enum Command {
+    Ask(Request),
+    /// Encrypted only when it is sent: for whoever is there then.
+    Say(ChatTarget, String),
 }
 
 /// As whom to connect.
@@ -170,17 +184,21 @@ struct Dialed {
     send: SendStream,
     recv: RecvStream,
     welcome: Welcome,
+    sealer: Sealer,
 }
 
 impl Target {
     async fn dial(&self) -> anyhow::Result<Dialed> {
         let (_, conn, fingerprint) = reach(&self.address, self.trust).await?;
         let nickname = self.nickname.lock().expect("nickname lock").clone();
+        // New keys for every connection: with the old ones gone nobody opens what was said.
+        let sealer = Sealer::new(&self.who.key, &fingerprint)?;
         let welcome = teamsay_transport::control::hello_with(
             &conn,
             &nickname,
             &self.who.key,
             &self.who.password,
+            sealer.card(),
         )
         .await;
         let (send, recv, welcome) = match welcome {
@@ -197,6 +215,7 @@ impl Target {
             send,
             recv,
             welcome,
+            sealer,
         })
     }
 }
@@ -214,6 +233,7 @@ impl Link {
         input_idle: InputIdle,
         wake: Wake,
     ) -> anyhow::Result<Self> {
+        let identity = who.key.public_key();
         let nickname = Arc::new(Mutex::new(who.nickname.clone()));
         let mut target = Target {
             address: address.to_owned(),
@@ -252,6 +272,7 @@ impl Link {
         Ok(Self {
             welcome,
             conn,
+            identity,
             fingerprint,
             commands,
             control_rtt,
@@ -274,7 +295,12 @@ impl Link {
     }
 
     pub fn send(&self, request: Request) {
-        let _ = self.commands.send(request);
+        let _ = self.commands.send(Command::Ask(request));
+    }
+
+    /// Writes to the channel or to everybody, encrypted for each of them.
+    pub fn say(&self, target: ChatTarget, text: String) {
+        let _ = self.commands.send(Command::Say(target, text));
     }
 
     /// Round trip of the last ping on the control stream, server handling included
@@ -365,7 +391,7 @@ struct Driver {
     target: Target,
     conn: Arc<Mutex<Connection>>,
     control_rtt: Arc<AtomicU64>,
-    commands: tokio::sync::mpsc::UnboundedReceiver<Request>,
+    commands: tokio::sync::mpsc::UnboundedReceiver<Command>,
     outgoing: tokio::sync::mpsc::Receiver<Outgoing>,
     incoming: std::sync::mpsc::SyncSender<Incoming>,
     events: std::sync::mpsc::Sender<Event>,
@@ -451,11 +477,17 @@ impl Driver {
                 r = &mut dial => return Some(r),
                 Some(_) = outgoing.recv() => {}
                 c = commands.recv() => match c? {
-                    Request::Join { channel: c } => *channel = Some(c),
-                    Request::SetState { muted, deafened } => *state = (muted, deafened),
+                    Command::Ask(Request::Join { channel: c }) => *channel = Some(c),
+                    Command::Ask(Request::SetState { muted, deafened }) => {
+                        *state = (muted, deafened);
+                    }
                     // The next Welcome is a snapshot.
-                    Request::Snapshot => {}
-                    request => {
+                    Command::Ask(Request::Snapshot) => {}
+                    command => {
+                        let request = match command {
+                            Command::Ask(request) => request,
+                            Command::Say(target, _) => unsent(target),
+                        };
                         let error = RequestError::Disconnected;
                         let _ = events.send(Event::RequestFailed { request, error });
                         wake();
@@ -472,14 +504,17 @@ impl Driver {
             mut send,
             recv,
             welcome,
+            sealer,
             ..
         } = dialed;
+        let mut vault = Vault::new(sealer, welcome.user_id, &welcome.users);
         // Frame reads are not cancel-safe: a separate task owns the receive half.
         let (ctl_tx, mut ctl_rx) = tokio::sync::mpsc::channel::<Result<ServerMsg, String>>(64);
         let reader = AbortOnDrop(tokio::spawn(read_control(recv, ctl_tx)));
         let mut control = ControlState::new(welcome.revision);
 
         let mut buf = Vec::with_capacity(teamsay_protocol::MAX_DATAGRAM_SIZE);
+        let mut sealed = Vec::with_capacity(teamsay_protocol::MAX_DATAGRAM_SIZE);
         // Control messages to send after this turn.
         let mut frame = Vec::new();
         for r in requests {
@@ -496,17 +531,32 @@ impl Driver {
                 }
                 frame.clear();
             }
+            if let Some(m) = vault.new_key(Instant::now()) {
+                m.encode_frame(&mut frame);
+                continue;
+            }
+            let due = vault.due(Instant::now());
             tokio::select! {
+                () = until(due) => {}
                 f = self.outgoing.recv() => {
                     let Some(f) = f else { break End::Stopped };
                     if hold_voice {
+                        continue;
+                    }
+                    let head = FrameHead {
+                        epoch: f.epoch,
+                        sequence: f.sequence,
+                        timestamp: f.timestamp,
+                    };
+                    // Nobody is there to hear it.
+                    if !vault.seal(head, &f.payload, &mut sealed) {
                         continue;
                     }
                     ClientVoice {
                         stream_epoch: f.epoch,
                         sequence: f.sequence,
                         timestamp: f.timestamp,
-                        payload: &f.payload,
+                        payload: &sealed,
                     }
                     .encode(&mut buf);
                     // Unreliable: a full send buffer drops the frame like a lost packet.
@@ -518,11 +568,12 @@ impl Driver {
                         Err(e) => break End::Lost(e.to_string()),
                     };
                     let Ok(v) = ServerVoice::decode(&d) else { continue };
+                    let Some(frame) = vault.open(&v) else { continue };
                     let voice = Incoming {
                         sender: v.sender_id,
                         epoch: v.stream_epoch,
                         sequence: v.sequence,
-                        payload: d.slice(SERVER_HEADER_LEN..),
+                        payload: frame.into(),
                         came: Instant::now(),
                     };
                     // Playout behind or not running: drop, the jitter buffer conceals it.
@@ -535,6 +586,20 @@ impl Driver {
                         Some(Ok(m)) => m,
                         Some(Err(e)) => break End::Lost(e),
                         None => break End::Lost("control stream closed".into()),
+                    };
+                    let m = match m {
+                        ServerMsg::Chat { from, target, counter, body, key } => {
+                            self.emit(match vault.read(from, target, counter, &body, &key) {
+                                Some(text) => Event::Chat { from, target, text },
+                                None => Event::ChatLost { from, target },
+                            });
+                            continue;
+                        }
+                        ServerMsg::VoiceKey { from, counter, id, key } => {
+                            vault.take(from, counter, id, &key);
+                            continue;
+                        }
+                        m => m,
                     };
                     let o = match control.receive(m, Instant::now()) {
                         Ok(o) => o,
@@ -549,16 +614,34 @@ impl Driver {
                         m.encode_frame(&mut frame);
                     }
                     if let Some(e) = o.event {
+                        match &e {
+                            Event::State(e) => vault.apply(e),
+                            Event::Snapshot(s) => vault.replace(&s.users),
+                            _ => {}
+                        }
                         self.note_channel(&e);
                         self.emit(e);
                     }
                 }
                 c = self.commands.recv() => {
                     let Some(c) = c else { break End::Stopped };
-                    if let Request::SetState { muted, deafened } = c {
+                    let request = match c {
+                        Command::Ask(request) => request,
+                        Command::Say(target, text) => match vault.write(target, &text) {
+                            Some(request) => request,
+                            None => {
+                                self.emit(Event::RequestFailed {
+                                    request: unsent(target),
+                                    error: RequestError::Refused(ErrorCode::InvalidText),
+                                });
+                                continue;
+                            }
+                        },
+                    };
+                    if let Request::SetState { muted, deafened } = request {
                         self.state = (muted, deafened);
                     }
-                    control.request(c).encode_frame(&mut frame);
+                    control.request(request).encode_frame(&mut frame);
                 }
                 _ = ticker.tick() => match control.tick(Instant::now()) {
                     Ok(due) => {
@@ -618,6 +701,23 @@ impl Driver {
             }
             _ => {}
         }
+    }
+}
+
+/// Stands for a message that was not sent.
+fn unsent(target: ChatTarget) -> Request {
+    Request::Chat {
+        target,
+        counter: 0,
+        body: Vec::new(),
+        keys: Vec::new(),
+    }
+}
+
+async fn until(when: Option<Instant>) {
+    match when {
+        Some(when) => tokio::time::sleep_until(when.into()).await,
+        None => std::future::pending().await,
     }
 }
 

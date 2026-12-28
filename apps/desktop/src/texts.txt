@@ -4089,3 +4089,103 @@ tr Lobi oluştur
 uk Створити лобі
 kk Лобби құру
 ky Лобби түзүү
+
+= Safety code
+de Sicherheitscode
+es Código de seguridad
+fr Code de sécurité
+pt Código de segurança
+tr Güvenlik kodu
+uk Код безпеки
+kk Қауіпсіздік коды
+ky Коопсуздук коду
+
+= key not genuine
+de Schlüssel nicht echt
+es clave no auténtica
+fr clé non authentique
+pt chave não autêntica
+tr anahtar gerçek değil
+uk ключ не справжній
+kk кілт түпнұсқа емес
+ky ачкыч чыныгы эмес
+
+= code compared
+de Code verglichen
+es código comparado
+fr code comparé
+pt código comparado
+tr kod karşılaştırıldı
+uk код звірено
+kk код салыстырылды
+ky код салыштырылды
+
+= Remove the mark
+de Markierung entfernen
+es Quitar la marca
+fr Retirer la marque
+pt Remover a marca
+tr İşareti kaldır
+uk Зняти позначку
+kk Белгіні алып тастау
+ky Белгини алып салуу
+
+= The codes match
+de Die Codes stimmen überein
+es Los códigos coinciden
+fr Les codes correspondent
+pt Os códigos coincidem
+tr Kodlar aynı
+uk Коди збігаються
+kk Кодтар сәйкес келеді
+ky Коддор дал келет
+
+= Could not save: {e}
+de Speichern fehlgeschlagen: {e}
+es No se pudo guardar: {e}
+fr Enregistrement impossible : {e}
+pt Não foi possível salvar: {e}
+tr Kaydedilemedi: {e}
+uk Не вдалося зберегти: {e}
+kk Сақталмады: {e}
+ky Сакталган жок: {e}
+
+= A message from {name} could not be decrypted
+de Eine Nachricht von {name} konnte nicht entschlüsselt werden
+es No se pudo descifrar un mensaje de {name}
+fr Un message de {name} n’a pas pu être déchiffré
+pt Não foi possível decifrar uma mensagem de {name}
+tr {name} adlı kişinin bir mesajının şifresi çözülemedi
+uk Не вдалося розшифрувати повідомлення від {name}
+kk {name} жіберген хабардың шифрын ашу мүмкін болмады
+ky {name} жөнөткөн билдирүүнүн шифрин чечүү мүмкүн болгон жок
+
+= {name} has another key than the {name} you compared codes with. It is a new key, or somebody else under this name.
+de {name} hat einen anderen Schlüssel als {name}, mit dem Sie die Codes verglichen haben. Es ist ein neuer Schlüssel oder jemand anderes unter diesem Namen.
+es {name} tiene otra clave que {name}, con quien comparó los códigos. Es una clave nueva u otra persona con ese nombre.
+fr {name} a une autre clé que {name}, avec qui vous avez comparé les codes. C’est une nouvelle clé ou quelqu’un d’autre sous ce nom.
+pt {name} tem outra chave, diferente de {name} com quem você comparou os códigos. É uma chave nova ou outra pessoa com esse nome.
+tr {name}, kodları karşılaştırdığınız {name} ile aynı anahtara sahip değil. Bu yeni bir anahtar ya da bu adı kullanan başka biri.
+uk {name} має інший ключ, ніж {name}, з яким ви звіряли коди. Це новий ключ або хтось інший під цим ім’ям.
+kk {name} кілті сіз кодтарды салыстырған {name} кілтінен басқа. Бұл жаңа кілт немесе осы атпен кірген басқа адам.
+ky {name} ачкычы сиз коддорду салыштырган {name} ачкычынан башка. Бул жаңы ачкыч же ушул ат менен кирген башка адам.
+
+= The encryption key of {name} is not genuine: you will not hear or read each other. Somebody may be intercepting the connection to this server.
+de Der Schlüssel von {name} ist nicht echt: Sie können einander weder hören noch lesen. Vielleicht fängt jemand die Verbindung zu diesem Server ab.
+es La clave de cifrado de {name} no es auténtica: no se oirán ni se leerán. Puede que alguien esté interceptando la conexión con este servidor.
+fr La clé de chiffrement de {name} n’est pas authentique : vous ne pourrez ni vous entendre ni vous lire. Quelqu’un intercepte peut-être la connexion à ce serveur.
+pt A chave de criptografia de {name} não é autêntica: vocês não vão se ouvir nem se ler. Alguém pode estar interceptando a conexão com este servidor.
+tr {name} adlı kişinin şifreleme anahtarı gerçek değil: birbirinizi duyamaz ve yazdıklarınızı okuyamazsınız. Biri bu sunucuyla bağlantıyı dinliyor olabilir.
+uk Ключ шифрування {name} не справжній: ви не почуєте й не прочитаєте одне одного. Можливо, хтось перехоплює з’єднання з цим сервером.
+kk {name} шифрлау кілті түпнұсқа емес: сіздер бір-біріңізді естімейсіздер және оқи алмайсыздар. Біреу осы сервермен байланысты ұстап отыруы мүмкін.
+ky {name} шифрлөө ачкычы чыныгы эмес: бири-бириңерди укпайсыңар жана окуй албайсыңар. Кимдир бирөө бул сервер менен байланышты кармап жаткан болушу мүмкүн.
+
+= Voice and chat are encrypted from you to {name}; the server cannot open them. To be sure that nobody is in between, compare this code with {name} in person or in another messenger. It must be the same for both.
+de Sprache und Chat sind von Ihnen bis zu {name} verschlüsselt, der Server kann sie nicht öffnen. Um sicher zu sein, dass niemand dazwischen ist, vergleichen Sie diesen Code mit {name} persönlich oder in einem anderen Messenger. Er muss bei beiden gleich sein.
+es La voz y el chat van cifrados entre usted y {name}; el servidor no puede abrirlos. Para asegurarse de que no haya nadie en medio, compare este código con {name} en persona o en otro mensajero. Debe ser igual para ambos.
+fr La voix et le chat sont chiffrés entre vous et {name} ; le serveur ne peut pas les ouvrir. Pour être sûr que personne n’est entre vous, comparez ce code avec {name} en personne ou dans une autre messagerie. Il doit être le même chez les deux.
+pt A voz e o chat são criptografados entre você e {name}; o servidor não consegue abri-los. Para ter certeza de que não há ninguém no meio, compare este código com {name} pessoalmente ou em outro mensageiro. Ele deve ser igual para os dois.
+tr Ses ve sohbet sizden {name} adlı kişiye kadar şifrelidir; sunucu bunları açamaz. Arada kimse olmadığından emin olmak için bu kodu {name} ile yüz yüze veya başka bir mesajlaşma uygulamasında karşılaştırın. İkinizde de aynı olmalıdır.
+uk Голос і чат зашифровані від вас до {name}, сервер не може їх відкрити. Щоб переконатися, що між вами нікого немає, звірте цей код із {name} особисто або в іншому месенджері. Він має бути однаковим в обох.
+kk Дауыс пен чат сізден {name} дейін шифрланған, сервер оларды аша алмайды. Араларыңызда ешкім жоқ екеніне көз жеткізу үшін бұл кодты {name} екеуіңіз жеке кездесіп немесе басқа мессенджерде салыстырыңыз. Ол екеуіңізде бірдей болуы керек.
+ky Үн жана чат сизден {name} чейин шифрленген, сервер аларды ача албайт. Араңарда эч ким жок экенине ынануу үчүн бул кодду {name} экөөңөр жолугуп же башка мессенджерде салыштыргыла. Ал экөөңөрдө тең бирдей болушу керек.

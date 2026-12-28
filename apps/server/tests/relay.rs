@@ -174,6 +174,16 @@ fn voice(seq: u32) -> Bytes {
     out.into()
 }
 
+/// A message as the server sees it: nothing it could read, and a key for each of `to`.
+fn chat(target: ChatTarget, to: &[u32]) -> Request {
+    Request::Chat {
+        target,
+        counter: 1,
+        body: vec![7; 20],
+        keys: to.iter().map(|id| (*id, [*id as u8; 48])).collect(),
+    }
+}
+
 async fn recv(c: &Connection) -> Option<(u32, u32)> {
     let dg = tokio::time::timeout(Duration::from_millis(300), c.read_datagram())
         .await
@@ -323,25 +333,22 @@ async fn channel_chat_stays_in_the_channel_and_server_chat_reaches_all() {
             .await;
     }
 
-    a.say(Request::Chat {
+    let all = [a.id(), b.id(), c.id()];
+    a.say(chat(ChatTarget::Channel, &all)).await;
+    let from = a.id();
+    // Everybody gets only their own key.
+    let want = |to: u32| ServerMsg::Chat {
+        from,
         target: ChatTarget::Channel,
-        text: "  в лобби  ".into(),
-    })
-    .await;
-    let want = ServerMsg::Chat {
-        from: a.id(),
-        target: ChatTarget::Channel,
-        text: "в лобби".into(),
+        counter: 1,
+        body: vec![7; 20],
+        key: [to as u8; 48],
     };
-    assert_eq!(a.event().await.as_ref(), Some(&want), "echo to the sender");
-    assert_eq!(b.event().await.as_ref(), Some(&want));
+    assert_eq!(a.event().await, Some(want(a.id())), "echo to the sender");
+    assert_eq!(b.event().await, Some(want(b.id())));
     assert_eq!(c.event().await, None, "other channel does not see it");
 
-    c.say(Request::Chat {
-        target: ChatTarget::Server,
-        text: "всем".into(),
-    })
-    .await;
+    c.say(chat(ChatTarget::Server, &all)).await;
     for x in [&mut a, &mut b, &mut c] {
         assert!(matches!(
             x.event().await,
@@ -351,6 +358,37 @@ async fn channel_chat_stays_in_the_channel_and_server_chat_reaches_all() {
             })
         ));
     }
+}
+
+#[tokio::test]
+async fn voice_keys_reach_only_the_channel() {
+    let s = start(config());
+    let mut a = join(&s, "a").await;
+    let mut b = join(&s, "b").await;
+    let mut c = join(&s, "c").await;
+    let other = &c.welcome.users.iter().find(|u| u.id == b.id()).unwrap();
+    assert_ne!(other.identity, a.welcome.users[0].identity);
+    c.say(Request::Join { channel: RAID }).await;
+    for x in [&mut a, &mut b, &mut c] {
+        x.expect(|e| matches!(e, StateEvent::UserMoved { .. }))
+            .await;
+    }
+    let keys = [a.id(), b.id(), c.id(), 999].map(|id| (id, [id as u8; 48]));
+    a.write(ClientMsg::VoiceKey {
+        counter: 5,
+        id: 2,
+        keys: keys.to_vec(),
+    })
+    .await;
+    let want = ServerMsg::VoiceKey {
+        from: a.id(),
+        counter: 5,
+        id: 2,
+        key: [b.id() as u8; 48],
+    };
+    assert_eq!(b.event().await, Some(want));
+    assert_eq!(a.event().await, None);
+    assert_eq!(c.event().await, None);
 }
 
 #[tokio::test]
@@ -474,6 +512,9 @@ async fn invalid_signatures_are_refused() {
             version: teamsay_protocol::control::CONTROL_VERSION,
             nickname: "mallory".into(),
             public_key: claimed.public_key(),
+            card: teamsay_transport::seal::Sealer::new(claimed, &s.pin)
+                .unwrap()
+                .card(),
         };
         let ServerMsg::Challenge { nonce } = exchange(&mut send, &mut recv, &hello).await else {
             panic!("expected a challenge");
@@ -537,9 +578,17 @@ async fn every_request_gets_a_reply_with_its_id() {
     assert_eq!(same, (vec![], Ok(())));
     let unknown = a.ask(9, Request::Join { channel: 99 }).await;
     assert_eq!(unknown, (vec![], Err(ErrorCode::UnknownChannel)));
-    for text in ["  ".to_owned(), "a\u{1b}b".into(), "я".repeat(1001)] {
-        let target = ChatTarget::Server;
-        let bad = a.ask(10, Request::Chat { target, text }).await;
+    for body in [
+        vec![],
+        vec![0; teamsay_protocol::control::MAX_CHAT_BODY + 1],
+    ] {
+        let bad = Request::Chat {
+            target: ChatTarget::Server,
+            counter: 1,
+            body,
+            keys: vec![(a.id(), [0; 48])],
+        };
+        let bad = a.ask(10, bad).await;
         assert_eq!(bad, (vec![], Err(ErrorCode::InvalidText)));
     }
 }
@@ -573,8 +622,8 @@ async fn revisions_have_no_gaps_and_a_snapshot_matches_them() {
     let c = join(&s, "c").await;
     assert_eq!(b.ask(1, Request::Join { channel: RAID }).await.1, Ok(()));
     // Channel chat that a does not get must not look like a missed event.
-    let (target, text) = (ChatTarget::Channel, "рейд".to_owned());
-    assert_eq!(b.ask(2, Request::Chat { target, text }).await.1, Ok(()));
+    let raid = chat(ChatTarget::Channel, &[a.id(), b.id()]);
+    assert_eq!(b.ask(2, raid).await.1, Ok(()));
     let (muted, deafened) = (true, false);
     assert_eq!(
         b.ask(3, Request::SetState { muted, deafened }).await.1,
@@ -806,7 +855,10 @@ async fn a_server_password_is_asked_once_until_it_changes() {
 
     let try_with = async |key: &ClientKey, p: &str| {
         let conn = connect(&s).await;
-        let r = hello_with(&conn, "x", key, &Password(p.into())).await;
+        let card = teamsay_transport::seal::Sealer::new(key, &s.pin)
+            .unwrap()
+            .card();
+        let r = hello_with(&conn, "x", key, &Password(p.into()), card).await;
         r.map(|v| (v.2, conn))
     };
     let refused = |r: Result<_, TransportError>| match r.map(|(w, _): (Welcome, Connection)| w) {
@@ -935,10 +987,7 @@ async fn a_role_decides_where_one_may_go_speak_and_write() {
     assert_eq!(a.ask(6, default).await.1, Ok(()));
     assert_eq!(a.ask(7, go(LOBBY)).await.1, Ok(()));
     while !matches!(b.state().await.unwrap(), StateEvent::RolesChanged(r) if r.default == quiet) {}
-    let say = Request::Chat {
-        target: ChatTarget::Server,
-        text: "hi".into(),
-    };
+    let say = chat(ChatTarget::Server, &[a.id(), b.id()]);
     assert_eq!(b.ask(4, say.clone()).await.1, forbidden);
     b.conn.send_datagram(voice(1)).unwrap();
     assert_eq!(recv(&a.conn).await, None);

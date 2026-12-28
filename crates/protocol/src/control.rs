@@ -3,7 +3,7 @@
 //! After the QUIC handshake the client opens one bidirectional stream:
 //!
 //! ```text
-//! client: Hello { version, nickname, public_key }
+//! client: Hello { version, nickname, public_key, card }
 //! server: Challenge { nonce }                       (or Refused, then close)
 //! client: Authenticate { signature, password }      over auth_message(...)
 //! server: Welcome { ..., user_id }                  (or Refused, then close)
@@ -16,6 +16,9 @@
 //! keeps the client's view of channels and users current with events. Voice
 //! datagrams are relayed only between users in the same channel and only after
 //! `Welcome`.
+//!
+//! Chat and voice are sealed by the clients (ADR-0031). The server passes them on together
+//! with the keys, each wrapped for one receiver, and can read neither.
 //!
 //! After `Welcome` (ADR-0011):
 //!
@@ -46,7 +49,8 @@ use crate::moderation::{
 /// 3: request ids and replies, event revisions, snapshots, ping. 4: administrators,
 /// channel management. 5: roles, kick, ban, server mute, audit log. 6: channel icons,
 /// limits, passwords, access and order, AFK channels, server password, custom roles.
-pub const CONTROL_VERSION: u16 = 6;
+/// 7: end-to-end encryption of voice and chat.
+pub const CONTROL_VERSION: u16 = 7;
 /// Length prefix of a control frame.
 pub const FRAME_HEADER_LEN: usize = 4;
 
@@ -56,6 +60,8 @@ pub const MAX_CHANNEL_NAME_CHARS: usize = 40;
 pub const MAX_CHANNELS: usize = 200;
 pub const MAX_SERVER_NAME_CHARS: usize = 64;
 pub const MAX_CHAT_CHARS: usize = 1000;
+/// Of a sealed chat message: four bytes for a character at most, and the tag.
+pub const MAX_CHAT_BODY: usize = MAX_CHAT_CHARS * 4 + 16;
 
 /// Ed25519 public key.
 pub type PublicKey = [u8; 32];
@@ -63,6 +69,19 @@ pub type PublicKey = [u8; 32];
 pub type Signature = [u8; 64];
 /// Server challenge.
 pub type Nonce = [u8; 32];
+
+/// A 32-byte key encrypted for one receiver, with its tag.
+pub type WrappedKey = [u8; 48];
+
+/// With what others encrypt for a user during one connection (ADR-0031).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SealCard {
+    /// X25519, new for every connection.
+    pub key: [u8; 32],
+    /// By the user's identity key, over `key` and the certificate of the server. Clients
+    /// check it; the server cannot make one.
+    pub signature: Signature,
+}
 
 /// TLS keying-material exporter label (RFC 5705/8446) for the authentication binding.
 pub const AUTH_EXPORTER_LABEL: &[u8] = b"EXPORTER-teamsay-client-auth";
@@ -115,6 +134,9 @@ pub struct User {
     /// Silenced by a moderator: voice is not relayed, whatever `muted` says.
     pub server_muted: bool,
     pub role: RoleId,
+    /// Who this is on every server.
+    pub identity: PublicKey,
+    pub card: SealCard,
 }
 
 /// One-time token that makes a user the server's owner. Secret: `Debug` does not show it.
@@ -164,6 +186,7 @@ pub enum ClientMsg {
         version: u16,
         nickname: String,
         public_key: PublicKey,
+        card: SealCard,
     },
     Authenticate {
         signature: Signature,
@@ -180,6 +203,13 @@ pub enum ClientMsg {
     Ping { token: u32 },
     /// The user is not away.
     Active,
+    /// The key of the user's voice from now on, for others in the channel. No answer.
+    VoiceKey {
+        /// See [`Request::Chat`].
+        counter: u64,
+        id: u32,
+        keys: Vec<(u32, WrappedKey)>,
+    },
 }
 
 /// What a client can ask for after `Welcome`.
@@ -202,7 +232,12 @@ pub enum Request {
     },
     Chat {
         target: ChatTarget,
-        text: String,
+        /// Higher in every message with wrapped keys of one connection.
+        counter: u64,
+        /// The encrypted text.
+        body: Vec<u8>,
+        /// Its key for every receiver, the sender included.
+        keys: Vec<(u32, WrappedKey)>,
     },
     /// The full state again; [`ServerMsg::Snapshot`] arrives before the reply.
     Snapshot,
@@ -296,8 +331,8 @@ pub enum ErrorCode {
     /// Too many requests; try again in a second.
     RateLimited,
     UnknownChannel,
-    /// Chat text empty, too long or with control characters; or such a reason, which
-    /// may be empty.
+    /// Sealed chat message too short or too long; or a reason too long or with control
+    /// characters.
     InvalidText,
     /// The user's role does not allow this, or not on that user.
     Forbidden,
@@ -417,7 +452,17 @@ pub enum ServerMsg {
     Chat {
         from: u32,
         target: ChatTarget,
-        text: String,
+        counter: u64,
+        body: Vec<u8>,
+        /// Of `body`, for the receiving user.
+        key: WrappedKey,
+    },
+    /// From [`ClientMsg::VoiceKey`], what is for the receiving user.
+    VoiceKey {
+        from: u32,
+        counter: u64,
+        id: u32,
+        key: WrappedKey,
     },
     Reply {
         id: u32,
@@ -481,6 +526,7 @@ mod tag {
     pub const MOVE_ROLE: u8 = 0x19;
     pub const DELETE_ROLE: u8 = 0x1A;
     pub const SET_DEFAULT_ROLE: u8 = 0x1B;
+    pub const VOICE_KEY: u8 = 0x1C;
 
     pub const WELCOME: u8 = 0x81;
     pub const REFUSED: u8 = 0x82;
@@ -503,6 +549,7 @@ mod tag {
     pub const CHANNEL_MOVED: u8 = 0x93;
     pub const SERVER_LOCKED: u8 = 0x94;
     pub const ROLES_CHANGED: u8 = 0x95;
+    pub const S_VOICE_KEY: u8 = 0x96;
 }
 
 impl ClientMsg {
@@ -513,11 +560,13 @@ impl ClientMsg {
                 version,
                 nickname,
                 public_key,
+                card,
             } => {
                 w.u8(tag::HELLO);
                 w.u16(*version);
                 w.str(nickname);
                 w.bytes(public_key);
+                w.card(card);
             }
             Self::Authenticate {
                 signature,
@@ -539,11 +588,18 @@ impl ClientMsg {
                     w.bool(*muted);
                     w.bool(*deafened);
                 }
-                Request::Chat { target, text } => {
+                Request::Chat {
+                    target,
+                    counter,
+                    body,
+                    keys,
+                } => {
                     w.u8(tag::CHAT);
                     w.u32(*id);
                     w.target(*target);
-                    w.str(text);
+                    w.u64(*counter);
+                    w.blob(body);
+                    w.keys(keys);
                 }
                 Request::Snapshot => {
                     w.u8(tag::GET_SNAPSHOT);
@@ -672,6 +728,12 @@ impl ClientMsg {
                 w.u32(*token);
             }
             Self::Active => w.u8(tag::ACTIVE),
+            Self::VoiceKey { counter, id, keys } => {
+                w.u8(tag::VOICE_KEY);
+                w.u64(*counter);
+                w.u32(*id);
+                w.keys(keys);
+            }
         });
     }
 
@@ -683,6 +745,7 @@ impl ClientMsg {
                 version: r.u16()?,
                 nickname: r.str()?,
                 public_key: r.array()?,
+                card: r.card()?,
             },
             tag::AUTHENTICATE => Self::Authenticate {
                 signature: r.array()?,
@@ -703,7 +766,9 @@ impl ClientMsg {
                 id: r.u32()?,
                 request: Request::Chat {
                     target: r.target()?,
-                    text: r.str()?,
+                    counter: r.u64()?,
+                    body: r.blob()?,
+                    keys: r.keys()?,
                 },
             },
             tag::GET_SNAPSHOT => Self::Request {
@@ -824,6 +889,11 @@ impl ClientMsg {
             },
             tag::PING => Self::Ping { token: r.u32()? },
             tag::ACTIVE => Self::Active,
+            tag::VOICE_KEY => Self::VoiceKey {
+                counter: r.u64()?,
+                id: r.u32()?,
+                keys: r.keys()?,
+            },
             t => return Err(ControlError::UnknownTag(t)),
         };
         r.finish()?;
@@ -946,11 +1016,31 @@ impl ServerMsg {
                     w.bool(*deafened);
                 }
             },
-            Self::Chat { from, target, text } => {
+            Self::Chat {
+                from,
+                target,
+                counter,
+                body,
+                key,
+            } => {
                 w.u8(tag::S_CHAT);
                 w.u32(*from);
                 w.target(*target);
-                w.str(text);
+                w.u64(*counter);
+                w.blob(body);
+                w.bytes(key);
+            }
+            Self::VoiceKey {
+                from,
+                counter,
+                id,
+                key,
+            } => {
+                w.u8(tag::S_VOICE_KEY);
+                w.u32(*from);
+                w.u64(*counter);
+                w.u32(*id);
+                w.bytes(key);
             }
             Self::Reply { id, result } => {
                 w.u8(tag::REPLY);
@@ -1117,7 +1207,15 @@ impl ServerMsg {
             tag::S_CHAT => Self::Chat {
                 from: r.u32()?,
                 target: r.target()?,
-                text: r.str()?,
+                counter: r.u64()?,
+                body: r.blob()?,
+                key: r.array()?,
+            },
+            tag::S_VOICE_KEY => Self::VoiceKey {
+                from: r.u32()?,
+                counter: r.u64()?,
+                id: r.u32()?,
+                key: r.array()?,
             },
             tag::REPLY => Self::Reply {
                 id: r.u32()?,
@@ -1270,6 +1368,23 @@ impl Writer<'_> {
         self.bool(u.deafened);
         self.bool(u.server_muted);
         self.u32(u.role.0);
+        self.bytes(&u.identity);
+        self.card(&u.card);
+    }
+    fn card(&mut self, c: &SealCard) {
+        self.bytes(&c.key);
+        self.bytes(&c.signature);
+    }
+    fn blob(&mut self, b: &[u8]) {
+        self.u16(len_u16(b.len()));
+        self.bytes(b);
+    }
+    fn keys(&mut self, keys: &[(u32, WrappedKey)]) {
+        self.u16(len_u16(keys.len()));
+        for (user, key) in keys {
+            self.u32(*user);
+            self.bytes(key);
+        }
     }
     fn settings(&mut self, s: &ChannelSettings) {
         self.str(&s.name);
@@ -1375,7 +1490,22 @@ impl Reader<'_> {
             deafened: self.bool()?,
             server_muted: self.bool()?,
             role: self.role_id()?,
+            identity: self.array()?,
+            card: self.card()?,
         })
+    }
+    fn card(&mut self) -> Result<SealCard, ControlError> {
+        Ok(SealCard {
+            key: self.array()?,
+            signature: self.array()?,
+        })
+    }
+    fn blob(&mut self) -> Result<Vec<u8>, ControlError> {
+        let len = usize::from(self.u16()?);
+        Ok(self.take(len)?.to_vec())
+    }
+    fn keys(&mut self) -> Result<Vec<(u32, WrappedKey)>, ControlError> {
+        self.list(|r| Ok((r.u32()?, r.array()?)))
     }
     fn role_id(&mut self) -> Result<RoleId, ControlError> {
         self.u32().map(RoleId)
@@ -1475,6 +1605,15 @@ mod tests {
             } else {
                 RoleId::MEMBER
             },
+            identity: [id as u8; 32],
+            card: card(id as u8),
+        }
+    }
+
+    fn card(n: u8) -> SealCard {
+        SealCard {
+            key: [n; 32],
+            signature: [n; 64],
         }
     }
 
@@ -1525,6 +1664,12 @@ mod tests {
                 version: CONTROL_VERSION,
                 nickname: "Алихан".into(),
                 public_key: [7; 32],
+                card: card(3),
+            },
+            ClientMsg::VoiceKey {
+                counter: 1 << 40,
+                id: 6,
+                keys: vec![(4, [1; 48]), (5, [2; 48])],
             },
             ClientMsg::Authenticate {
                 signature: [9; 64],
@@ -1551,7 +1696,9 @@ mod tests {
                 id: u32::MAX,
                 request: Request::Chat {
                     target: ChatTarget::Channel,
-                    text: "привет".into(),
+                    counter: 9,
+                    body: vec![1, 2, 3],
+                    keys: vec![(3, [8; 48])],
                 },
             },
             ClientMsg::Request {
@@ -1773,7 +1920,15 @@ mod tests {
             ServerMsg::Chat {
                 from: 4,
                 target: ChatTarget::Server,
-                text: "gg".into(),
+                counter: 9,
+                body: vec![1, 2, 3],
+                key: [8; 48],
+            },
+            ServerMsg::VoiceKey {
+                from: 4,
+                counter: u64::MAX,
+                id: 2,
+                key: [6; 48],
             },
         ] {
             let mut out = Vec::new();
@@ -1928,6 +2083,7 @@ mod tests {
             version: CONTROL_VERSION,
             nickname: "x".into(),
             public_key: [0; 32],
+            card: card(1),
         }
         .encode_frame(&mut out);
         assert_eq!(hello_version(&out[4..]), Some(CONTROL_VERSION));

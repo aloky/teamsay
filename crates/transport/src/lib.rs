@@ -14,6 +14,7 @@ pub mod auth;
 pub mod control;
 mod endpoint;
 pub mod identity;
+pub mod seal;
 mod verify;
 
 pub use endpoint::{

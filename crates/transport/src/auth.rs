@@ -118,14 +118,19 @@ impl ClientKey {
             .expect("Ed25519 public keys are 32 bytes")
     }
 
-    /// Signs the authentication message for this connection.
-    pub fn sign_challenge(&self, exporter: &[u8; AUTH_EXPORTER_LEN], nonce: &Nonce) -> Signature {
-        let msg = auth_message(exporter, nonce, &self.public_key());
+    /// `message` has to begin with what it is for, so that it cannot pass for another one.
+    pub(crate) fn sign(&self, message: &[u8]) -> Signature {
         self.pair
-            .sign(&msg)
+            .sign(message)
             .as_ref()
             .try_into()
             .expect("Ed25519 signatures are 64 bytes")
+    }
+
+    /// Signs the authentication message for this connection.
+    pub fn sign_challenge(&self, exporter: &[u8; AUTH_EXPORTER_LEN], nonce: &Nonce) -> Signature {
+        let msg = auth_message(exporter, nonce, &self.public_key());
+        self.sign(&msg)
     }
 }
 
@@ -136,9 +141,16 @@ pub fn verify_challenge(
     nonce: &Nonce,
     signature: &Signature,
 ) -> bool {
-    let msg = auth_message(exporter, nonce, public_key);
-    UnparsedPublicKey::new(&ED25519, public_key)
-        .verify(&msg, signature)
+    is_signed_by(
+        public_key,
+        &auth_message(exporter, nonce, public_key),
+        signature,
+    )
+}
+
+pub(crate) fn is_signed_by(key: &PublicKey, message: &[u8], signature: &Signature) -> bool {
+    UnparsedPublicKey::new(&ED25519, key)
+        .verify(message, signature)
         .is_ok()
 }
 

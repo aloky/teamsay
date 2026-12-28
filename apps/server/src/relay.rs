@@ -17,6 +17,9 @@
 //! not deafened. Voice from muted users and from connections without `Welcome` is
 //! dropped.
 //!
+//! Voice and chat are encrypted from client to client (ADR-0031): the server hands on the
+//! keys, each wrapped for one receiver, and cannot open them.
+//!
 //! Channels, roles and bans live in the database; users whose role allows it change
 //! them with requests (ADR-0013, ADR-0014). So does the password of the server.
 //!
@@ -33,9 +36,9 @@ use bytes::Bytes;
 use teamsay_protocol::channel::Password;
 use teamsay_protocol::control::upkeep::{Ask, Faces, Renamed};
 use teamsay_protocol::control::{
-    CONTROL_VERSION, Channel, ChatTarget, ClientMsg, ErrorCode, LeaveCause, PublicKey,
-    RefuseReason, Request, ServerMsg, Snapshot, StateEvent, User, hello_version, validate_chat,
-    validate_nickname,
+    CONTROL_VERSION, Channel, ChatTarget, ClientMsg, ErrorCode, LeaveCause, MAX_CHAT_BODY,
+    PublicKey, RefuseReason, Request, SealCard, ServerMsg, Snapshot, StateEvent, User, WrappedKey,
+    hello_version, validate_nickname,
 };
 use teamsay_protocol::moderation::{Permission, RoleId, Roles};
 use teamsay_protocol::voice::ClientVoice;
@@ -50,7 +53,8 @@ use crate::upkeep::Upkeep;
 /// Time a new connection has to open the control stream and authenticate.
 pub const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
 /// Control frames queued for one user before the server gives up on it.
-const CONTROL_QUEUE: usize = 256;
+/// Everybody in a channel sends a new key when somebody comes or goes.
+const CONTROL_QUEUE: usize = 1024;
 /// Pings answered per user per second, apart from the request limit so that a burst
 /// of requests cannot make the server look dead. The rest are ignored.
 const MAX_PINGS_PER_SEC: u32 = 5;
@@ -59,6 +63,9 @@ const MAX_UPKEEP_PER_SEC: u32 = 3;
 const MAX_NAMES_PER_SEC: u32 = 1;
 /// The same for characters.
 const MAX_FACES_PER_SEC: u32 = 1;
+/// New voice keys per user per second. Clients keep well below that; one that is ignored
+/// leaves its user unheard.
+const MAX_VOICE_KEYS_PER_SEC: u32 = 20;
 /// Passwords tried per user per second: checking one is slow on purpose.
 const MAX_PASSWORDS_PER_SEC: u32 = 1;
 /// Before the answer to a wrong server password.
@@ -93,6 +100,14 @@ impl Default for RelayConfig {
             upkeep: Upkeep::default(),
         }
     }
+}
+
+/// Who has proved to be whom.
+struct Introduced {
+    nickname: String,
+    key: PublicKey,
+    card: SealCard,
+    password: Password,
 }
 
 struct Member {
@@ -436,7 +451,7 @@ impl Relay {
     /// Serves one connection until it ends.
     pub async fn attend(self: &Arc<Self>, conn: Connection) {
         let remote = conn.remote_address();
-        let (send, mut recv, nickname, key, password) = match self.handshake(&conn).await {
+        let (send, mut recv, who) = match self.handshake(&conn).await {
             Ok(v) => v,
             Err((send, reason)) => {
                 tracing::info!(%remote, ?reason, "refused");
@@ -447,6 +462,12 @@ impl Relay {
                 return;
             }
         };
+        let Introduced {
+            nickname,
+            key,
+            card,
+            password,
+        } = who;
         let entering = self.admin.lock().await;
         let store = Arc::clone(&self.store);
         let login = tokio::task::spawn_blocking(move || {
@@ -488,7 +509,7 @@ impl Relay {
             }
         };
         let session = self.next_session.fetch_add(1, Ordering::Relaxed);
-        let registered = self.register(&conn, login, session, &nickname);
+        let registered = self.register(&conn, login, session, &nickname, (key, card));
         drop(entering);
         let (id, rx) = match registered {
             Ok(v) => v,
@@ -516,14 +537,10 @@ impl Relay {
 
     /// Waits for the control stream, a valid `Hello` and a valid signature over
     /// the challenge. On refusal returns the send half, if any, to deliver the reason.
-    #[allow(clippy::type_complexity)]
     async fn handshake(
         &self,
         conn: &Connection,
-    ) -> Result<
-        (SendStream, RecvStream, String, PublicKey, Password),
-        (Option<SendStream>, RefuseReason),
-    > {
+    ) -> Result<(SendStream, RecvStream, Introduced), (Option<SendStream>, RefuseReason)> {
         let deadline = tokio::time::Instant::now() + HELLO_TIMEOUT;
         let (mut send, mut recv) = match tokio::time::timeout_at(deadline, conn.accept_bi()).await {
             Ok(Ok(s)) => s,
@@ -542,13 +559,14 @@ impl Relay {
             Some(_) => return Err((Some(send), RefuseReason::VersionMismatch)),
             None => return Err((Some(send), RefuseReason::Protocol)),
         }
-        let (nickname, key) = match ClientMsg::decode(&body) {
+        let (nickname, key, card) = match ClientMsg::decode(&body) {
             Ok(ClientMsg::Hello {
                 nickname,
                 public_key,
+                card,
                 ..
             }) => match validate_nickname(&nickname) {
-                Some(n) => (n, public_key),
+                Some(n) => (n, public_key, card),
                 None => return Err((Some(send), RefuseReason::NicknameInvalid)),
             },
             _ => return Err((Some(send), RefuseReason::Protocol)),
@@ -581,7 +599,13 @@ impl Relay {
         if !auth::verify_challenge(&key, &exporter, &nonce, &signature) {
             return Err((Some(send), RefuseReason::AuthFailed));
         }
-        Ok((send, recv, nickname, key, password))
+        let who = Introduced {
+            nickname,
+            key,
+            card,
+            password,
+        };
+        Ok((send, recv, who))
     }
 
     /// Adds the user, queues its `Welcome` and announces it to everyone else, all
@@ -597,6 +621,7 @@ impl Relay {
         }: Login,
         session: u64,
         nickname: &str,
+        (identity, card): (PublicKey, SealCard),
     ) -> Result<(u32, tokio::sync::mpsc::Receiver<Bytes>), RefuseReason> {
         let mut members = self.members.write().expect("members lock");
         if members.shut {
@@ -625,6 +650,8 @@ impl Relay {
             deafened: false,
             server_muted,
             role,
+            identity,
+            card,
         };
         let (tx, rx) = tokio::sync::mpsc::channel(CONTROL_QUEUE);
         // Announced before the user is in the map: its own join is in the snapshot.
@@ -785,6 +812,7 @@ impl Relay {
         let mut limiter = RateLimiter::new(self.cfg.max_control_per_sec);
         let mut pings = RateLimiter::new(MAX_PINGS_PER_SEC);
         let mut passwords = RateLimiter::new(MAX_PASSWORDS_PER_SEC);
+        let mut voice_keys = RateLimiter::new(MAX_VOICE_KEYS_PER_SEC);
         let mut body = Vec::new();
         loop {
             match read_frame(recv, &mut body).await {
@@ -805,6 +833,17 @@ impl Relay {
                     let mut members = self.members.write().expect("members lock");
                     if let Some(m) = members.by_id.get_mut(&id).filter(|m| m.session == session) {
                         m.active = Instant::now();
+                    }
+                }
+                Ok(ClientMsg::VoiceKey {
+                    counter,
+                    id: key_id,
+                    keys,
+                }) => {
+                    if voice_keys.allow(Instant::now()) {
+                        self.hand_on(id, session, counter, key_id, keys);
+                    } else {
+                        tracing::debug!(user = id, "too many voice keys, ignored");
                     }
                 }
                 Ok(ClientMsg::Request {
@@ -837,6 +876,35 @@ impl Relay {
                     self.send_to(id, session, &reply);
                 }
                 Err(e) => return format!("malformed control message: {e}"),
+            }
+        }
+    }
+
+    /// Gives everybody in the user's channel their key to the user's voice.
+    fn hand_on(
+        &self,
+        from: u32,
+        session: u64,
+        counter: u64,
+        id: u32,
+        keys: Vec<(u32, WrappedKey)>,
+    ) {
+        let members = self.members.read().expect("members lock");
+        let sender = members.by_id.get(&from).filter(|m| m.session == session);
+        let Some(channel) = sender.map(|m| m.user.channel) else {
+            return;
+        };
+        // Each once, however often they are in the list.
+        let keys: HashMap<_, _> = keys.into_iter().collect();
+        for (to, key) in keys {
+            let m = members.by_id.get(&to);
+            if let Some(m) = m.filter(|m| m.user.channel == channel && to != from) {
+                m.send(&frame(&ServerMsg::VoiceKey {
+                    from,
+                    counter,
+                    id,
+                    key,
+                }));
             }
         }
     }
@@ -899,21 +967,34 @@ impl Relay {
                     });
                 }
             }
-            Request::Chat { target, text } => {
+            Request::Chat {
+                target,
+                counter,
+                body,
+                keys,
+            } => {
                 if !mine.has(Permission::Chat) {
                     return Err(ErrorCode::Forbidden);
                 }
-                let text = validate_chat(&text).ok_or(ErrorCode::InvalidText)?;
+                // What it says only the receivers see.
+                if body.is_empty() || body.len() > MAX_CHAT_BODY {
+                    return Err(ErrorCode::InvalidText);
+                }
                 let channel = me.user.channel;
-                let f = frame(&ServerMsg::Chat {
-                    from: id,
-                    target,
-                    text,
-                });
+                let keys: HashMap<_, _> = keys.into_iter().collect();
                 // The sender gets its own message back as confirmation.
-                for m in members.by_id.values() {
+                for (to, key) in keys {
+                    let Some(m) = members.by_id.get(&to) else {
+                        continue;
+                    };
                     if target == ChatTarget::Server || m.user.channel == channel {
-                        m.send(&f);
+                        m.send(&frame(&ServerMsg::Chat {
+                            from: id,
+                            target,
+                            counter,
+                            body: body.clone(),
+                            key,
+                        }));
                     }
                 }
             }

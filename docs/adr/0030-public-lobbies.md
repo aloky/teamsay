@@ -28,7 +28,8 @@ protocol, transport and server crates of this repository.
   nor closed. The question carries no nickname and no key. Lobbies are not added to the saved servers.
 - The newest lobbies come first. The first screen shows five; a sheet has all of them and a search by name,
   which happens in the app.
-- The certificate is trusted on first use, as with other servers (ADR-0010), once for all lobbies.
+- The certificate is trusted on first use, as with other servers (ADR-0010), once for all lobbies. Since
+  ADR-0031 its fingerprint is in the app.
 - Limits: 200 lobbies, 50 people in one, 1000 connections in all, 2000 people who look at the
   list (others get it without the changes); per address 5 lobbies at a time and
   20 an hour. The operator can close a lobby by its id.
@@ -36,7 +37,8 @@ protocol, transport and server crates of this repository.
 ## Consequences
 
 - The app contacts a server that the user did not enter. The site says so.
-- Voice is encrypted on the way, but whoever runs the public server could listen, as on any server.
+- Voice was encrypted only on the way, so whoever runs the public server could listen. Changed by
+  ADR-0031.
 - The names of lobbies are written by strangers and shown to everybody. There is no filter; closing by hand
   is the only means so far.
 - With many lobbies and many people looking, every change goes to all of them: the whole list, up to some

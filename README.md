@@ -95,7 +95,7 @@ This is an early version.
 
 - Without a server password anyone who knows the address can join. The owner sets one under ⋯ → Manage the server… → Server password…
 - A ban holds a key, not a person: someone with a new key can come back if there is no password.
-- There is no end-to-end encryption, so whoever runs the server could access the voice.
+- Voice and chat are encrypted end to end: the server cannot open them. It does see who is online, in which channel and when somebody speaks. To be sure that nobody is in between, compare the safety code in a person's menu. Limits: [ADR-0031](docs/adr/0031-end-to-end-encryption.md); nobody from outside has reviewed it yet.
 - Update the client and the server together.
 
 Plans: [docs/NEXT.md](docs/NEXT.md).

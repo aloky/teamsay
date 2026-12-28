@@ -202,6 +202,7 @@ mod tests {
             include_str!("start.rs"),
             include_str!("lobbies.rs"),
             include_str!("looks.rs"),
+            include_str!("safety.rs"),
             include_str!("settings.rs"),
             include_str!("toasts.rs"),
             include_str!("server_update.rs"),

@@ -10,6 +10,13 @@ use std::path::PathBuf;
 
 use teamsay_transport::Fingerprint;
 
+/// The server of the public lobbies: nobody can stand in for it, not even the first time.
+/// If its certificate is changed on purpose, this has to be changed before.
+const BUILT_IN: (&str, &str) = (
+    "saypublic.novo.kg:7443",
+    "53:4E:C5:1D:17:2F:C1:48:0F:FC:41:FC:3C:37:0D:85:3B:D9:02:19:B1:38:B1:83:28:18:4E:6B:BA:5B:DC:CA",
+);
+
 #[derive(Debug, Default, PartialEq)]
 pub struct KnownServers {
     servers: BTreeMap<String, Fingerprint>,
@@ -31,7 +38,8 @@ impl KnownServers {
 
     /// `key` as made by `teamsay_session::link::certificate_key`.
     pub fn get(&self, key: &str) -> Option<Fingerprint> {
-        self.servers.get(key).copied()
+        let built_in = || (key == BUILT_IN.0).then(|| BUILT_IN.1.parse().ok())?;
+        self.servers.get(key).copied().or_else(built_in)
     }
 
     /// Remembers (or replaces) a server's fingerprint and saves the file.
@@ -81,5 +89,14 @@ mod tests {
         assert_eq!(KnownServers::parse(&messy), k);
         assert_eq!(k.get("example.org:7443"), Some(fp));
         assert_eq!(k.get("example.org:7444"), None);
+    }
+
+    #[test]
+    fn the_public_server_is_known_from_the_start() {
+        let mut k = KnownServers::default();
+        assert!(k.get(BUILT_IN.0).is_some());
+        let other: Fingerprint = "ab".repeat(32).parse().unwrap();
+        k.remember(BUILT_IN.0, other).unwrap();
+        assert_eq!(k.get(BUILT_IN.0), Some(other), "trusted by hand");
     }
 }

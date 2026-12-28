@@ -102,6 +102,7 @@ impl Screen {
             users: w.users.into_iter().map(|u| (u.id, u)).collect(),
             upkeep: Upkeep::default(),
             looks: looks::Looks::default(),
+            doubtful: Default::default(),
         }));
         app.ask_faces();
         let mut s = Self {
@@ -892,10 +893,7 @@ fn messages_wait_behind_the_chat_button() {
     let mut s = Screen::online(&server, "Tester");
     let guest = server.link("Guest", &key()).unwrap();
     s.wait("Guest");
-    guest.send(Request::Chat {
-        target: ChatTarget::Channel,
-        text: "hello".into(),
-    });
+    guest.say(ChatTarget::Channel, "hello".into());
     let start = Instant::now();
     while s.app.unread != [false, true] {
         assert!(start.elapsed() < Duration::from_secs(3));
@@ -1630,18 +1628,22 @@ fn pictures_of_the_site() {
         (Some(4), "The boss is ready. Are you?"),
         (Some(0), "On my way"),
     ] {
-        let request = Request::Chat {
-            target: ChatTarget::Server,
-            text: text.into(),
-        };
         let from: Option<&Link> = who.map(|i: usize| &links[i]);
         match from {
             Some(l) => {
-                l.send(request);
+                l.say(ChatTarget::Server, text.into());
                 std::thread::sleep(Duration::from_millis(120));
                 s.app.poll();
             }
-            None => send(&mut s, request),
+            None => {
+                s.app
+                    .online()
+                    .unwrap()
+                    .link
+                    .say(ChatTarget::Server, text.into());
+                std::thread::sleep(Duration::from_millis(120));
+                s.app.poll();
+            }
         }
     }
     for line in &mut s.app.log {
@@ -1919,4 +1921,69 @@ fn pictures_of_the_lobbies() {
     s.app.admin_dialog = None;
     s.app.actions.push(Action::FindLobby);
     s.picture("44-find-lobby");
+}
+
+#[test]
+fn codes_are_compared_and_imitators_noticed() {
+    let server = Server::start(Store::open_in_memory().unwrap());
+    let mut s = Screen::online(&server, "Tester");
+    let tim = server.link("Tim", &key()).unwrap();
+    s.wait("Tim");
+    let user = tim.welcome.user_id;
+    s.app.actions.push(Action::Open(Sheet::User(user)));
+    s.wait("Safety code");
+    assert!(!s.shows("code compared"));
+    s.click("Safety code");
+    // What Tim sees is made of the same two keys.
+    let mine = s.app.online().unwrap().link.identity;
+    let code = teamsay_transport::seal::safety_code(&tim.identity, &mine);
+    s.wait(&code[..4].join("  "));
+    if std::env::var_os("TEAMSAY_PICTURES").is_some() {
+        s.picture("code");
+    }
+    s.click("The codes match");
+    s.wait("code compared");
+    s.app.actions.push(Action::Open(Sheet::Code(user)));
+    s.wait("Remove the mark");
+
+    // Somebody else comes under this name.
+    tim.disconnect();
+    let start = Instant::now();
+    while s.app.online().unwrap().users.contains_key(&user) {
+        assert!(start.elapsed() < Duration::from_secs(3));
+        s.frame(vec![]);
+    }
+    let _other = server.link("tim", &key()).unwrap();
+    let start = Instant::now();
+    while !s.app.log.iter().any(|l| l.text.contains("another key")) {
+        assert!(start.elapsed() < Duration::from_secs(3), "no warning");
+        s.frame(vec![]);
+    }
+    assert!(!s.app.log.iter().any(|l| l.text.contains("not genuine")));
+}
+
+#[test]
+fn a_key_that_is_not_genuine_is_told() {
+    let server = Server::start(Store::open_in_memory().unwrap());
+    let mut s = Screen::online(&server, "Tester");
+    let addr = server.address.parse().unwrap();
+    let (_ep, conn, _control) = server.rt.block_on(async {
+        let ep = teamsay_transport::client_endpoint("127.0.0.1:0".parse().unwrap()).unwrap();
+        let pin = server.id.fingerprint();
+        let conn = teamsay_transport::connect(&ep, addr, "localhost", pin).await;
+        let conn = conn.unwrap();
+        // It signs for no server.
+        let control = teamsay_transport::control::hello(&conn, "Mallory", &key()).await;
+        (ep, conn, control.unwrap())
+    });
+    let start = Instant::now();
+    while !s.app.log.iter().any(|l| l.text.contains("not genuine")) {
+        assert!(start.elapsed() < Duration::from_secs(3), "no warning");
+        s.frame(vec![]);
+    }
+    let user = *s.app.online().unwrap().doubtful.iter().next().unwrap();
+    s.app.actions.push(Action::Open(Sheet::User(user)));
+    s.wait("key not genuine");
+    assert!(!s.shows("Safety code"));
+    drop(conn);
 }

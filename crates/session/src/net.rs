@@ -10,6 +10,9 @@ use teamsay_transport::quinn::Connection;
 
 use crate::pipeline::{Incoming, Outgoing, Stats};
 
+/// For measurements only: it does not encrypt, and real clients do not hear it. They use
+/// [`crate::link::Link`].
+///
 /// Runs until a connection closes or the encoder side hangs up.
 ///
 /// `send` and `recv` are the same connection for a normal client. The latency test

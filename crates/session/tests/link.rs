@@ -8,12 +8,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use teamsay_protocol::channel::Password;
-use teamsay_protocol::control::{ErrorCode, OwnerToken, Request, StateEvent};
+use teamsay_protocol::control::{ChatTarget, ErrorCode, OwnerToken, Request, StateEvent};
 use teamsay_server::relay::{Relay, RelayConfig};
 use teamsay_server::store::Store;
 use teamsay_session::link::{Event, Link, Removed, Replaced, RequestError, Who};
-use teamsay_session::pipeline::Stats;
+use teamsay_session::pipeline::{Outgoing, Stats};
 use teamsay_transport::auth::ClientKey;
+use teamsay_transport::seal::is_genuine;
 use teamsay_transport::{ServerIdentity, Trust, server_endpoint};
 
 fn relay() -> Arc<Relay> {
@@ -151,10 +152,7 @@ async fn a_restarted_server_gets_the_session_back() {
         Event::Reconnecting { attempt: 1, .. }
     ));
     // Chat cannot wait for the connection: it is refused, not sent much later.
-    link.send(Request::Chat {
-        target: teamsay_protocol::control::ChatTarget::Server,
-        text: "x".into(),
-    });
+    link.say(ChatTarget::Server, "x".into());
     assert!(matches!(
         next(&link).await,
         Event::RequestFailed {
@@ -283,4 +281,100 @@ async fn a_network_outage_is_survived() {
     expect_restored(&link, Duration::from_secs(10)).await;
     println!("restored {:?} after the network", back.elapsed());
     link.disconnect();
+}
+
+/// What `from` says until `to` hears it.
+async fn heard(from: &Link, to: &mut Link, frame: &'static [u8]) -> bool {
+    let incoming = to.incoming.as_ref().unwrap();
+    while incoming.try_recv().is_ok() {}
+    for sequence in 0..100 {
+        let frame = Outgoing {
+            epoch: 1,
+            sequence,
+            timestamp: sequence * 960,
+            payload: frame.into(),
+        };
+        from.outgoing.send(frame).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        if let Ok(v) = incoming.try_recv() {
+            assert_eq!(v.sender, from.welcome.user_id);
+            assert_eq!(&v.payload[..], b"opus frame");
+            return true;
+        }
+    }
+    false
+}
+
+async fn next_chat(link: &Link) -> (u32, ChatTarget, String) {
+    loop {
+        match next(link).await {
+            Event::Chat { from, target, text } => return (from, target, text),
+            Event::State(_) => {}
+            e => panic!("expected Chat, got {e:?}"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn voice_and_chat_arrive_through_the_encryption() {
+    let id = ServerIdentity::generate(vec!["localhost".into()]).unwrap();
+    let ep = server_endpoint("127.0.0.1:0".parse().unwrap(), &id).unwrap();
+    let addr = ep.local_addr().unwrap();
+    tokio::spawn(relay().serve(ep));
+    let mut a = connect_as(addr, &id, "a", &key()).await;
+    let mut b = connect_as(addr, &id, "b", &key()).await;
+    assert!(heard(&a, &mut b, b"opus frame").await);
+    assert!(heard(&b, &mut a, b"opus frame").await);
+
+    a.say(ChatTarget::Channel, "привет".into());
+    let want = (a.welcome.user_id, ChatTarget::Channel, "привет".to_owned());
+    assert_eq!(next_chat(&a).await, want);
+    assert_eq!(next_chat(&b).await, want);
+
+    // In another channel together: new keys.
+    a.send(Request::Join { channel: 2 });
+    b.send(Request::Join { channel: 2 });
+    assert!(heard(&a, &mut b, b"opus frame").await);
+    // Apart nobody hears, and only what is for the whole server can be read.
+    a.send(Request::Join { channel: 1 });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!heard(&a, &mut b, b"opus frame").await);
+    a.say(ChatTarget::Channel, "только мне".into());
+    a.say(ChatTarget::Server, "всем".into());
+    assert_eq!(next_chat(&b).await.2, "всем");
+}
+
+/// Somebody in the middle has a certificate of their own and passes everything on. They
+/// cannot sign for the users, so these find each other's cards not genuine.
+#[tokio::test]
+async fn a_card_for_another_certificate_gets_nothing() {
+    let id = ServerIdentity::generate(vec!["localhost".into()]).unwrap();
+    let ep = server_endpoint("127.0.0.1:0".parse().unwrap(), &id).unwrap();
+    let addr = ep.local_addr().unwrap();
+    tokio::spawn(relay().serve(ep));
+    let a = connect_as(addr, &id, "a", &key()).await;
+    // `hello` signs for no server at all.
+    let ep = teamsay_transport::client_endpoint("127.0.0.1:0".parse().unwrap()).unwrap();
+    let conn = teamsay_transport::connect(&ep, addr, "localhost", id.fingerprint())
+        .await
+        .unwrap();
+    let _control = teamsay_transport::control::hello(&conn, "b", &key())
+        .await
+        .unwrap();
+    let Event::State(StateEvent::UserJoined(b)) = next(&a).await else {
+        panic!("b has not joined");
+    };
+    let fingerprint = id.fingerprint();
+    assert!(!is_genuine(&fingerprint, &b.identity, &b.card));
+    for sequence in 0..50 {
+        let frame = Outgoing {
+            epoch: 1,
+            sequence,
+            timestamp: 0,
+            payload: b"x"[..].into(),
+        };
+        a.outgoing.send(frame).await.unwrap();
+    }
+    let voice = tokio::time::timeout(Duration::from_millis(500), conn.read_datagram()).await;
+    assert!(voice.is_err(), "voice was sent to them");
 }

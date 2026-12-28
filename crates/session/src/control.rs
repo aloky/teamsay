@@ -105,9 +105,6 @@ impl ControlState {
                 self.resync = Resync::No;
                 out.event = Some(Event::Snapshot(s));
             }
-            ServerMsg::Chat { from, target, text } => {
-                out.event = Some(Event::Chat { from, target, text });
-            }
             ServerMsg::Bans { before, bans } => out.event = Some(Event::Bans { before, bans }),
             ServerMsg::Audit { before, entries } => {
                 out.event = Some(Event::Audit { before, entries });
@@ -138,6 +135,9 @@ impl ControlState {
             }
             ServerMsg::Welcome { .. } | ServerMsg::Refused { .. } | ServerMsg::Challenge { .. } => {
                 return Err("handshake message after Welcome".into());
+            }
+            ServerMsg::Chat { .. } | ServerMsg::VoiceKey { .. } => {
+                unreachable!("sealed, see Vault")
             }
         }
         Ok(out)

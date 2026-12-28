@@ -7,6 +7,7 @@
 //! - [`lobby`]: the list of public lobbies and making one.
 //! - [`net`]: bare voice pump over given connections (latency test).
 //! - [`ptt`]: push-to-talk by polling key state.
+//! - `vault`: the keys that voice and chat are encrypted with, without I/O.
 
 pub mod audio;
 pub mod control;
@@ -15,3 +16,4 @@ pub mod lobby;
 pub mod net;
 pub mod pipeline;
 pub mod ptt;
+mod vault;

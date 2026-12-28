@@ -13,8 +13,8 @@ pub mod voice;
 /// ALPN identifier negotiated on the QUIC connection.
 pub const ALPN: &[u8] = b"teamsay/1";
 
-/// Voice datagram format version.
-pub const VOICE_VERSION: u8 = 1;
+/// Voice datagram format version. 2: sealed payload.
+pub const VOICE_VERSION: u8 = 2;
 
 /// Upper bound for a voice datagram payload (ADR-0001).
 ///
@@ -24,7 +24,7 @@ pub const VOICE_VERSION: u8 = 1;
 pub const MAX_DATAGRAM_SIZE: usize = 1100;
 
 /// Upper bound for a reliable control frame (PRD §9).
-pub const MAX_CONTROL_FRAME_SIZE: usize = 128 * 1024;
+pub const MAX_CONTROL_FRAME_SIZE: usize = 192 * 1024;
 
 /// Audio clock: 48 kHz, mono, 20 ms frames (PRD §8).
 pub const SAMPLE_RATE: u32 = 48_000;

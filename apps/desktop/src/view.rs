@@ -1014,6 +1014,14 @@ impl App {
                 }
                 None => true,
             },
+            (Sheet::Code(id), Some(o)) => match o.users.get(id) {
+                Some(u) => {
+                    let head = Head::person(u.id, self.mood(o, u), &u.nickname);
+                    let head = head.note(super::safety::code_heading());
+                    sheet(ui, "code", &head, |ui| self.code_page(ui, o, u, act)).1
+                }
+                None => true,
+            },
             (Sheet::Roles, Some(o)) => {
                 let head = Head::new(icon::SHIELD_STAR, tr("Roles", "Роли"));
                 sheet(ui, "roles", &head, |ui| roles(ui, o, act)).1
@@ -1277,6 +1285,7 @@ impl App {
             let text = tr(" · sound off", " · звук выключен");
             facts.push((icon::SPEAKER_SLASH, alone(text), c::RED));
         }
+        facts.extend(self.key_fact(o, u));
         if !facts.is_empty() {
             widgets::chips(ui, &facts);
             ui.add_space(2.0);
@@ -1288,6 +1297,7 @@ impl App {
                 }
             } else {
                 inset(ui, |ui| self.volume_slider(ui, o, u, act));
+                self.code_row(ui, o, u, act);
             }
         });
         user_menu(ui, o, u, act);

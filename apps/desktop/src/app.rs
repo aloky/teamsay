@@ -1,6 +1,6 @@
 //! The client's state and what changes it. Drawing is in [`view`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, Sender as Outbox, TryRecvError};
@@ -24,6 +24,7 @@ use teamsay_session::pipeline::Sound;
 use teamsay_session::ptt::PttKey;
 use teamsay_transport::{Fingerprint, Trust};
 
+use crate::compared::Compared;
 use crate::config::{Bookmark, Config, Corner, DEFAULT_PTT, OverlayMode};
 use crate::known::KnownServers;
 use crate::lang::{self, tf, tr};
@@ -45,6 +46,8 @@ mod lobbies;
 use lobbies::{Lobbies, is_lobby};
 #[path = "looks.rs"]
 mod looks;
+#[path = "safety.rs"]
+mod safety;
 
 #[path = "toasts.rs"]
 mod toasts;
@@ -70,6 +73,8 @@ enum Sheet {
     User(u32),
     /// Another role for a user.
     GiveRole(u32),
+    /// To compare with a user, so that nobody is in between.
+    Code(u32),
     Roles,
     Role(RoleId),
     /// The user's key, to take to another computer.
@@ -127,6 +132,8 @@ struct Online {
     users: BTreeMap<u32, User>,
     upkeep: Upkeep,
     looks: looks::Looks,
+    /// Whose encryption key is not genuine.
+    doubtful: HashSet<u32>,
 }
 
 impl Online {
@@ -442,6 +449,8 @@ enum Action {
     Ask(Request),
     OpenBans,
     OpenAudit,
+    /// The safety codes are the same, or no longer thought to be.
+    Compared(u32, bool),
 }
 
 /// What the drawn title bar and edges ask of the window; the shell does it.
@@ -509,6 +518,8 @@ pub struct App {
     /// Loaded on the first connect.
     identity: Option<crate::identity::Identity>,
     known: KnownServers,
+    /// Whom the user has compared safety codes with.
+    compared: Compared,
     cert_changed: Option<CertChanged>,
     admin_dialog: Option<AdminDialog>,
     list_window: Option<ListWindow>,
@@ -586,6 +597,7 @@ impl App {
             actions: Vec::new(),
             identity: None,
             known,
+            compared: Compared::load(),
             cert_changed: None,
             admin_dialog: None,
             list_window: None,
@@ -853,7 +865,9 @@ impl App {
             users,
             upkeep: Upkeep::default(),
             looks: looks::Looks::default(),
+            doubtful: HashSet::new(),
         }));
+        self.check_everybody();
         self.ask_faces();
         self.sync_gate();
         self.apply_volumes();
@@ -1060,7 +1074,16 @@ impl App {
         };
         for e in events {
             match e {
-                Event::State(e) => self.apply(e),
+                Event::State(e) => {
+                    let new = match &e {
+                        StateEvent::UserJoined(u) => Some(u.id),
+                        _ => None,
+                    };
+                    self.apply(e);
+                    if let Some(user) = new {
+                        self.check_keys(&[user]);
+                    }
+                }
                 Event::Snapshot(s) => {
                     self.replace_state(s.locked, s.roles, s.channels, s.users);
                 }
@@ -1073,6 +1096,13 @@ impl App {
                         continue;
                     };
                     self.push(chat_tab(target), Kind::Chat, Some(sender), text);
+                }
+                Event::ChatLost { from, target } => {
+                    let name = self.online().map_or_else(String::new, |o| o.nick(from));
+                    let text = tf!(
+                        "A message from {name} could not be decrypted",
+                        "Сообщение от {name} не удалось расшифровать"; name);
+                    self.push(chat_tab(target), Kind::Error, None, text);
                 }
                 Event::Bans { before, bans } => {
                     if let Some(ListWindow::Bans(p)) = &mut self.list_window {
@@ -1195,6 +1225,7 @@ impl App {
         o.roles = roles;
         o.channels = channels;
         o.users = users.into_iter().map(|u| (u.id, u)).collect();
+        self.check_everybody();
         self.ask_faces();
         self.sync_gate();
     }
@@ -1384,7 +1415,8 @@ impl App {
                 topic = Some(Topic::Whereabouts(user));
                 let was = o.users.remove(&user).map(|u| u.channel);
                 sound = (was == Some(o.my_channel())).then_some(Sound::Go);
-                if matches!(self.sheet, Some(Sheet::User(u) | Sheet::GiveRole(u)) if u == user) {
+                if matches!(self.sheet, Some(Sheet::User(u) | Sheet::GiveRole(u) | Sheet::Code(u)) if u == user)
+                {
                     self.sheet = None;
                 }
                 t
@@ -1540,6 +1572,7 @@ impl App {
                     self.actions
                         .push(Action::Ask(Request::ListBans { before: 0 }));
                 }
+                Action::Compared(user, same) => self.set_compared(user, same),
                 Action::OpenAudit => {
                     self.list_window = Some(ListWindow::Audit(Pages::default()));
                     self.actions
@@ -1554,7 +1587,7 @@ impl App {
                         self.online().filter(|o| o.reconnecting.is_none()),
                         validate_chat(&self.chat_input),
                     ) {
-                        o.link.send(Request::Chat { target, text });
+                        o.link.say(target, text);
                         self.chat_input.clear();
                         self.chat_end = Some(0.0);
                     }

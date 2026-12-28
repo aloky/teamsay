@@ -1,6 +1,6 @@
 # What's next
 
-Work status as of 2026-12-26. P0 is done (see ADR-0008 for measurements); the planned P1 stages are done.
+Work status as of 2026-12-28. P0 is done (see ADR-0008 for measurements); the planned P1 stages are done.
 
 ## Done in P1
 
@@ -27,15 +27,17 @@ Work status as of 2026-12-26. P0 is done (see ADR-0008 for measurements); the pl
 17. **Changing the nickname and choosing an avatar** while connected (ADR-0025, ADR-0026).
 18. **Echo cancellation and equal loudness** (ADR-0027).
 19. **Sound that comes back by itself** (ADR-0028), **a delay that follows the network** (ADR-0029).
+20. **Public lobbies** (ADR-0030), **end-to-end encryption** (ADR-0031).
 
 ## Next
 
-1. Public lobbies (ADR-0030): the app and the server are written; the server runs on
-   `saypublic.novo.kg` since 2026-12-26. Next: a release with them, measure how many people it holds, and
-   consider shipping the fingerprint of its certificate with the app.
+1. Public lobbies (ADR-0030): measure how many people the server on `saypublic.novo.kg` holds.
+
+2. End-to-end encryption (ADR-0031), released in 0.11.0: a review by somebody from outside.
 
 ## Waiting on manual tests
 
+- Voice with end-to-end encryption between two real computers; people coming and going while others talk.
 - The overlay in real games, borderless.
 - The macOS client on a real Mac: first start, microphone and Accessibility permissions, push-to-talk, tray, an update (permissions asked again).
 - The window by hand: moving, resizing at the edges, snapping, several monitors with different scales.

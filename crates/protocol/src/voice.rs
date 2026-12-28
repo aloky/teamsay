@@ -4,14 +4,20 @@
 //!
 //! Client → server (`KIND_CLIENT_VOICE`), 12-byte header:
 //! ```text
-//! kind:u8 | version:u8 | stream_epoch:u16 | sequence:u32 | timestamp:u32 | opus payload
+//! kind:u8 | version:u8 | stream_epoch:u16 | sequence:u32 | timestamp:u32 | payload
 //! ```
 //!
 //! Server → client (`KIND_SERVER_VOICE`), 16-byte header: the server inserts the
 //! authoritative `sender_id` taken from the authenticated session. A client cannot
 //! name a sender: its packets have no such field.
 //! ```text
-//! kind:u8 | version:u8 | stream_epoch:u16 | sender_id:u32 | sequence:u32 | timestamp:u32 | opus payload
+//! kind:u8 | version:u8 | stream_epoch:u16 | sender_id:u32 | sequence:u32 | timestamp:u32 | payload
+//! ```
+//!
+//! The payload is sealed by the sender for the others in the channel (ADR-0031); the server
+//! does not look into it:
+//! ```text
+//! key_id:u32 | counter:u32 | encrypted opus frame | tag:16
 //! ```
 
 use crate::{MAX_DATAGRAM_SIZE, VOICE_VERSION};
@@ -22,10 +28,16 @@ pub const KIND_SERVER_VOICE: u8 = 0x02;
 pub const CLIENT_HEADER_LEN: usize = 12;
 pub const SERVER_HEADER_LEN: usize = 16;
 
-/// Largest Opus payload that still fits a relayed packet within `MAX_DATAGRAM_SIZE`.
+/// Largest payload that still fits a relayed packet within `MAX_DATAGRAM_SIZE`.
 /// Clients must respect it so the server never has to drop a packet for growing
 /// past the limit when it adds `sender_id`.
-pub const MAX_OPUS_PAYLOAD: usize = MAX_DATAGRAM_SIZE - SERVER_HEADER_LEN;
+pub const MAX_PAYLOAD: usize = MAX_DATAGRAM_SIZE - SERVER_HEADER_LEN;
+
+/// What sealing adds to an Opus frame: key id, counter and tag.
+pub const SEAL_OVERHEAD: usize = 4 + 4 + 16;
+
+/// Largest Opus frame that fits once sealed.
+pub const MAX_OPUS_PAYLOAD: usize = MAX_PAYLOAD - SEAL_OVERHEAD;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DecodeError {
@@ -43,7 +55,7 @@ impl std::fmt::Display for DecodeError {
             Self::TooLong => f.write_str("voice datagram exceeds the size limit"),
             Self::UnknownKind(k) => write!(f, "unknown voice datagram kind 0x{k:02x}"),
             Self::UnsupportedVersion(v) => write!(f, "unsupported voice datagram version {v}"),
-            Self::EmptyPayload => f.write_str("voice datagram has no opus payload"),
+            Self::EmptyPayload => f.write_str("voice datagram has no payload"),
         }
     }
 }
@@ -103,7 +115,7 @@ impl<'a> ClientVoice<'a> {
     pub fn decode(buf: &'a [u8]) -> Result<Self, DecodeError> {
         check_common(buf, KIND_CLIENT_VOICE, CLIENT_HEADER_LEN)?;
         let payload = &buf[CLIENT_HEADER_LEN..];
-        if payload.len() > MAX_OPUS_PAYLOAD {
+        if payload.len() > MAX_PAYLOAD {
             return Err(DecodeError::TooLong);
         }
         Ok(Self {
@@ -118,12 +130,12 @@ impl<'a> ClientVoice<'a> {
     /// avoids an allocation per frame.
     ///
     /// # Panics
-    /// If the payload is empty or longer than [`MAX_OPUS_PAYLOAD`]; the encoder
+    /// If the payload is empty or longer than [`MAX_PAYLOAD`]; the encoder
     /// is configured so that this cannot happen.
     pub fn encode(&self, out: &mut Vec<u8>) {
         assert!(
-            !self.payload.is_empty() && self.payload.len() <= MAX_OPUS_PAYLOAD,
-            "opus payload of {} bytes is outside 1..={MAX_OPUS_PAYLOAD}",
+            !self.payload.is_empty() && self.payload.len() <= MAX_PAYLOAD,
+            "payload of {} bytes is outside 1..={MAX_PAYLOAD}",
             self.payload.len()
         );
         out.clear();
@@ -163,8 +175,8 @@ impl<'a> ServerVoice<'a> {
     /// Writes the datagram into `out`, replacing its contents.
     pub fn encode(&self, out: &mut Vec<u8>) {
         assert!(
-            !self.payload.is_empty() && self.payload.len() <= MAX_OPUS_PAYLOAD,
-            "opus payload of {} bytes is outside 1..={MAX_OPUS_PAYLOAD}",
+            !self.payload.is_empty() && self.payload.len() <= MAX_PAYLOAD,
+            "payload of {} bytes is outside 1..={MAX_PAYLOAD}",
             self.payload.len()
         );
         out.clear();
@@ -226,7 +238,7 @@ mod tests {
     fn rejects_malformed() {
         assert_eq!(ClientVoice::decode(&[]), Err(DecodeError::TooShort));
         assert_eq!(
-            ClientVoice::decode(&[KIND_CLIENT_VOICE, 1, 0, 0]),
+            ClientVoice::decode(&[KIND_CLIENT_VOICE, VOICE_VERSION, 0, 0]),
             Err(DecodeError::TooShort)
         );
 
@@ -255,7 +267,7 @@ mod tests {
 
     #[test]
     fn enforces_size_limits() {
-        let max = vec![1u8; MAX_OPUS_PAYLOAD];
+        let max = vec![1u8; MAX_PAYLOAD];
         let mut buf = Vec::new();
         let v = ClientVoice {
             payload: &max,
@@ -283,7 +295,7 @@ mod tests {
     #[test]
     #[should_panic]
     fn encode_rejects_oversized_payload() {
-        let big = vec![0u8; MAX_OPUS_PAYLOAD + 1];
+        let big = vec![0u8; MAX_PAYLOAD + 1];
         ClientVoice {
             payload: &big,
             ..sample()

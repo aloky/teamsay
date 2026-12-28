@@ -22,7 +22,9 @@ use std::time::Duration;
 use anyhow::Context;
 use clap::{Args, Parser, Subcommand};
 use teamsay_audio::{FRAME, SAMPLE_RATE, capture, codec, devices, playback};
-use teamsay_transport::Fingerprint;
+use teamsay_protocol::channel::Password;
+use teamsay_session::link::{Event as LinkEvent, Link, Who};
+use teamsay_transport::{Fingerprint, Trust};
 
 use teamsay_session::net;
 use teamsay_session::pipeline::{
@@ -233,7 +235,29 @@ async fn run(
 
     // Connect first: no point opening devices if the server is unreachable.
     // The latency test needs a second connection to hear its own voice back.
+    let mut link = None;
     let conns = match server {
+        // With other people: encrypted, as in the desktop client.
+        Some((addr, pin, nickname)) if !measuring => {
+            let l = Link::connect(
+                &addr.to_string(),
+                Trust::Pinned(pin),
+                Who {
+                    nickname,
+                    // A new identity per run: the spike is a test tool.
+                    key: Arc::new(teamsay_transport::auth::ClientKey::ephemeral()?),
+                    password: Password::default(),
+                },
+                Arc::clone(&stats),
+                || None,
+                Arc::new(|| {}),
+            )
+            .await
+            .with_context(|| format!("cannot connect to {addr}"))?;
+            println!("connected to {} ({addr})", l.welcome.server_name);
+            link = Some(l);
+            None
+        }
         Some((addr, pin, nick)) => {
             let ep = teamsay_transport::client_endpoint("0.0.0.0:0".parse()?)?;
             let connect = |nick: String| {
@@ -242,7 +266,6 @@ async fn run(
                     let conn = teamsay_transport::connect(&ep, addr, "teamsay", pin)
                         .await
                         .with_context(|| format!("cannot connect to {addr}"))?;
-                    // A new identity per run: the spike is a test tool.
                     let key = teamsay_transport::auth::ClientKey::ephemeral()?;
                     let (send, recv, welcome) =
                         teamsay_transport::control::hello(&conn, &nick, &key)
@@ -254,12 +277,7 @@ async fn run(
             let (send, send_ctl, welcome) = connect(nick.clone()).await?;
             // The relay never returns a sender's own voice: the latency test
             // listens on a second user in the same channel.
-            let (recv, recv_ctl) = if measuring {
-                let (c, ctl, _) = connect(format!("{nick}-ear")).await?;
-                (c, Some(ctl))
-            } else {
-                (send.clone(), None)
-            };
+            let (recv, recv_ctl, _) = connect(format!("{nick}-ear")).await?;
             let channel = welcome
                 .channels
                 .first()
@@ -315,7 +333,9 @@ async fn run(
         ..
     } = spk;
 
-    let (in_tx, in_rx) = std::sync::mpsc::sync_channel(256);
+    let (in_tx, own_rx) = std::sync::mpsc::sync_channel(256);
+    let in_rx = link.as_mut().and_then(|l| l.incoming.take());
+    let in_rx = in_rx.unwrap_or(own_rx);
     let playout = pipeline::spawn_playout(
         pipeline::Output {
             samples: spk_samples,
@@ -340,7 +360,10 @@ async fn run(
             let task = tokio::spawn(net::run(send, recv, out_rx, in_tx, Arc::clone(&stats)));
             (Sink::Net(out_tx), Some(task))
         }
-        None => (Sink::Local(in_tx), None),
+        None => match &link {
+            Some(l) => (Sink::Net(l.outgoing.clone()), None),
+            None => (Sink::Local(in_tx), None),
+        },
     };
 
     let (events_tx, events) = std::sync::mpsc::channel::<Event>();
@@ -397,6 +420,14 @@ async fn run(
     let outcome = loop {
         tokio::select! {
             _ = ticker.tick() => {
+                let news = link.iter().flat_map(|l| l.events.try_iter());
+                let closed = |e| match e {
+                    LinkEvent::Closed(e) => Some(e),
+                    _ => None,
+                };
+                if let Some(e) = news.filter_map(closed).next() {
+                    break Err(e.context("connection lost"));
+                }
                 if !printed_budget && started.elapsed() > Duration::from_secs(1) {
                     printed_budget = true;
                     print_latency_budget(
