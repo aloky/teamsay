@@ -2,6 +2,23 @@
 
 What is new in every version, for the people who use it. The text of a version is also the text of its [release](https://github.com/aloky/teamsay/releases).
 
+## 0.11.0 - 2026-12-28
+
+Nobody between you and your friends, not even the server. This version and older ones do not understand each other. If you have a server of your own, update it first, with the button in the old app or on its computer; then everybody updates the app.
+
+### New
+
+- **End-to-end encryption.** Voice and chat are encrypted on your computer and opened only by the people they are for. Whoever runs the server, ours for the public lobbies included, cannot hear or read them. It is always on.
+- **Safety code.** To be sure that nobody is in between, open a person’s menu and compare the code with them, in person or in another messenger. If somebody else comes under the name of a person you have compared codes with, TeamSay warns you.
+
+### Improved
+
+- **The server of the public lobbies is known from the start.** Nobody can take its place, not even the first time you connect. For other servers an invite link does the same.
+
+### Good to know
+
+- The server still sees who is online, in which channel and when somebody speaks. A dishonest one could pretend to be your friend to you, and you to your friend: comparing the safety code shows that. Nobody from outside has reviewed the encryption yet.
+
 ## 0.10.0 - 2026-12-26
 
 Play with friends without a server of your own. This version works with servers from 0.2.0 on.
